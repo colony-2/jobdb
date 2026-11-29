@@ -9,7 +9,7 @@ do not put credentials or other secrets here.
 
 `GetTenantConfiguration` remains tenant-only. The existing
 `ExecutionLease.GetConfiguration` and its owning-lease HTTP route return the
-merged view by default. Existing clients use the same API, with no opt-in or
+merged view when the runtime has a local-layer store. Existing clients use the same API, with no opt-in or
 additional grant for a live owning lease. The caller cannot choose a cell: JobDB
 uses the retained job's immutable owning cell ID, including on a task route or after a rename.
 Delegations do not have this capability. A job without a retained cell ID has
@@ -21,8 +21,8 @@ value or leaves the key absent. Without overrides, the tenant revision is
 returned. With overrides, the revision and HTTP ETag represent both layers;
 the effective revision is not a local write condition. JobDB reads are fresh,
 uncached, and bounded by the lease and the runtime's configuration limits.
-JobDB reads the configured tenant store without holding scheduler locks or a
-scheduler transaction, then rechecks the exact owning lease before returning
+JobDB reads both layers without holding scheduler locks or a scheduler
+transaction, then rechecks the exact owning lease before returning
 the merged snapshot. A lease lost during storage I/O receives no values.
 
 Use `CellConfigurationAdmin` for the local snapshot, set, and remove. HTTP
@@ -45,6 +45,30 @@ project catalog administration, a bearer token by itself, lease claims, a type
 string, and request fields do not confer these actions. There is no standalone
 cell-config grant or tenant-admin role. The shipped server installs no policy
 binding; without verified deployment policy, cell administration is denied.
+
+## Wiring an external runtime adapter
+
+Keep `runtimecore.Config.Configurations` set to the tenant store. To supply
+local overrides, also set `Config.CellConfigurations` to an implementation of
+`runtimecore.CellConfigurationReader`. Its `ReadCellConfiguration(ctx, key)`
+method reads **only** the local snapshot for the supplied `jobdb.CellKey`.
+Do not use cell names or guess the tenant from the lease or route. Core passes
+the validated job's tenant and retained cell ID, authorizes both job and task
+leases, and owns the merge and effective revision.
+
+Honor the provided context and return a caller-owned map and JSON values.
+Return a successful snapshot with nil or empty `Values` for no overrides. A
+nonempty snapshot must contain valid JSON values and a revision accepted by
+`configuration.ValidateRevision` that changes when the layer changes. Report
+backend failures as errors, not empty snapshots. Core sanitizes those errors;
+it does not return tenant data on a failed local read.
+
+Both reads share the earliest caller deadline, configuration read timeout,
+and issued and validated lease expiries. Core enforces the existing limits on
+the merged snapshot and rejects results returned after lease loss or deadline.
+The two stores are read independently; this is not a cross-store transaction.
+Leaving the optional field unset preserves tenant-only behavior. Use keyed
+`runtimecore.Config` literals; unkeyed literals need updating for the new field.
 
 ## Non-goals
 

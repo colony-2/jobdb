@@ -129,6 +129,9 @@ state:
           go test -count=1 -p=1 -timeout=3m -v ./pkg/jobdb/cli -run '^(TestProjectInitializeAndInspectCLI|TestSQLiteCheckMigrate.*|TestSQLiteMigrate.*)$'
           printf '%s\n' "Command: go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/cli ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/remote ./pkg/jobdb/runtime/sqlite -run '^(TestCellArchive.*Removed|TestCellRetirementKeepsHistory|TestCellRestore.*|TestCells|TestRetainedFormat.*|TestProjectRuntimeExplicitInstallation|TestProjectInstallerRejects.*)$'"
           go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/cli ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/remote ./pkg/jobdb/runtime/sqlite -run '^(TestCellArchive.*Removed|TestCellRetirementKeepsHistory|TestCellRestore.*|TestCells|TestRetainedFormat.*|TestProjectRuntimeExplicitInstallation|TestProjectInstallerRejects.*)$'
+          python3 -B -m unittest discover -s scripts -p 'test_check_owning_cell_tests.py' -v
+          cat scripts/owning-cell-cases.json
+          bash scripts/verify-owning-cell.sh integration "$scratch/owning-cell"
           # testdata is excluded from ./...; run the exact public consumer fixture too.
           printf '%s\n' 'Command: go test -count=1 -timeout=5m ./scripts/testdata/published-append-consumer'
           go test -count=1 -timeout=5m ./scripts/testdata/published-append-consumer
@@ -311,6 +314,7 @@ state:
           # Scoped Git transport credentials remain available for module downloads.
           # Bound Go tool and test runtime threads independently of package parallelism.
           printf 'Go runtime parallelism: %s\n' "$GOMAXPROCS"
+          bash scripts/verify-owning-cell.sh race "$scratch/owning-cell"
           printf '%s\n' 'Command: go test -race -count=3 -p=1 -timeout=5m -v -tags=integration -exec <non-root launcher> ./pkg/jobdb/chapterstore/postgres -run ^TestChapterLogInitialCreate'
           time go test -race -count=3 -p=1 -timeout=5m -v -tags=integration -exec "python3 $PWD/scripts/verify-test-exec.py" ./pkg/jobdb/chapterstore/postgres -run '^TestChapterLogInitialCreate'
           # Check route eligibility and the exact injected-clock boundary before

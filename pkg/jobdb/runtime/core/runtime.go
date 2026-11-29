@@ -18,12 +18,13 @@ type Runtime struct {
 
 	maxChapterApplicationPayloadBytes int64
 	*configuration.Service
-	secretProvider jobdb.SecretProvider
-	secretLimits   jobdb.SecretLimits
-	scheduler      Scheduler
-	chapters       ChapterLog
-	schemas        *SchemaRegistry
-	now            func() time.Time
+	cellConfigurations CellConfigurationReader
+	secretProvider     jobdb.SecretProvider
+	secretLimits       jobdb.SecretLimits
+	scheduler          Scheduler
+	chapters           ChapterLog
+	schemas            *SchemaRegistry
+	now                func() time.Time
 }
 
 var _ jobdb.WorkflowRuntime = (*Runtime)(nil)
@@ -44,6 +45,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		ProjectCatalog: cfg.Projects, projects: cfg.Projects,
 		maxChapterApplicationPayloadBytes: cfg.MaxChapterApplicationPayloadBytes,
 		Service:                           &configuration.Service{Store: cfg.Configurations, Limits: cfg.ConfigurationLimits, Projects: cfg.Projects},
+		cellConfigurations:                cfg.CellConfigurations,
 		scheduler:                         cfg.Scheduler,
 		secretProvider:                    cfg.SecretProvider,
 		secretLimits:                      cfg.SecretLimits,

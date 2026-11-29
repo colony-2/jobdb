@@ -1,0 +1,17 @@
+{
+  "core": {
+    "TestCoreOwningCellConfigurationLeaseChecks": [["request", "handle"], ["no_lease_projection", "missing_job", "wrong_job", "wrong_lease", "wrong_worker", "cancelled", "archived", "replaced", "expired"]],
+    "TestCoreOwningCellConfigurationDeadline": [["request", "handle"], ["configuration_timeout", "caller_deadline", "issued_expiry", "scheduler_expiry", "caller_cancel"]],
+    "TestCoreOwningCellConfigurationInFlightLeaseLoss": [["request", "handle"], ["tenant/cancel", "cell/replace"]]
+  },
+  "fixture_modes": ["direct/job", "direct/task", "consumer-default/tenants", "consumer-default/projects", "consumer-options/tenants", "consumer-options/projects"],
+  "fixture": {
+    "TestOwningCellAdapterSnapshot": [["rename", "isolation", "key_presence", "removal", "fallback_no_reader", "fallback_no_retained_id", "fallback_empty"]],
+    "TestOwningCellAdapterReadErrors": [["combined_entries", "combined_bytes", "tenant_failure", "cell_failure", "tenant_unavailable", "cell_unavailable", "cell_invalid_revision", "cell_invalid_json"]],
+    "TestOwningCellAdapterDeniedBeforeStorage": [["wrong_job", "wrong_lease", "wrong_worker", "expire", "cancel", "archive", "replace"]],
+    "TestOwningCellAdapterLeaseLossInFlight": [["tenant", "cell"], ["cancel", "archive", "replace", "expire"]]
+  },
+  "fixture_http_only": {
+    "TestOwningCellAdapterDeniedBeforeStorage": [["forged_token", "wrong_scope_token"]]
+  }
+}

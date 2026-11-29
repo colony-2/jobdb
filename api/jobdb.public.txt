@@ -1653,6 +1653,8 @@ type CancelJobMutation struct
   field Reason string
   field WorkerID string
   field Now time.Time
+type CellConfigurationReader interface
+  method ReadCellConfiguration func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 type CellRestoreScheduler interface
   embedded github.com/colony-2/jobdb/pkg/jobdb.CellRestoreRuntime
 type ChapterLog interface
@@ -1702,6 +1704,7 @@ type Config struct
   field MaxChapterApplicationPayloadBytes int64
   field Configurations github.com/colony-2/jobdb/pkg/jobdb/configuration.Store
   field ConfigurationLimits github.com/colony-2/jobdb/pkg/jobdb.ConfigurationLimits
+  field CellConfigurations CellConfigurationReader
   field SecretProvider github.com/colony-2/jobdb/pkg/jobdb.SecretProvider
   field SecretLimits github.com/colony-2/jobdb/pkg/jobdb.SecretLimits
   field Scheduler Scheduler

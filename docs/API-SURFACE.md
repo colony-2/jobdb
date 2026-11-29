@@ -119,6 +119,10 @@ Public backend boundary for external runtime implementers. Optional
 `ProvenanceChapterSource` supplies raw committed ceilings and bounded body-only
 pages; `ReadExecutionProvenance` shares extraction with native authorization.
 Existing mandatory ports do not require the optional source.
+`Config.CellConfigurations` optionally accepts a read-only `CellConfigurationReader`
+for owning-lease configuration. The port receives the validated job tenant and
+retained cell ID as a `jobdb.CellKey`; the required `Configurations` tenant
+store and existing lease and HTTP contracts are unchanged.
 
 This package wires scheduler, chapter-log, schema-store, and configuration-store ports used
 to keep runtime semantics in JobDB core while letting a backend own durable

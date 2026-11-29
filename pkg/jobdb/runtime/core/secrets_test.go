@@ -28,7 +28,7 @@ func (s *secretScheduler) ValidateLease(_ context.Context, identity runtimecore.
 	if s.row.Lease == nil || identity.JobKey != s.row.Lease.JobKey || identity.LeaseID != s.row.Lease.LeaseID || identity.WorkerID != s.row.Lease.WorkerID || !time.Now().Before(s.row.Lease.ExpiresAt) {
 		return runtimecore.LeaseSnapshot{}, jobdb.ErrExecutionLeaseLost
 	}
-	return runtimecore.LeaseSnapshot{Identity: identity}, nil
+	return runtimecore.LeaseSnapshot{Identity: *s.row.Lease}, nil
 }
 func (s *secretScheduler) AcquireJobLease(context.Context, runtimecore.JobLeaseRequest) (*runtimecore.LeaseSnapshot, error) {
 	return &runtimecore.LeaseSnapshot{Identity: *s.row.Lease, RouteJobType: "job"}, nil

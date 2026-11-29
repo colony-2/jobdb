@@ -1,12 +1,21 @@
 package runtimecore
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
 )
+
+// CellConfigurationReader reads only the local configuration for a retained cell key.
+// Implementations must honor the context and return a caller-owned snapshot. Nil
+// or empty Values means no overrides; a nonempty layer requires a valid revision
+// that changes with the configuration. Storage failures must be returned as errors.
+type CellConfigurationReader interface {
+	ReadCellConfiguration(context.Context, jobdb.CellKey) (jobdb.ConfigurationSnapshot, error)
+}
 
 // Config wires the durable backend ports used by runtime core.
 type Config struct {
@@ -18,6 +27,8 @@ type Config struct {
 	MaxChapterApplicationPayloadBytes int64
 	Configurations                    configuration.Store
 	ConfigurationLimits               jobdb.ConfigurationLimits
+	// CellConfigurations optionally supplies the local layer for owning-lease reads.
+	CellConfigurations CellConfigurationReader
 	// SecretProvider is caller-owned and independent of scheduler and chapter storage.
 	SecretProvider jobdb.SecretProvider
 	SecretLimits   jobdb.SecretLimits
