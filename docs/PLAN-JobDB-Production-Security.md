@@ -176,7 +176,7 @@ cells are separate scopes.
 | `submitRestartJobWithLease`, `putRestartJobWithLease` | Explicit restart/submission authority and authorized source history; remain unavailable to restricted delegations unless deliberately added later. |
 | `createCellWithLease`, `resolveCellWithLease` | Explicit cell-creation names or permitted submission targets, respectively. Creation does not expand target-cell scope. |
 | `resolveSecretsWithLease` | `secrets.resolve` over allowed names, intersected with provider authorization and exact live-lease checks. Trusted lease facts stay separate from submitter-controlled metadata. |
-| `getConfigurationWithLease` | Explicit whole-tenant configuration read authority. Restricted delegations currently exclude this operation; preserve that exclusion unless the profile is deliberately extended. |
+| `getConfigurationWithLease` | Effective configuration of the exact live owning lease: tenant configuration with overrides from the retained job's immutable owning cell. Restricted delegations exclude this operation. |
 | `createLeaseDelegation` and offline derivation | A child is bounded by the lease's delegation ceiling and every ancestor restriction. The HTTP endpoint remains owner-only; a child may narrow itself offline. |
 
 Preserve the current restricted delegation surface in

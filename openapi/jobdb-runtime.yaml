@@ -560,17 +560,97 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/tenants/{tenantId}/cells/{cellId}/configuration:
+    get:
+      tags: [configuration]
+      operationId: getCellConfiguration
+      summary: Read local configuration by immutable cell ID
+      description: Requires deployment-verified tenant configuration read for this tenant. Does not return inherited values.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/CellId'
+      responses:
+        '200':
+          description: Local snapshot
+          headers:
+            ETag: {required: true, schema: {type: string}}
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConfigurationSnapshot'}
+        default:
+          description: Invalid, denied, missing, unavailable or unsupported
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/tenants/{tenantId}/cells/{cellId}/configuration/set:
+    post:
+      tags: [configuration]
+      operationId: setCellConfigurationValue
+      summary: Set a local override by immutable cell ID
+      description: Requires deployment-verified tenant configuration set for this tenant and a strong local configuration ETag. JSON null is a value.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/CellId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetConfigurationBody'}
+      responses:
+        '204':
+          description: Local override set
+          headers:
+            ETag: {required: true, schema: {type: string}}
+            Cache-Control: {schema: {type: string, const: no-store}}
+        default:
+          description: Invalid, denied, missing, unavailable or unsupported; 428 for missing If-Match, 412 for stale revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/tenants/{tenantId}/cells/{cellId}/configuration/remove:
+    post:
+      tags: [configuration]
+      operationId: removeCellConfigurationValue
+      summary: Remove a local override by immutable cell ID
+      description: Requires deployment-verified tenant configuration remove for this tenant and a strong local configuration ETag. Reveals the current tenant value or absence.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/CellId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RemoveConfigurationBody'}
+      responses:
+        '204':
+          description: Local override removed
+          headers:
+            ETag: {required: true, schema: {type: string}}
+            Cache-Control: {schema: {type: string, const: no-store}}
+        default:
+          description: Invalid, denied, missing, unavailable or unsupported; 428 for missing If-Match, 412 for stale revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/configuration:
     get:
       tags: [configuration]
       operationId: getConfigurationWithLease
-      summary: Read current tenant configuration using a live lease
+      summary: Read effective configuration using a live owning lease
       description: |
         Always registered on every backend. Each read returns a coherent current
         snapshot; no result caching, conditional GET, or pagination. All responses
         use Cache-Control: no-store. Deployment authentication also applies.
-        The token must match tenant, job and lease. Current ownership and token
-        expiry are checked before and after storage I/O. No requested-name list.
+        The exact live owning lease is required; delegated leases are denied.
+        JobDB overlays ordinary configuration from the retained job's immutable
+        owning cell onto tenant configuration by key presence, including JSON
+        null. Removing an override reveals the current tenant value or absence.
+        Without overrides, the view and revision are tenant-only. Otherwise the
+        ETag represents the merged revision, not a write condition. No opt-in,
+        cell selector, or requested-name list.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/JobId'
@@ -583,7 +663,7 @@ paths:
             ETag:
               required: true
               schema: {type: string}
-              description: Quoted tenant revision.
+              description: Quoted revision of the returned view.
             Cache-Control:
               schema: {type: string, const: no-store}
           content:
@@ -2445,6 +2525,81 @@ paths:
           $ref: '#/components/responses/InternalError'
         '501':
           $ref: '#/components/responses/CellRestoreUnsupported'
+  /v1/projects/{projectId}/cells/{cellId}/configuration:
+    get:
+      tags: [projects]
+      operationId: ProjectgetCellConfiguration
+      summary: Read local configuration by immutable cell ID
+      description: Requires deployment-verified tenant configuration read for this tenant. Does not return inherited values.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/CellId'
+      responses:
+        '200':
+          description: Local snapshot
+          headers:
+            ETag: {required: true, schema: {type: string}}
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConfigurationSnapshot'}
+        default:
+          description: Invalid, denied, missing, unavailable or unsupported
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/projects/{projectId}/cells/{cellId}/configuration/set:
+    post:
+      tags: [projects]
+      operationId: ProjectsetCellConfigurationValue
+      summary: Set a local override by immutable cell ID
+      description: Requires deployment-verified tenant configuration set for this tenant and a strong local configuration ETag. JSON null is a value.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/CellId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetConfigurationBody'}
+      responses:
+        '204':
+          description: Local override set
+          headers:
+            ETag: {required: true, schema: {type: string}}
+            Cache-Control: {schema: {type: string, const: no-store}}
+        default:
+          description: Invalid, denied, missing, unavailable or unsupported; 428 for missing If-Match, 412 for stale revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/projects/{projectId}/cells/{cellId}/configuration/remove:
+    post:
+      tags: [projects]
+      operationId: ProjectremoveCellConfigurationValue
+      summary: Remove a local override by immutable cell ID
+      description: Requires deployment-verified tenant configuration remove for this tenant and a strong local configuration ETag. Reveals the current tenant value or absence.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/CellId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RemoveConfigurationBody'}
+      responses:
+        '204':
+          description: Local override removed
+          headers:
+            ETag: {required: true, schema: {type: string}}
+            Cache-Control: {schema: {type: string, const: no-store}}
+        default:
+          description: Invalid, denied, missing, unavailable or unsupported; 428 for missing If-Match, 412 for stale revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /v1/projects/{projectId}/configuration:
     get:
       description: |
@@ -3384,8 +3539,13 @@ paths:
         Always registered on every backend. Each read returns a coherent current
         snapshot; no result caching, conditional GET, or pagination. All responses
         use Cache-Control: no-store. Deployment authentication also applies.
-        The token must match tenant, job and lease. Current ownership and token
-        expiry are checked before and after storage I/O. No requested-name list.
+        The exact live owning lease is required; delegated leases are denied.
+        JobDB overlays ordinary configuration from the retained job's immutable
+        owning cell onto tenant configuration by key presence, including JSON
+        null. Removing an override reveals the current tenant value or absence.
+        Without overrides, the view and revision are tenant-only. Otherwise the
+        ETag represents the merged revision, not a write condition. No opt-in,
+        cell selector, or requested-name list.
       operationId: ProjectgetConfigurationWithLease
       parameters:
         - $ref: '#/components/parameters/ProjectId'
@@ -3405,7 +3565,7 @@ paths:
                 const: no-store
                 type: string
             ETag:
-              description: Quoted tenant revision.
+              description: Quoted revision of the returned view.
               required: true
               schema:
                 type: string
@@ -3486,7 +3646,7 @@ paths:
               schema:
                 const: no-store
                 type: string
-      summary: Read current tenant configuration using a live lease
+      summary: Read effective configuration using a live owning lease
       tags:
         - projects
   /v1/projects/{projectId}/jobs/{jobId}/leases/{leaseId}/delegations:

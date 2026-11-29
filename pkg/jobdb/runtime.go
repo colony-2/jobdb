@@ -20,7 +20,7 @@ type ConsumerRuntime interface {
 	LeaseEventReader
 	CellRuntime
 	ConsumerGoalRuntime
-	// GetConfiguration reads current tenant configuration using verified lease claims.
+	// GetConfiguration reads the current effective configuration using verified owning lease claims.
 	GetConfiguration(context.Context, GetConfigurationRequest) (ConfigurationSnapshot, error)
 
 	// ResolveSecrets resolves names using a verified lease capability. Embedded
@@ -72,7 +72,7 @@ type ExecutionLease interface {
 	// grant, including for delegated leases, and grants no submission authority.
 	LookupCell(context.Context, string) (ResolvedCell, error)
 	ResolveCell(context.Context, string) (ResolvedCell, error)
-	// GetConfiguration reads a fresh tenant snapshot using this live lease.
+	// GetConfiguration reads tenant configuration overlaid by the owning cell using this live lease.
 	GetConfiguration(context.Context) (ConfigurationSnapshot, error)
 
 	// ResolveSecrets retrieves the allowed subset using this live lease.

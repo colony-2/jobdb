@@ -67,14 +67,21 @@ func TestJobExtendedMetadataSQLiteUpgradeFromMain(t *testing.T) {
 	after, err := InspectProjectInstallation(ctx, db, manifest)
 	require.NoError(t, err)
 	var originalTables []ProjectTableInventory
+	var cellConfigurationTables int
 	for _, table := range after.Tables {
+		if table.Name == cellConfigurationTable {
+			require.Zero(t, table.Rows)
+			cellConfigurationTables++
+			continue
+		}
 		if table.Name == jobMetadataTable || table.Name == jobMetadataEventsTable {
 			require.Zero(t, table.Rows)
 		} else {
 			originalTables = append(originalTables, table)
 		}
 	}
-	require.Len(t, after.Tables, len(before.Tables)+2)
+	require.Equal(t, 1, cellConfigurationTables)
+	require.Len(t, after.Tables, len(before.Tables)+3)
 	require.Equal(t, before.Tables, originalTables)
 	require.Equal(t, before.Scopes, after.Scopes)
 	assertExisting(runtime, runtime, goalStates)

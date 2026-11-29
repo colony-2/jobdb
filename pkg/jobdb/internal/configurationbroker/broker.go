@@ -26,20 +26,24 @@ func FromRequest(ctx context.Context, req jobdb.GetConfigurationRequest) (Access
 	}
 	return Access{req.JobKey, req.LeaseID, claims.WorkerID, claims.ExpiresAt}, nil
 }
-func Read(ctx context.Context, service *configuration.Service, access Access, validate func(context.Context) error) (jobdb.ConfigurationSnapshot, error) {
+
+func (access Access) ReadContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	deadline := time.Now().Add(timeout)
+	if !access.TokenExpiry.IsZero() && access.TokenExpiry.Before(deadline) {
+		deadline = access.TokenExpiry
+	}
+	return context.WithDeadline(ctx, deadline)
+}
+
+func Read(ctx context.Context, service *configuration.Service, access Access, validate func(context.Context) error) (jobdb.ConfigurationSnapshot, error) {
 	if access.JobKey.Validate() != nil || access.LeaseID == "" || access.WorkerID == "" {
 		return jobdb.ConfigurationSnapshot{}, jobdb.ErrExecutionLeaseLost
 	}
-	ctx, cancel := context.WithTimeout(ctx, service.ConfigurationLimits().ReadTimeout)
+	ctx, cancel := access.ReadContext(ctx, service.ConfigurationLimits().ReadTimeout)
 	defer cancel()
-	if !access.TokenExpiry.IsZero() {
-		var c context.CancelFunc
-		ctx, c = context.WithDeadline(ctx, access.TokenExpiry)
-		defer c()
-	}
 	check := func() error {
 		if !access.TokenExpiry.IsZero() && !time.Now().Before(access.TokenExpiry) {
 			return jobdb.ErrExecutionLeaseLost

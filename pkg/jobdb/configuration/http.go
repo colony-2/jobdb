@@ -19,7 +19,7 @@ func SafeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, safe := range []error{jobdb.ErrInvalidConfigurationRequest, jobdb.ErrConfigurationTooLarge, jobdb.ErrConfigurationReadTooLarge, jobdb.ErrConfigurationRevisionMismatch, jobdb.ErrConfigurationUnavailable, jobdb.ErrConfigurationFailed, jobdb.ErrExecutionLeaseLost} {
+	for _, safe := range []error{jobdb.ErrInvalidConfigurationRequest, jobdb.ErrConfigurationTooLarge, jobdb.ErrConfigurationReadTooLarge, jobdb.ErrConfigurationRevisionMismatch, jobdb.ErrConfigurationUnavailable, jobdb.ErrConfigurationFailed, jobdb.ErrExecutionLeaseLost, jobdb.ErrConfigurationForbidden, jobdb.ErrConfigurationConditionRequired, jobdb.ErrScopedConfigurationUnsupported, jobdb.ErrCellNotFound, jobdb.ErrProjectNotFound, jobdb.ErrProjectUnavailable} {
 		if errors.Is(err, safe) {
 			return safe
 		}
@@ -44,6 +44,16 @@ func ErrorStatus(err error) (int, string) {
 		return 503, "configuration_unavailable"
 	case jobdb.ErrExecutionLeaseLost:
 		return 409, "execution_lease_lost"
+	case jobdb.ErrConfigurationForbidden:
+		return 403, "configuration_forbidden"
+	case jobdb.ErrCellNotFound, jobdb.ErrProjectNotFound:
+		return 404, "configuration_target_not_found"
+	case jobdb.ErrConfigurationConditionRequired:
+		return 428, "configuration_revision_required"
+	case jobdb.ErrProjectUnavailable:
+		return 503, "configuration_unavailable"
+	case jobdb.ErrScopedConfigurationUnsupported:
+		return 501, "scoped_configuration_unsupported"
 	default:
 		return 500, "configuration_failed"
 	}
@@ -63,12 +73,20 @@ func ResponseError(status int, body io.Reader) error {
 	switch status {
 	case 400:
 		return jobdb.ErrInvalidConfigurationRequest
+	case 403:
+		return jobdb.ErrConfigurationForbidden
+	case 404:
+		return jobdb.ErrCellNotFound
 	case 409:
 		return jobdb.ErrExecutionLeaseLost
 	case 412:
 		return jobdb.ErrConfigurationRevisionMismatch
 	case 413:
 		return jobdb.ErrConfigurationTooLarge
+	case 428:
+		return jobdb.ErrConfigurationConditionRequired
+	case 501:
+		return jobdb.ErrScopedConfigurationUnsupported
 	case 503:
 		return jobdb.ErrConfigurationUnavailable
 	case 500:

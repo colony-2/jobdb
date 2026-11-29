@@ -20,9 +20,3 @@ func (l *executionLease) GetConfiguration(ctx context.Context) (jobdb.Configurat
 	}
 	return l.runtime.getConfiguration(ctx, configurationbroker.Access{JobKey: l.jobKey, LeaseID: l.leaseID, WorkerID: l.workerID, TokenExpiry: l.LeaseExpiry()})
 }
-func (r *Runtime) getConfiguration(ctx context.Context, access configurationbroker.Access) (jobdb.ConfigurationSnapshot, error) {
-	return configurationbroker.Read(ctx, r.Service, access, func(ctx context.Context) error {
-		_, err := r.validateLease(ctx, access.JobKey, access.LeaseID, access.WorkerID)
-		return err
-	})
-}

@@ -66,6 +66,7 @@ func AsDuration func(t time.Duration) *Duration
 func AssignArtifactKey func(art Artifact, key ArtifactKey)
 func AuthorizeCell func(ctx context.Context, tenant string, id string, permission string) error
 func AuthorizePrimaryGoalSelection func(ctx context.Context, goal GoalKey, target ResolvedCell) error
+func AuthorizeTenantConfigurationAction func(ctx context.Context, tenant string, action TenantConfigurationAction) error
 func BuildJobMetadataEnvelope func(appMetadata encoding/json.RawMessage, internal RuntimeJobMetadata) (encoding/json.RawMessage, error)
 type CancelJob struct
   field JobKey JobKey
@@ -98,6 +99,10 @@ type CellAuthority struct
   field Permissions map[string]bool
   field Cells map[string]bool
 func CellAuthorityFromContext func(ctx context.Context) (CellAuthority, bool)
+type CellConfigurationAdmin interface
+  method GetCellConfiguration func(context.Context, CellKey) (ConfigurationSnapshot, error)
+  method RemoveCellConfigurationValue func(context.Context, RemoveCellConfigurationValueRequest) (string, error)
+  method SetCellConfigurationValue func(context.Context, SetCellConfigurationValueRequest) (string, error)
 type CellError struct
   field Code string
   field Status int
@@ -374,7 +379,9 @@ var ErrCellRestoreUnsupported *CellError
 var ErrCellRetired *CellError
 var ErrChapterApplicationPayloadTooLarge error
 var ErrChapterNotFound error
+var ErrConfigurationConditionRequired error
 var ErrConfigurationFailed error
+var ErrConfigurationForbidden error
 var ErrConfigurationReadTooLarge error
 var ErrConfigurationRevisionMismatch error
 var ErrConfigurationTooLarge error
@@ -431,6 +438,7 @@ var ErrProjectPreconditionRequired error
 var ErrProjectRevisionMismatch error
 var ErrProjectUnavailable error
 var ErrResourceBackoffUnsupported error
+var ErrScopedConfigurationUnsupported error
 var ErrSecretRequestTooLarge error
 var ErrSecretResolutionFailed error
 var ErrSecretsUnavailable error
@@ -1141,6 +1149,10 @@ type RemoteExecutionCause struct
   field Message string `json:"message"`
   field Truncated bool `json:"-"`
 method RemoteExecutionCause.Error func() string
+type RemoveCellConfigurationValueRequest struct
+  embedded CellKey CellKey
+  field Name string
+  field ExpectedRevision string
 type RemoveTenantConfigurationValueRequest struct
   field TenantID string
   field Name string
@@ -1308,6 +1320,11 @@ type SecretValue struct
   field LeaseBound bool `json:"leaseBound,omitempty"`
 method SecretValue.GoString func() string
 method SecretValue.String func() string
+type SetCellConfigurationValueRequest struct
+  embedded CellKey CellKey
+  field Name string
+  field Value encoding/json.RawMessage
+  field ExpectedRevision string
 type SetTenantConfigurationValueRequest struct
   field TenantID string
   field Name string
@@ -1456,6 +1473,10 @@ type TaskWait struct
   field OutputOrdinal int64 `json:"outputOrdinal"`
   field InputHash string `json:"inputHash"`
   field ResumeJobType string `json:"resumeJobType"`
+type TenantConfigurationAction string
+const TenantConfigurationRead TenantConfigurationAction = "read"
+const TenantConfigurationRemove TenantConfigurationAction = "remove"
+const TenantConfigurationSet TenantConfigurationAction = "set"
 type TimeoutError struct
   field Payload TimeoutPayload
 method TimeoutError.As func(target any) bool
@@ -1497,6 +1518,7 @@ func ValidateResourceTaskCheckpoint func(checkpoint Chapter, declaration Chapter
 func WithCellAuthority func(ctx context.Context, a CellAuthority) context.Context
 func WithPrimaryGoalSelectionAuthorizer func(ctx context.Context, authorize PrimaryGoalSelectionAuthorizer) context.Context
 func WithProjectAdministration func(ctx context.Context, authorize func(context.Context) error) context.Context
+func WithTenantConfigurationPolicy func(ctx context.Context, permits func(string, TenantConfigurationAction) bool) context.Context
 func WithTx func(ctx context.Context, tx *gorm.io/gorm.DB) context.Context
 type WorkflowRuntime = ConsumerRuntime
 
@@ -2612,6 +2634,7 @@ method Runtime.DeleteProject func(ctx context.Context, q github.com/colony-2/job
 method Runtime.EditJobMetadata func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, edit github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEdit) (github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEntry, error)
 method Runtime.FailGoal func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.FailGoalRequest) (github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, error)
 method Runtime.GetCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
+method Runtime.GetCellConfiguration func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetChapter func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ChapterRef) (github.com/colony-2/jobdb/pkg/jobdb.Chapter, error)
 method Runtime.GetConfiguration func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetConfigurationRequest) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetDependencyWait func(ctx context.Context, k github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitKey) (github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo, error)
@@ -2636,10 +2659,12 @@ method Runtime.PollWork func(ctx context.Context, req github.com/colony-2/jobdb/
 method Runtime.PutChapter func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.PutChapterRequest) error
 method Runtime.ReadExecutionProvenance func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ReadExecutionProvenanceRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionProvenance, error)
 method Runtime.RegisterJobSchema func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RegisterJobSchemaRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
+method Runtime.RemoveCellConfigurationValue func(ctx context.Context, in github.com/colony-2/jobdb/pkg/jobdb.RemoveCellConfigurationValueRequest) (string, error)
 method Runtime.RemoveTenantConfigurationValue func(ctx context.Context, in github.com/colony-2/jobdb/pkg/jobdb.RemoveTenantConfigurationValueRequest) (string, error)
 method Runtime.ResolveSecrets func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ResolveSecretsRequest) (github.com/colony-2/jobdb/pkg/jobdb.SecretResolveResult, error)
 method Runtime.RestoreCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RestoreCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.RetireCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.RetireCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
+method Runtime.SetCellConfigurationValue func(ctx context.Context, in github.com/colony-2/jobdb/pkg/jobdb.SetCellConfigurationValueRequest) (string, error)
 method Runtime.SetTenantConfigurationValue func(ctx context.Context, in github.com/colony-2/jobdb/pkg/jobdb.SetTenantConfigurationValueRequest) (string, error)
 method Runtime.StartOrAppendJob func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.StartOrAppendJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.SubmitJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
@@ -2756,6 +2781,7 @@ method Runtime.EditJobMetadata func(ctx context.Context, key github.com/colony-2
 method Runtime.EditJobMetadataWithVerifiedLease func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, edit github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEdit) (github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEntry, error)
 method Runtime.FailGoal func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.FailGoalRequest) (out github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, err error)
 method Runtime.GetCell func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
+method Runtime.GetCellConfiguration func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetChapter func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ChapterRef) (result github.com/colony-2/jobdb/pkg/jobdb.Chapter, failure error)
 method Runtime.GetConfiguration func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetConfigurationRequest) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetDependencyWait func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitKey) (github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo, error)
@@ -2780,6 +2806,7 @@ method Runtime.PrepareJob func(ctx context.Context, req github.com/colony-2/jobd
 method Runtime.PutChapter func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.PutChapterRequest) error
 method Runtime.ReadExecutionProvenance func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ReadExecutionProvenanceRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionProvenance, error)
 method Runtime.RegisterJobSchema func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RegisterJobSchemaRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
+method Runtime.RemoveCellConfigurationValue func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RemoveCellConfigurationValueRequest) (string, error)
 method Runtime.RemoveDevSecret func(ctx context.Context, tenant string, name string) error
 method Runtime.RenewExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, duration time.Duration) (github.com/colony-2/jobdb/pkg/jobdb.RenewableExecutionLease, error)
 method Runtime.ReplayResourceBackoffReceiptByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, lease string, worker string, req github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffRequest) (result github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffReceipt, err error)
@@ -2790,6 +2817,7 @@ method Runtime.ResolveSecrets func(ctx context.Context, req github.com/colony-2/
 method Runtime.RestoreCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RestoreCellRequest) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
 method Runtime.RetireCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RetireCellRequest) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
 method Runtime.SecretResolutionLimits func() github.com/colony-2/jobdb/pkg/jobdb.SecretLimits
+method Runtime.SetCellConfigurationValue func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.SetCellConfigurationValueRequest) (string, error)
 method Runtime.SetDevSecret func(ctx context.Context, tenant string, name string, value string) error
 method Runtime.StartOrAppendJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.StartOrAppendJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.StartOrAppendJobWithLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, lease string, worker string, q github.com/colony-2/jobdb/pkg/jobdb.StartOrAppendJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)

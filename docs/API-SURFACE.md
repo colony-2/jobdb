@@ -24,6 +24,12 @@ without goal attachment; the worker SDK accepts that interface. See the
 [consumer input migration](MIGRATION-CONSUMER-RUNTIME.md) for decorator ports,
 retained HTTP constructors and exact function-type changes.
 
+`CellConfigurationAdmin` manages local cell overrides. The existing owning-lease
+`GetConfiguration` reads the merged view without an opt-in or new interface;
+`GetTenantConfiguration` remains tenant-only. See
+[scoped configuration](GUIDE-Scoped-Configuration.md) for authorization and
+revision behavior.
+
 The shared `runtimecore.GoalScheduler` and `runtimetest` consumer inputs likewise
 require retained operations only. Core's temporary legacy attachment method
 forwards through optional `GoalCandidateMutator`; absence returns an error

@@ -16,7 +16,12 @@ import (
 
 func isConfigurationPath(path string) bool {
 	p := strings.Split(path, "/")
-	return (len(p) == 5 || len(p) == 6) && p[1] == "v1" && p[2] == "tenants" && p[4] == "configuration" || len(p) == 9 && p[1] == "v1" && p[2] == "tenants" && p[4] == "jobs" && p[6] == "leases" && p[8] == "configuration"
+	if len(p) < 5 || p[1] != "v1" || p[2] != "tenants" && p[2] != "projects" {
+		return false
+	}
+	return (len(p) == 5 || len(p) == 6) && p[4] == "configuration" ||
+		(len(p) == 7 || len(p) == 8) && p[4] == "cells" && p[6] == "configuration" ||
+		len(p) == 9 && p[4] == "jobs" && p[6] == "leases" && p[8] == "configuration"
 }
 func (s *proxyServer) configurationLimits() jobdb.ConfigurationLimits {
 	if r, ok := s.runtime.(interface {
@@ -32,6 +37,13 @@ func (s *proxyServer) configurationLimits() jobdb.ConfigurationLimits {
 func (s *proxyServer) prepareConfigurationRequest(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(err error) bool { configuration.WriteError(w, err); return false }
+	parts := strings.Split(r.URL.EscapedPath(), "/")
+	if parts[4] == "cells" {
+		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if len(r.Header.Values("X-JobDB-Lease-Token")) != 0 || isDelegationToken(bearer) || strings.HasPrefix(bearer, ownerTokenPrefix) {
+			return fail(jobdb.ErrConfigurationForbidden)
+		}
+	}
 	if len(r.URL.Query()) != 0 {
 		return fail(jobdb.ErrInvalidConfigurationRequest)
 	}
@@ -39,7 +51,7 @@ func (s *proxyServer) prepareConfigurationRequest(w http.ResponseWriter, r *http
 		return fail(jobdb.ErrInvalidConfigurationRequest)
 	}
 	if r.Method == http.MethodGet {
-		if len(strings.Split(r.URL.EscapedPath(), "/")) == 9 && r.Header.Get("X-JobDB-Lease-Token") == "" {
+		if len(parts) == 9 && (len(r.Header.Values("X-JobDB-Lease-Token")) != 1 || r.Header.Get("X-JobDB-Lease-Token") == "") {
 			return fail(jobdb.ErrExecutionLeaseLost)
 		}
 		if r.Body != nil {
@@ -109,13 +121,31 @@ func (r configurationResponse) VisitGetTenantConfigurationResponse(w http.Respon
 	return r.write(w)
 }
 func (r configurationResponse) VisitSetTenantConfigurationValueResponse(w http.ResponseWriter) error {
-	return r.write(w)
+	return r.writeTenantMutation(w)
 }
 func (r configurationResponse) VisitRemoveTenantConfigurationValueResponse(w http.ResponseWriter) error {
+	return r.writeTenantMutation(w)
+}
+func (r configurationResponse) writeTenantMutation(w http.ResponseWriter) error {
+	switch safe := configuration.SafeError(r.err); safe {
+	case nil,
+		jobdb.ErrInvalidConfigurationRequest,
+		jobdb.ErrConfigurationTooLarge,
+		jobdb.ErrConfigurationReadTooLarge,
+		jobdb.ErrConfigurationRevisionMismatch,
+		jobdb.ErrConfigurationUnavailable,
+		jobdb.ErrExecutionLeaseLost:
+		r.err = safe
+	default:
+		r.err = jobdb.ErrConfigurationFailed
+	}
 	return r.write(w)
 }
 func (s *proxyServer) GetConfigurationWithLease(ctx context.Context, req runtimeapi.GetConfigurationWithLeaseRequestObject) (runtimeapi.GetConfigurationWithLeaseResponseObject, error) {
 	key := jobdb.JobKey{TenantId: req.TenantId, JobId: req.JobId}
+	if isDelegationToken(req.Params.XJobDBLeaseToken) {
+		return configurationResponse{err: jobdb.ErrConfigurationForbidden}, nil
+	}
 	claims, err := s.validatedLeaseClaims(ctx, req.Params.XJobDBLeaseToken, key, req.LeaseId)
 	if err != nil {
 		return configurationResponse{err: jobdb.ErrExecutionLeaseLost}, nil

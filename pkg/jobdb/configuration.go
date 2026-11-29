@@ -16,7 +16,7 @@ var (
 	ErrConfigurationFailed           = errors.New("configuration operation failed")
 )
 
-// ConfigurationSnapshot is one coherent, caller-owned tenant snapshot. Each read
+// ConfigurationSnapshot is one coherent, caller-owned configuration view. Each read
 // through a runtime or lease fetches current storage. Workflow contexts retain
 // the first successful snapshot for their live job attempt and return copies.
 type ConfigurationSnapshot struct {

@@ -3,6 +3,12 @@
 Status: Implemented in JobDB. Postgres runtime wiring is supplied as a companion
 `pgjobdb` patch; see implementation notes below.
 
+This proposal describes the tenant layer. On runtimes with cell configuration,
+the existing owning-lease read returns the effective tenant and owning-cell
+view with the same API and no opt-in. Tenant administration still reads and
+writes only the tenant layer. See the
+[scoped configuration guide](GUIDE-Scoped-Configuration.md) for that contract.
+
 ## Recommendation
 
 Add a built-in, tenant-scoped configuration store on every JobDB backend, with

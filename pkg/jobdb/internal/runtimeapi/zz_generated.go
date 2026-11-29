@@ -1634,6 +1634,18 @@ type UpdateCellParams struct {
 	IfMatch *IfMatch `json:"If-Match,omitempty"`
 }
 
+// RemoveCellConfigurationValueParams defines parameters for RemoveCellConfigurationValue.
+type RemoveCellConfigurationValueParams struct {
+	// IfMatch Exactly one strong ETag from a cell response. Missing: 428; stale: 412; weak, wildcard, or list: 400.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// SetCellConfigurationValueParams defines parameters for SetCellConfigurationValue.
+type SetCellConfigurationValueParams struct {
+	// IfMatch Exactly one strong ETag from a cell response. Missing: 428; stale: 412; weak, wildcard, or list: 400.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
 // RestoreCellParams defines parameters for RestoreCell.
 type RestoreCellParams struct {
 	// IfMatch Exactly one strong ETag from a cell response. Missing: 428; stale: 412; weak, wildcard, or list: 400.
@@ -1779,6 +1791,12 @@ type CreateCellJSONRequestBody = CreateCellRequest
 
 // UpdateCellJSONRequestBody defines body for UpdateCell for application/json ContentType.
 type UpdateCellJSONRequestBody = UpdateCellRequest
+
+// RemoveCellConfigurationValueJSONRequestBody defines body for RemoveCellConfigurationValue for application/json ContentType.
+type RemoveCellConfigurationValueJSONRequestBody = RemoveConfigurationBody
+
+// SetCellConfigurationValueJSONRequestBody defines body for SetCellConfigurationValue for application/json ContentType.
+type SetCellConfigurationValueJSONRequestBody = SetConfigurationBody
 
 // RemoveTenantConfigurationValueJSONRequestBody defines body for RemoveTenantConfigurationValue for application/json ContentType.
 type RemoveTenantConfigurationValueJSONRequestBody = RemoveConfigurationBody
@@ -2582,6 +2600,19 @@ type ClientInterface interface {
 
 	UpdateCell(ctx context.Context, tenantId TenantId, cellId CellId, params *UpdateCellParams, body UpdateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetCellConfiguration request
+	GetCellConfiguration(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveCellConfigurationValueWithBody request with any body
+	RemoveCellConfigurationValueWithBody(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	RemoveCellConfigurationValue(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, body RemoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetCellConfigurationValueWithBody request with any body
+	SetCellConfigurationValueWithBody(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetCellConfigurationValue(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, body SetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RestoreCell request
 	RestoreCell(ctx context.Context, tenantId TenantId, cellId CellId, params *RestoreCellParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2919,6 +2950,66 @@ func (c *Client) UpdateCellWithBody(ctx context.Context, tenantId TenantId, cell
 
 func (c *Client) UpdateCell(ctx context.Context, tenantId TenantId, cellId CellId, params *UpdateCellParams, body UpdateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateCellRequest(c.Server, tenantId, cellId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetCellConfiguration(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCellConfigurationRequest(c.Server, tenantId, cellId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveCellConfigurationValueWithBody(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveCellConfigurationValueRequestWithBody(c.Server, tenantId, cellId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveCellConfigurationValue(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, body RemoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveCellConfigurationValueRequest(c.Server, tenantId, cellId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetCellConfigurationValueWithBody(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetCellConfigurationValueRequestWithBody(c.Server, tenantId, cellId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetCellConfigurationValue(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, body SetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetCellConfigurationValueRequest(c.Server, tenantId, cellId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4304,6 +4395,185 @@ func NewUpdateCellRequestWithBody(server string, tenantId TenantId, cellId CellI
 	}
 
 	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, *params.IfMatch)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetCellConfigurationRequest generates requests for GetCellConfiguration
+func NewGetCellConfigurationRequest(server string, tenantId TenantId, cellId CellId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellId", runtime.ParamLocationPath, cellId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tenants/%s/cells/%s/configuration", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRemoveCellConfigurationValueRequest calls the generic RemoveCellConfigurationValue builder with application/json body
+func NewRemoveCellConfigurationValueRequest(server string, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, body RemoveCellConfigurationValueJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRemoveCellConfigurationValueRequestWithBody(server, tenantId, cellId, params, "application/json", bodyReader)
+}
+
+// NewRemoveCellConfigurationValueRequestWithBody generates requests for RemoveCellConfigurationValue with any type of body
+func NewRemoveCellConfigurationValueRequestWithBody(server string, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellId", runtime.ParamLocationPath, cellId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tenants/%s/cells/%s/configuration/remove", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, *params.IfMatch)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewSetCellConfigurationValueRequest calls the generic SetCellConfigurationValue builder with application/json body
+func NewSetCellConfigurationValueRequest(server string, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, body SetCellConfigurationValueJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetCellConfigurationValueRequestWithBody(server, tenantId, cellId, params, "application/json", bodyReader)
+}
+
+// NewSetCellConfigurationValueRequestWithBody generates requests for SetCellConfigurationValue with any type of body
+func NewSetCellConfigurationValueRequestWithBody(server string, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellId", runtime.ParamLocationPath, cellId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tenants/%s/cells/%s/configuration/set", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -7500,6 +7770,19 @@ type ClientWithResponsesInterface interface {
 
 	UpdateCellWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *UpdateCellParams, body UpdateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateCellHTTPResponse, error)
 
+	// GetCellConfigurationWithResponse request
+	GetCellConfigurationWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*GetCellConfigurationHTTPResponse, error)
+
+	// RemoveCellConfigurationValueWithBodyWithResponse request with any body
+	RemoveCellConfigurationValueWithBodyWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RemoveCellConfigurationValueHTTPResponse, error)
+
+	RemoveCellConfigurationValueWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, body RemoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*RemoveCellConfigurationValueHTTPResponse, error)
+
+	// SetCellConfigurationValueWithBodyWithResponse request with any body
+	SetCellConfigurationValueWithBodyWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCellConfigurationValueHTTPResponse, error)
+
+	SetCellConfigurationValueWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, body SetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCellConfigurationValueHTTPResponse, error)
+
 	// RestoreCellWithResponse request
 	RestoreCellWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *RestoreCellParams, reqEditors ...RequestEditorFn) (*RestoreCellHTTPResponse, error)
 
@@ -7900,6 +8183,73 @@ func (r UpdateCellHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r UpdateCellHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetCellConfigurationHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ConfigurationSnapshot
+	JSONDefault  *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCellConfigurationHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCellConfigurationHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RemoveCellConfigurationValueHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSONDefault  *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveCellConfigurationValueHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveCellConfigurationValueHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type SetCellConfigurationValueHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSONDefault  *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r SetCellConfigurationValueHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetCellConfigurationValueHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9227,6 +9577,49 @@ func (c *ClientWithResponses) UpdateCellWithResponse(ctx context.Context, tenant
 	return ParseUpdateCellHTTPResponse(rsp)
 }
 
+// GetCellConfigurationWithResponse request returning *GetCellConfigurationHTTPResponse
+func (c *ClientWithResponses) GetCellConfigurationWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*GetCellConfigurationHTTPResponse, error) {
+	rsp, err := c.GetCellConfiguration(ctx, tenantId, cellId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCellConfigurationHTTPResponse(rsp)
+}
+
+// RemoveCellConfigurationValueWithBodyWithResponse request with arbitrary body returning *RemoveCellConfigurationValueHTTPResponse
+func (c *ClientWithResponses) RemoveCellConfigurationValueWithBodyWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RemoveCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.RemoveCellConfigurationValueWithBody(ctx, tenantId, cellId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveCellConfigurationValueHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) RemoveCellConfigurationValueWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *RemoveCellConfigurationValueParams, body RemoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*RemoveCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.RemoveCellConfigurationValue(ctx, tenantId, cellId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveCellConfigurationValueHTTPResponse(rsp)
+}
+
+// SetCellConfigurationValueWithBodyWithResponse request with arbitrary body returning *SetCellConfigurationValueHTTPResponse
+func (c *ClientWithResponses) SetCellConfigurationValueWithBodyWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.SetCellConfigurationValueWithBody(ctx, tenantId, cellId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetCellConfigurationValueHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetCellConfigurationValueWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *SetCellConfigurationValueParams, body SetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.SetCellConfigurationValue(ctx, tenantId, cellId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetCellConfigurationValueHTTPResponse(rsp)
+}
+
 // RestoreCellWithResponse request returning *RestoreCellHTTPResponse
 func (c *ClientWithResponses) RestoreCellWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, params *RestoreCellParams, reqEditors ...RequestEditorFn) (*RestoreCellHTTPResponse, error) {
 	rsp, err := c.RestoreCell(ctx, tenantId, cellId, params, reqEditors...)
@@ -10314,6 +10707,91 @@ func ParseUpdateCellHTTPResponse(rsp *http.Response) (*UpdateCellHTTPResponse, e
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCellConfigurationHTTPResponse parses an HTTP response from a GetCellConfigurationWithResponse call
+func ParseGetCellConfigurationHTTPResponse(rsp *http.Response) (*GetCellConfigurationHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCellConfigurationHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConfigurationSnapshot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveCellConfigurationValueHTTPResponse parses an HTTP response from a RemoveCellConfigurationValueWithResponse call
+func ParseRemoveCellConfigurationValueHTTPResponse(rsp *http.Response) (*RemoveCellConfigurationValueHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveCellConfigurationValueHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetCellConfigurationValueHTTPResponse parses an HTTP response from a SetCellConfigurationValueWithResponse call
+func ParseSetCellConfigurationValueHTTPResponse(rsp *http.Response) (*SetCellConfigurationValueHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetCellConfigurationValueHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
 
 	}
 
@@ -12313,6 +12791,15 @@ type ServerInterface interface {
 	// Change cell name, repo, description, or metadata
 	// (PATCH /v1/tenants/{tenantId}/cells/{cellId})
 	UpdateCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params UpdateCellParams)
+	// Read local configuration by immutable cell ID
+	// (GET /v1/tenants/{tenantId}/cells/{cellId}/configuration)
+	GetCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId)
+	// Remove a local override by immutable cell ID
+	// (POST /v1/tenants/{tenantId}/cells/{cellId}/configuration/remove)
+	RemoveCellConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RemoveCellConfigurationValueParams)
+	// Set a local override by immutable cell ID
+	// (POST /v1/tenants/{tenantId}/cells/{cellId}/configuration/set)
+	SetCellConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params SetCellConfigurationValueParams)
 	// Reactivate a retired cell in place
 	// (POST /v1/tenants/{tenantId}/cells/{cellId}/restore)
 	RestoreCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RestoreCellParams)
@@ -12403,7 +12890,7 @@ type ServerInterface interface {
 	// Complete job with lease
 	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/complete)
 	CompleteJobWithLease(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId, leaseId LeaseId, params CompleteJobWithLeaseParams)
-	// Read current tenant configuration using a live lease
+	// Read effective configuration using a live owning lease
 	// (GET /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/configuration)
 	GetConfigurationWithLease(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId, leaseId LeaseId, params GetConfigurationWithLeaseParams)
 	// Create a restricted lease from an owner lease
@@ -12514,6 +13001,24 @@ func (_ Unimplemented) GetCell(w http.ResponseWriter, r *http.Request, tenantId 
 // Change cell name, repo, description, or metadata
 // (PATCH /v1/tenants/{tenantId}/cells/{cellId})
 func (_ Unimplemented) UpdateCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params UpdateCellParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read local configuration by immutable cell ID
+// (GET /v1/tenants/{tenantId}/cells/{cellId}/configuration)
+func (_ Unimplemented) GetCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Remove a local override by immutable cell ID
+// (POST /v1/tenants/{tenantId}/cells/{cellId}/configuration/remove)
+func (_ Unimplemented) RemoveCellConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RemoveCellConfigurationValueParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Set a local override by immutable cell ID
+// (POST /v1/tenants/{tenantId}/cells/{cellId}/configuration/set)
+func (_ Unimplemented) SetCellConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params SetCellConfigurationValueParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -12692,7 +13197,7 @@ func (_ Unimplemented) CompleteJobWithLease(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Read current tenant configuration using a live lease
+// Read effective configuration using a live owning lease
 // (GET /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/configuration)
 func (_ Unimplemented) GetConfigurationWithLease(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId, leaseId LeaseId, params GetConfigurationWithLeaseParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -13084,6 +13589,174 @@ func (siw *ServerInterfaceWrapper) UpdateCell(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateCell(w, r, tenantId, cellId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCellConfiguration operation middleware
+func (siw *ServerInterfaceWrapper) GetCellConfiguration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cellId" -------------
+	var cellId CellId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cellId", chi.URLParam(r, "cellId"), &cellId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cellId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCellConfiguration(w, r, tenantId, cellId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveCellConfigurationValue operation middleware
+func (siw *ServerInterfaceWrapper) RemoveCellConfigurationValue(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cellId" -------------
+	var cellId CellId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cellId", chi.URLParam(r, "cellId"), &cellId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cellId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveCellConfigurationValueParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveCellConfigurationValue(w, r, tenantId, cellId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetCellConfigurationValue operation middleware
+func (siw *ServerInterfaceWrapper) SetCellConfigurationValue(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cellId" -------------
+	var cellId CellId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cellId", chi.URLParam(r, "cellId"), &cellId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cellId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetCellConfigurationValueParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetCellConfigurationValue(w, r, tenantId, cellId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -16163,6 +16836,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Patch(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}", wrapper.UpdateCell)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}/configuration", wrapper.GetCellConfiguration)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}/configuration/remove", wrapper.RemoveCellConfigurationValue)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}/configuration/set", wrapper.SetCellConfigurationValue)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}/restore", wrapper.RestoreCell)
 	})
 	r.Group(func(r chi.Router) {
@@ -16799,6 +17481,124 @@ func (response UpdateCell500JSONResponse) VisitUpdateCellResponse(w http.Respons
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetCellConfigurationRequestObject struct {
+	TenantId TenantId `json:"tenantId"`
+	CellId   CellId   `json:"cellId"`
+}
+
+type GetCellConfigurationResponseObject interface {
+	VisitGetCellConfigurationResponse(w http.ResponseWriter) error
+}
+
+type GetCellConfiguration200ResponseHeaders struct {
+	CacheControl string
+	ETag         string
+}
+
+type GetCellConfiguration200JSONResponse struct {
+	Body    ConfigurationSnapshot
+	Headers GetCellConfiguration200ResponseHeaders
+}
+
+func (response GetCellConfiguration200JSONResponse) VisitGetCellConfigurationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("ETag", fmt.Sprint(response.Headers.ETag))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetCellConfigurationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetCellConfigurationdefaultJSONResponse) VisitGetCellConfigurationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveCellConfigurationValueRequestObject struct {
+	TenantId TenantId `json:"tenantId"`
+	CellId   CellId   `json:"cellId"`
+	Params   RemoveCellConfigurationValueParams
+	Body     *RemoveCellConfigurationValueJSONRequestBody
+}
+
+type RemoveCellConfigurationValueResponseObject interface {
+	VisitRemoveCellConfigurationValueResponse(w http.ResponseWriter) error
+}
+
+type RemoveCellConfigurationValue204ResponseHeaders struct {
+	CacheControl string
+	ETag         string
+}
+
+type RemoveCellConfigurationValue204Response struct {
+	Headers RemoveCellConfigurationValue204ResponseHeaders
+}
+
+func (response RemoveCellConfigurationValue204Response) VisitRemoveCellConfigurationValueResponse(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("ETag", fmt.Sprint(response.Headers.ETag))
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveCellConfigurationValuedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RemoveCellConfigurationValuedefaultJSONResponse) VisitRemoveCellConfigurationValueResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetCellConfigurationValueRequestObject struct {
+	TenantId TenantId `json:"tenantId"`
+	CellId   CellId   `json:"cellId"`
+	Params   SetCellConfigurationValueParams
+	Body     *SetCellConfigurationValueJSONRequestBody
+}
+
+type SetCellConfigurationValueResponseObject interface {
+	VisitSetCellConfigurationValueResponse(w http.ResponseWriter) error
+}
+
+type SetCellConfigurationValue204ResponseHeaders struct {
+	CacheControl string
+	ETag         string
+}
+
+type SetCellConfigurationValue204Response struct {
+	Headers SetCellConfigurationValue204ResponseHeaders
+}
+
+func (response SetCellConfigurationValue204Response) VisitSetCellConfigurationValueResponse(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("ETag", fmt.Sprint(response.Headers.ETag))
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetCellConfigurationValuedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SetCellConfigurationValuedefaultJSONResponse) VisitSetCellConfigurationValueResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -19261,6 +20061,15 @@ type StrictServerInterface interface {
 	// Change cell name, repo, description, or metadata
 	// (PATCH /v1/tenants/{tenantId}/cells/{cellId})
 	UpdateCell(ctx context.Context, request UpdateCellRequestObject) (UpdateCellResponseObject, error)
+	// Read local configuration by immutable cell ID
+	// (GET /v1/tenants/{tenantId}/cells/{cellId}/configuration)
+	GetCellConfiguration(ctx context.Context, request GetCellConfigurationRequestObject) (GetCellConfigurationResponseObject, error)
+	// Remove a local override by immutable cell ID
+	// (POST /v1/tenants/{tenantId}/cells/{cellId}/configuration/remove)
+	RemoveCellConfigurationValue(ctx context.Context, request RemoveCellConfigurationValueRequestObject) (RemoveCellConfigurationValueResponseObject, error)
+	// Set a local override by immutable cell ID
+	// (POST /v1/tenants/{tenantId}/cells/{cellId}/configuration/set)
+	SetCellConfigurationValue(ctx context.Context, request SetCellConfigurationValueRequestObject) (SetCellConfigurationValueResponseObject, error)
 	// Reactivate a retired cell in place
 	// (POST /v1/tenants/{tenantId}/cells/{cellId}/restore)
 	RestoreCell(ctx context.Context, request RestoreCellRequestObject) (RestoreCellResponseObject, error)
@@ -19351,7 +20160,7 @@ type StrictServerInterface interface {
 	// Complete job with lease
 	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/complete)
 	CompleteJobWithLease(ctx context.Context, request CompleteJobWithLeaseRequestObject) (CompleteJobWithLeaseResponseObject, error)
-	// Read current tenant configuration using a live lease
+	// Read effective configuration using a live owning lease
 	// (GET /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/configuration)
 	GetConfigurationWithLease(ctx context.Context, request GetConfigurationWithLeaseRequestObject) (GetConfigurationWithLeaseResponseObject, error)
 	// Create a restricted lease from an owner lease
@@ -19642,6 +20451,103 @@ func (sh *strictHandler) UpdateCell(w http.ResponseWriter, r *http.Request, tena
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateCellResponseObject); ok {
 		if err := validResponse.VisitUpdateCellResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCellConfiguration operation middleware
+func (sh *strictHandler) GetCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId) {
+	var request GetCellConfigurationRequestObject
+
+	request.TenantId = tenantId
+	request.CellId = cellId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCellConfiguration(ctx, request.(GetCellConfigurationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCellConfiguration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCellConfigurationResponseObject); ok {
+		if err := validResponse.VisitGetCellConfigurationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveCellConfigurationValue operation middleware
+func (sh *strictHandler) RemoveCellConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RemoveCellConfigurationValueParams) {
+	var request RemoveCellConfigurationValueRequestObject
+
+	request.TenantId = tenantId
+	request.CellId = cellId
+	request.Params = params
+
+	var body RemoveCellConfigurationValueJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveCellConfigurationValue(ctx, request.(RemoveCellConfigurationValueRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveCellConfigurationValue")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveCellConfigurationValueResponseObject); ok {
+		if err := validResponse.VisitRemoveCellConfigurationValueResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetCellConfigurationValue operation middleware
+func (sh *strictHandler) SetCellConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params SetCellConfigurationValueParams) {
+	var request SetCellConfigurationValueRequestObject
+
+	request.TenantId = tenantId
+	request.CellId = cellId
+	request.Params = params
+
+	var body SetCellConfigurationValueJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetCellConfigurationValue(ctx, request.(SetCellConfigurationValueRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetCellConfigurationValue")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetCellConfigurationValueResponseObject); ok {
+		if err := validResponse.VisitSetCellConfigurationValueResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

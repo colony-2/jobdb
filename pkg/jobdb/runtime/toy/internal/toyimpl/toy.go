@@ -51,6 +51,7 @@ type ToyEngine struct {
 	leaseEvents                       []jobdb.LeaseEvent
 	leaseEventSequence                int64
 	cells                             map[string]*cellstate.State
+	cellConfiguration                 map[jobdb.CellKey]jobdb.ConfigurationSnapshot
 	maxChapterApplicationPayloadBytes int64
 	goalWaits                         map[jobdb.DependencyWaitKey]jobdb.DependencyWaitInfo
 	preparedGoals                     map[jobdb.JobKey]preparedGoalJob

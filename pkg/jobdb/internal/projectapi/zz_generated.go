@@ -1806,6 +1806,18 @@ type ProjectupdateCellParams struct {
 	IfMatch *IfMatch `json:"If-Match,omitempty"`
 }
 
+// ProjectremoveCellConfigurationValueParams defines parameters for ProjectremoveCellConfigurationValue.
+type ProjectremoveCellConfigurationValueParams struct {
+	// IfMatch Exactly one strong ETag from a cell response. Missing: 428; stale: 412; weak, wildcard, or list: 400.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// ProjectsetCellConfigurationValueParams defines parameters for ProjectsetCellConfigurationValue.
+type ProjectsetCellConfigurationValueParams struct {
+	// IfMatch Exactly one strong ETag from a cell response. Missing: 428; stale: 412; weak, wildcard, or list: 400.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
 // ProjectrestoreCellParams defines parameters for ProjectrestoreCell.
 type ProjectrestoreCellParams struct {
 	// IfMatch Exactly one strong ETag from a cell response. Missing: 428; stale: 412; weak, wildcard, or list: 400.
@@ -1951,6 +1963,12 @@ type ProjectcreateCellJSONRequestBody = CreateCellRequest
 
 // ProjectupdateCellJSONRequestBody defines body for ProjectupdateCell for application/json ContentType.
 type ProjectupdateCellJSONRequestBody = UpdateCellRequest
+
+// ProjectremoveCellConfigurationValueJSONRequestBody defines body for ProjectremoveCellConfigurationValue for application/json ContentType.
+type ProjectremoveCellConfigurationValueJSONRequestBody = RemoveConfigurationBody
+
+// ProjectsetCellConfigurationValueJSONRequestBody defines body for ProjectsetCellConfigurationValue for application/json ContentType.
+type ProjectsetCellConfigurationValueJSONRequestBody = SetConfigurationBody
 
 // ProjectremoveTenantConfigurationValueJSONRequestBody defines body for ProjectremoveTenantConfigurationValue for application/json ContentType.
 type ProjectremoveTenantConfigurationValueJSONRequestBody = RemoveConfigurationBody
@@ -2760,6 +2778,19 @@ type ClientInterface interface {
 
 	ProjectupdateCell(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectupdateCellParams, body ProjectupdateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ProjectgetCellConfiguration request
+	ProjectgetCellConfiguration(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ProjectremoveCellConfigurationValueWithBody request with any body
+	ProjectremoveCellConfigurationValueWithBody(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ProjectremoveCellConfigurationValue(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, body ProjectremoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ProjectsetCellConfigurationValueWithBody request with any body
+	ProjectsetCellConfigurationValueWithBody(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ProjectsetCellConfigurationValue(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, body ProjectsetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ProjectrestoreCell request
 	ProjectrestoreCell(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectrestoreCellParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3114,6 +3145,66 @@ func (c *Client) ProjectupdateCellWithBody(ctx context.Context, projectId Projec
 
 func (c *Client) ProjectupdateCell(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectupdateCellParams, body ProjectupdateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewProjectupdateCellRequest(c.Server, projectId, cellId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ProjectgetCellConfiguration(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProjectgetCellConfigurationRequest(c.Server, projectId, cellId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ProjectremoveCellConfigurationValueWithBody(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProjectremoveCellConfigurationValueRequestWithBody(c.Server, projectId, cellId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ProjectremoveCellConfigurationValue(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, body ProjectremoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProjectremoveCellConfigurationValueRequest(c.Server, projectId, cellId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ProjectsetCellConfigurationValueWithBody(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProjectsetCellConfigurationValueRequestWithBody(c.Server, projectId, cellId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ProjectsetCellConfigurationValue(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, body ProjectsetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProjectsetCellConfigurationValueRequest(c.Server, projectId, cellId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4631,6 +4722,185 @@ func NewProjectupdateCellRequestWithBody(server string, projectId ProjectId, cel
 	}
 
 	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, *params.IfMatch)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewProjectgetCellConfigurationRequest generates requests for ProjectgetCellConfiguration
+func NewProjectgetCellConfigurationRequest(server string, projectId ProjectId, cellId CellId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellId", runtime.ParamLocationPath, cellId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/projects/%s/cells/%s/configuration", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewProjectremoveCellConfigurationValueRequest calls the generic ProjectremoveCellConfigurationValue builder with application/json body
+func NewProjectremoveCellConfigurationValueRequest(server string, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, body ProjectremoveCellConfigurationValueJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewProjectremoveCellConfigurationValueRequestWithBody(server, projectId, cellId, params, "application/json", bodyReader)
+}
+
+// NewProjectremoveCellConfigurationValueRequestWithBody generates requests for ProjectremoveCellConfigurationValue with any type of body
+func NewProjectremoveCellConfigurationValueRequestWithBody(server string, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellId", runtime.ParamLocationPath, cellId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/projects/%s/cells/%s/configuration/remove", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, *params.IfMatch)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewProjectsetCellConfigurationValueRequest calls the generic ProjectsetCellConfigurationValue builder with application/json body
+func NewProjectsetCellConfigurationValueRequest(server string, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, body ProjectsetCellConfigurationValueJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewProjectsetCellConfigurationValueRequestWithBody(server, projectId, cellId, params, "application/json", bodyReader)
+}
+
+// NewProjectsetCellConfigurationValueRequestWithBody generates requests for ProjectsetCellConfigurationValue with any type of body
+func NewProjectsetCellConfigurationValueRequestWithBody(server string, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellId", runtime.ParamLocationPath, cellId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/projects/%s/cells/%s/configuration/set", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -7877,6 +8147,19 @@ type ClientWithResponsesInterface interface {
 
 	ProjectupdateCellWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectupdateCellParams, body ProjectupdateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectupdateCellHTTPResponse, error)
 
+	// ProjectgetCellConfigurationWithResponse request
+	ProjectgetCellConfigurationWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*ProjectgetCellConfigurationHTTPResponse, error)
+
+	// ProjectremoveCellConfigurationValueWithBodyWithResponse request with any body
+	ProjectremoveCellConfigurationValueWithBodyWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectremoveCellConfigurationValueHTTPResponse, error)
+
+	ProjectremoveCellConfigurationValueWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, body ProjectremoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectremoveCellConfigurationValueHTTPResponse, error)
+
+	// ProjectsetCellConfigurationValueWithBodyWithResponse request with any body
+	ProjectsetCellConfigurationValueWithBodyWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectsetCellConfigurationValueHTTPResponse, error)
+
+	ProjectsetCellConfigurationValueWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, body ProjectsetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectsetCellConfigurationValueHTTPResponse, error)
+
 	// ProjectrestoreCellWithResponse request
 	ProjectrestoreCellWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectrestoreCellParams, reqEditors ...RequestEditorFn) (*ProjectrestoreCellHTTPResponse, error)
 
@@ -8312,6 +8595,73 @@ func (r ProjectupdateCellHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ProjectupdateCellHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ProjectgetCellConfigurationHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ConfigurationSnapshot
+	JSONDefault  *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r ProjectgetCellConfigurationHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ProjectgetCellConfigurationHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ProjectremoveCellConfigurationValueHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSONDefault  *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r ProjectremoveCellConfigurationValueHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ProjectremoveCellConfigurationValueHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ProjectsetCellConfigurationValueHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSONDefault  *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r ProjectsetCellConfigurationValueHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ProjectsetCellConfigurationValueHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9672,6 +10022,49 @@ func (c *ClientWithResponses) ProjectupdateCellWithResponse(ctx context.Context,
 	return ParseProjectupdateCellHTTPResponse(rsp)
 }
 
+// ProjectgetCellConfigurationWithResponse request returning *ProjectgetCellConfigurationHTTPResponse
+func (c *ClientWithResponses) ProjectgetCellConfigurationWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*ProjectgetCellConfigurationHTTPResponse, error) {
+	rsp, err := c.ProjectgetCellConfiguration(ctx, projectId, cellId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProjectgetCellConfigurationHTTPResponse(rsp)
+}
+
+// ProjectremoveCellConfigurationValueWithBodyWithResponse request with arbitrary body returning *ProjectremoveCellConfigurationValueHTTPResponse
+func (c *ClientWithResponses) ProjectremoveCellConfigurationValueWithBodyWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectremoveCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.ProjectremoveCellConfigurationValueWithBody(ctx, projectId, cellId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProjectremoveCellConfigurationValueHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) ProjectremoveCellConfigurationValueWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectremoveCellConfigurationValueParams, body ProjectremoveCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectremoveCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.ProjectremoveCellConfigurationValue(ctx, projectId, cellId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProjectremoveCellConfigurationValueHTTPResponse(rsp)
+}
+
+// ProjectsetCellConfigurationValueWithBodyWithResponse request with arbitrary body returning *ProjectsetCellConfigurationValueHTTPResponse
+func (c *ClientWithResponses) ProjectsetCellConfigurationValueWithBodyWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectsetCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.ProjectsetCellConfigurationValueWithBody(ctx, projectId, cellId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProjectsetCellConfigurationValueHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) ProjectsetCellConfigurationValueWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectsetCellConfigurationValueParams, body ProjectsetCellConfigurationValueJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectsetCellConfigurationValueHTTPResponse, error) {
+	rsp, err := c.ProjectsetCellConfigurationValue(ctx, projectId, cellId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProjectsetCellConfigurationValueHTTPResponse(rsp)
+}
+
 // ProjectrestoreCellWithResponse request returning *ProjectrestoreCellHTTPResponse
 func (c *ClientWithResponses) ProjectrestoreCellWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, params *ProjectrestoreCellParams, reqEditors ...RequestEditorFn) (*ProjectrestoreCellHTTPResponse, error) {
 	rsp, err := c.ProjectrestoreCell(ctx, projectId, cellId, params, reqEditors...)
@@ -10870,6 +11263,91 @@ func ParseProjectupdateCellHTTPResponse(rsp *http.Response) (*ProjectupdateCellH
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseProjectgetCellConfigurationHTTPResponse parses an HTTP response from a ProjectgetCellConfigurationWithResponse call
+func ParseProjectgetCellConfigurationHTTPResponse(rsp *http.Response) (*ProjectgetCellConfigurationHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ProjectgetCellConfigurationHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConfigurationSnapshot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseProjectremoveCellConfigurationValueHTTPResponse parses an HTTP response from a ProjectremoveCellConfigurationValueWithResponse call
+func ParseProjectremoveCellConfigurationValueHTTPResponse(rsp *http.Response) (*ProjectremoveCellConfigurationValueHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ProjectremoveCellConfigurationValueHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseProjectsetCellConfigurationValueHTTPResponse parses an HTTP response from a ProjectsetCellConfigurationValueWithResponse call
+func ParseProjectsetCellConfigurationValueHTTPResponse(rsp *http.Response) (*ProjectsetCellConfigurationValueHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ProjectsetCellConfigurationValueHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
 
 	}
 

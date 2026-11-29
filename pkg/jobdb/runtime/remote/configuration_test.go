@@ -9,16 +9,20 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
+	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +36,199 @@ func configurationBackend(t *testing.T, kind string) jobdb.WorkflowRuntime {
 	t.Cleanup(func() { require.NoError(t, r.Close(celltest.Context(context.Background()))) })
 	return r
 }
+
+type configurationReadStore struct {
+	configuration.Store
+	read func(context.Context) error
+}
+
+func (store configurationReadStore) Read(ctx context.Context, tenant string) (jobdb.ConfigurationSnapshot, error) {
+	if err := store.read(ctx); err != nil {
+		return jobdb.ConfigurationSnapshot{}, err
+	}
+	return store.Store.Read(ctx, tenant)
+}
+
+func configurationService(t *testing.T, runtime jobdb.WorkflowRuntime) *configuration.Service {
+	t.Helper()
+	switch runtime := runtime.(type) {
+	case *toy.Runtime:
+		return runtime.Service
+	case *sqlite.Runtime:
+		return runtime.Service
+	default:
+		t.Fatalf("unexpected runtime: %T", runtime)
+		return nil
+	}
+}
+
+func TestConfigurationBlockedReadDoesNotHoldScheduler(t *testing.T) {
+	for _, backend := range []string{"toy", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := celltest.Context(context.Background())
+			runtime := configurationBackend(t, backend)
+			service := configurationService(t, runtime)
+			service.Limits.ReadTimeout = 30 * time.Second
+			const tenant = "tenant"
+			cell := scopedCell(t, runtime, ctx, tenant, "owner")
+			job, err := runtime.SubmitJob(ctx, scopedJob(tenant, "reading", cell.Name))
+			require.NoError(t, err)
+			other, err := runtime.SubmitJob(ctx, scopedJob(tenant, "other", cell.Name))
+			require.NoError(t, err)
+			lease := scopedLease(t, runtime, ctx, job.JobKey, "reader", "")
+			_, err = service.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: "mode", Value: json.RawMessage(`"tenant value"`)})
+			require.NoError(t, err)
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			var work sync.WaitGroup
+			t.Cleanup(func() {
+				unblock()
+				work.Wait()
+			})
+			service.Store = configurationReadStore{Store: service.Store, read: func(ctx context.Context) error {
+				close(entered)
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}}
+			type readResult struct {
+				snapshot jobdb.ConfigurationSnapshot
+				err      error
+			}
+			read := make(chan readResult, 1)
+			work.Go(func() {
+				snapshot, err := lease.GetConfiguration(ctx)
+				read <- readResult{snapshot: snapshot, err: err}
+			})
+			select {
+			case <-entered:
+			case result := <-read:
+				t.Fatalf("read did not reach the tenant store: %+v", result)
+			case <-time.After(5 * time.Second):
+				t.Fatal("read did not reach the tenant store")
+			}
+
+			waitForScheduler := func(name string, operation func() error) {
+				t.Helper()
+				done := make(chan error, 1)
+				work.Go(func() { done <- operation() })
+				select {
+				case err := <-done:
+					require.NoError(t, err, name)
+				case result := <-read:
+					t.Fatalf("configuration read returned before %s while the store was blocked: %+v", name, result)
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s stalled while the configuration store was blocked", name)
+				}
+			}
+			waitForScheduler("unrelated lease acquisition", func() error {
+				otherLease, err := runtime.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: other.JobKey, WorkerID: "unrelated", Routes: []jobdb.Route{{JobType: "recipe"}}, LeaseDuration: time.Minute})
+				if err == nil && otherLease == nil {
+					return fmt.Errorf("unrelated job did not acquire a lease")
+				}
+				return err
+			})
+			waitForScheduler("cancellation of the reading job", func() error {
+				return runtime.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: job.JobKey, WorkerID: "operator"})
+			})
+			unblock()
+			select {
+			case result := <-read:
+				require.ErrorIs(t, result.err, jobdb.ErrExecutionLeaseLost)
+				require.Zero(t, result.snapshot)
+			case <-time.After(5 * time.Second):
+				t.Fatal("configuration read did not finish after unblocking the store")
+			}
+		})
+	}
+}
+
+func TestConfigurationLeaseReadDeadline(t *testing.T) {
+	for _, backend := range []string{"toy", "sqlite"} {
+		for _, transport := range []string{"embedded", "tenants", "projects"} {
+			for _, scenario := range []struct {
+				name                string
+				lease, storeTimeout time.Duration
+				wait                bool
+				want                error
+				status              int
+				code                string
+			}{
+				{"lease-expiry", 500 * time.Millisecond, 1500 * time.Millisecond, true, jobdb.ErrExecutionLeaseLost, http.StatusConflict, "execution_lease_lost"},
+				{"store-timeout", 5 * time.Second, 75 * time.Millisecond, true, jobdb.ErrConfigurationUnavailable, http.StatusServiceUnavailable, "configuration_unavailable"},
+				{"store-unavailable", 5 * time.Second, 1500 * time.Millisecond, false, jobdb.ErrConfigurationUnavailable, http.StatusServiceUnavailable, "configuration_unavailable"},
+			} {
+				t.Run(backend+"/"+transport+"/"+scenario.name, func(t *testing.T) {
+					base := configurationBackend(t, backend)
+					service := configurationService(t, base)
+					service.Limits.ReadTimeout = scenario.storeTimeout
+					deadlineSeen := make(chan time.Time, 1)
+					service.Store = configurationReadStore{Store: service.Store, read: func(ctx context.Context) error {
+						deadline, _ := ctx.Deadline()
+						deadlineSeen <- deadline
+						if scenario.wait {
+							<-ctx.Done()
+						}
+						return jobdb.ErrConfigurationUnavailable
+					}}
+					ctx := celltest.Context(context.Background())
+					cell := scopedCell(t, base, ctx, "tenant", "owner")
+					job, err := base.SubmitJob(ctx, scopedJob("tenant", "read", cell.Name))
+					require.NoError(t, err)
+					runtime := base
+					var server *httptest.Server
+					if transport != "embedded" {
+						server = httptest.NewServer(celltest.Handler(remote.NewServer(base)))
+						t.Cleanup(server.Close)
+						newClient := remote.New
+						if transport == "projects" {
+							newClient = remote.NewProjectRuntime
+						}
+						runtime, err = newClient(server.URL, server.Client())
+						require.NoError(t, err)
+					}
+					lease, err := runtime.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: job.JobKey, WorkerID: "reader", Routes: []jobdb.Route{{JobType: "recipe"}}, LeaseDuration: scenario.lease})
+					require.NoError(t, err)
+					require.NotNil(t, lease)
+					expiry := lease.(jobdb.RenewableExecutionLease).LeaseExpiry()
+					if server == nil {
+						snapshot, err := lease.GetConfiguration(context.Background())
+						assert.ErrorIs(t, err, scenario.want)
+						assert.Zero(t, snapshot)
+					} else {
+						path := "/v1/" + transport + "/tenant/jobs/" + job.JobKey.JobId + "/leases/" + lease.LeaseID() + "/configuration"
+						req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+						require.NoError(t, err)
+						req.Header.Set("X-JobDB-Lease-Token", lease.(interface{ LeaseToken() string }).LeaseToken())
+						resp, err := server.Client().Do(req)
+						require.NoError(t, err)
+						defer resp.Body.Close()
+						var body struct{ Code string }
+						require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+						assert.Equal(t, scenario.status, resp.StatusCode)
+						assert.Equal(t, scenario.code, body.Code)
+						assert.Empty(t, resp.Header.Get("ETag"))
+					}
+					select {
+					case deadline := <-deadlineSeen:
+						require.False(t, deadline.IsZero())
+						assert.False(t, deadline.After(expiry), "store deadline %s exceeds lease expiry %s", deadline, expiry)
+					default:
+						t.Fatal("read did not reach the tenant store")
+					}
+					if scenario.want == jobdb.ErrConfigurationUnavailable {
+						require.True(t, time.Now().Before(expiry), "lease expired before store failure was returned")
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestConfigurationConformance(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite"} {
 		for _, transport := range []string{"embedded", "http"} {
@@ -47,6 +244,72 @@ func TestConfigurationConformance(t *testing.T) {
 				runtimetest.RunConfigurationConformance(t, rt)
 			})
 		}
+	}
+}
+func TestConfigurationTenantWriteCatalogErrorsHTTP(t *testing.T) {
+	ctx := celltest.Context(context.Background())
+	installed := &projectcatalog.Service{Store: &projectcatalog.MemoryStore{}}
+	admin := jobdb.WithProjectAdministration(ctx, func(context.Context) error { return nil })
+	require.NoError(t, installed.Install(admin, projectcatalog.Installation{Manifest: projectcatalog.InstallationDigest([]byte("no external participants"))}))
+	const tenant = "missing-project"
+	for _, catalog := range []struct {
+		name     string
+		projects *projectcatalog.Service
+		want     error
+	}{
+		{"missing-project", installed, jobdb.ErrProjectNotFound},
+		{"uninstalled-catalog", &projectcatalog.Service{Store: &projectcatalog.MemoryStore{}}, jobdb.ErrProjectUnavailable},
+	} {
+		t.Run(catalog.name, func(t *testing.T) {
+			runtime := toy.New(toy.WithProjects(catalog.projects))
+			server := httptest.NewServer(celltest.Handler(remote.NewServer(runtime)))
+			t.Cleanup(server.Close)
+			for _, route := range []struct {
+				name      string
+				newClient func(string, *http.Client, ...remote.Option) (*remote.Runtime, error)
+			}{
+				{"tenants", remote.New},
+				{"projects", remote.NewProjectRuntime},
+			} {
+				t.Run(route.name, func(t *testing.T) {
+					client, err := route.newClient(server.URL, server.Client())
+					require.NoError(t, err)
+					for _, operation := range []struct {
+						name, body string
+						write      func(jobdb.ConfigurationAdmin) (string, error)
+					}{
+						{"set", `{"name":"x","value":1}`, func(config jobdb.ConfigurationAdmin) (string, error) {
+							return config.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: "x", Value: json.RawMessage(`1`)})
+						}},
+						{"remove", `{"name":"x"}`, func(config jobdb.ConfigurationAdmin) (string, error) {
+							return config.RemoveTenantConfigurationValue(ctx, jobdb.RemoveTenantConfigurationValueRequest{TenantID: tenant, Name: "x"})
+						}},
+					} {
+						t.Run(operation.name, func(t *testing.T) {
+							_, err := operation.write(runtime)
+							require.ErrorIs(t, err, catalog.want)
+							path := "/v1/" + route.name + "/" + tenant + "/configuration/" + operation.name
+							res, err := server.Client().Post(server.URL+path, "application/json", strings.NewReader(operation.body))
+							require.NoError(t, err)
+							defer res.Body.Close()
+							var response struct {
+								Code    string `json:"code"`
+								Message string `json:"message"`
+							}
+							require.NoError(t, json.NewDecoder(res.Body).Decode(&response))
+							assert.Equal(t, http.StatusInternalServerError, res.StatusCode)
+							assert.Equal(t, "configuration_failed", response.Code)
+							assert.Equal(t, jobdb.ErrConfigurationFailed.Error(), response.Message)
+							assert.Equal(t, "no-store", res.Header.Get("Cache-Control"))
+							assert.Empty(t, res.Header.Get("ETag"))
+							revision, err := operation.write(client)
+							assert.Empty(t, revision)
+							assert.ErrorIs(t, err, jobdb.ErrConfigurationFailed)
+						})
+					}
+				})
+			}
+		})
 	}
 }
 func TestConfigurationHTTPValidation(t *testing.T) {
