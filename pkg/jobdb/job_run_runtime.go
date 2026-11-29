@@ -34,6 +34,7 @@ func GetJobRun(ctx context.Context, runtime JobRunReader, req GetJobRunRequest) 
 	}
 	resp := GetJobRunResponse{
 		Job: JobRunSummary{
+			Superseded:  job.Superseded,
 			AvailableAt: job.AvailableAt,
 			Cell:        job.Cell, CellID: job.CellID, CellRepo: job.CellRepo,
 			RecordKind: job.RecordKind, TerminalFailure: CloneGoalFailure(job.TerminalFailure),
@@ -303,6 +304,7 @@ func loadJobSummary(ctx context.Context, runtime JobRunReader, jobKey JobKey) (J
 				job.BlockingWait = info.BlockingWait
 				job.OtherGoalIDs = info.OtherGoalIDs
 				job.CompletionDetail = info.CompletionDetail
+				job.Superseded = info.Superseded
 				job.ClientPayload = info.ClientPayload
 				job.ExecutionState = info.ExecutionState
 				job.WaitFor = info.WaitFor

@@ -52,6 +52,9 @@ func New(baseURL string, httpClient *http.Client, options ...Option) (*Runtime, 
 }
 
 func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jobdb.JobHandle, error) {
+	if err := r.requireSupersession(ctx, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	if req.Job.GoalID != "" {
 		return r.submitJobWithPrimaryGoal(ctx, req)
 	}
@@ -107,7 +110,7 @@ func submitJobRequestToAPI(ctx context.Context, req jobdb.SubmitJobRequest) (run
 		return runtimeapi.SubmitJobRequest{}, err
 	}
 	return runtimeapi.SubmitJobRequest{
-		Job: runtimeapi.SubmitJob{Cell: req.Job.Cell, CellRepo: stringPtrOrNil(req.Job.CellRepo), Dependencies: dependenciesToAPI(req.Job.Dependencies),
+		Job: runtimeapi.SubmitJob{Supersede: stringPtrOrNil(req.Job.Supersede), Cell: req.Job.Cell, CellRepo: stringPtrOrNil(req.Job.CellRepo), Dependencies: dependenciesToAPI(req.Job.Dependencies),
 			ClientPayloadUpdate: req.Job.ClientPayloadUpdate,
 			AvailableAt:         cloneTime(req.Job.AvailableAt),
 			Data:                data,
@@ -123,6 +126,9 @@ func submitJobRequestToAPI(ctx context.Context, req jobdb.SubmitJobRequest) (run
 }
 
 func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
+	if err := r.requireSupersession(ctx, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	if req.Job.ShareGoal {
 		if err := r.requireGoalPublication(ctx, false); err != nil {
 			return jobdb.JobHandle{}, err
@@ -158,7 +164,7 @@ func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJ
 func submitRestartJobRequestToAPI(ctx context.Context, req jobdb.SubmitRestartJobRequest) (runtimeapi.SubmitRestartJobRequest, error) {
 	body := runtimeapi.SubmitRestartJobRequest{
 		RequestId: stringPtrOrNil(req.RequestID),
-		Job: runtimeapi.SubmitRestartJob{Cell: req.Job.Cell, CellRepo: stringPtrOrNil(req.Job.CellRepo), ShareGoal: &req.Job.ShareGoal, Dependencies: dependenciesToAPI(req.Job.Dependencies),
+		Job: runtimeapi.SubmitRestartJob{Supersede: stringPtrOrNil(req.Job.Supersede), Cell: req.Job.Cell, CellRepo: stringPtrOrNil(req.Job.CellRepo), ShareGoal: &req.Job.ShareGoal, Dependencies: dependenciesToAPI(req.Job.Dependencies),
 			ClientPayloadUpdate: req.Job.ClientPayloadUpdate,
 			LastStepToKeep:      req.Job.LastStepToKeep,
 			PriorJobKey:         toAPIJobKey(req.Job.PriorJobKey),
@@ -196,9 +202,13 @@ func submitRestartJobRequestToAPI(ctx context.Context, req jobdb.SubmitRestartJo
 }
 
 func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) error {
+	if err := r.requireSupersession(ctx, req.Superseded); err != nil {
+		return err
+	}
 	resp, err := r.client.CancelJobWithResponse(ctx, req.JobKey.TenantId, req.JobKey.JobId, runtimeapi.CancelJobRequest{
-		Reason:   stringPtrOrNil(req.Reason),
-		WorkerId: stringPtrOrNil(req.WorkerID),
+		Superseded: stringPtrOrNil(req.Superseded),
+		Reason:     stringPtrOrNil(req.Reason),
+		WorkerId:   stringPtrOrNil(req.WorkerID),
 	})
 	if err != nil {
 		return err
@@ -751,6 +761,9 @@ func (l *remoteExecutionLease) Reschedule(ctx context.Context, req jobdb.Resched
 }
 
 func (l *remoteExecutionLease) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jobdb.JobHandle, error) {
+	if req.Job.Supersede != "" {
+		return jobdb.JobHandle{}, jobdb.ErrLeasePermissionDenied
+	}
 	body, err := submitJobRequestToAPI(ctx, req)
 	if err != nil {
 		return jobdb.JobHandle{}, err
@@ -791,6 +804,9 @@ func (l *remoteExecutionLease) SubmitJob(ctx context.Context, req jobdb.SubmitJo
 }
 
 func (l *remoteExecutionLease) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
+	if req.Job.Supersede != "" {
+		return jobdb.JobHandle{}, jobdb.ErrLeasePermissionDenied
+	}
 	if req.Job.ShareGoal {
 		if err := l.runtime.requireGoalPublication(ctx, false); err != nil {
 			return jobdb.JobHandle{}, err
@@ -896,7 +912,7 @@ func cellResponseError(status int, body []byte) error {
 	var cellError struct{ Code string }
 	if json.Unmarshal(body, &cellError) == nil {
 		switch cellError.Code {
-		case "invalid_request", "forbidden", "not_found", "cell_repo_mismatch", "cell_conflict", "cell_retired", "cell_busy", "request_conflict", "precondition_failed", "precondition_required", "invalid_page_token":
+		case "invalid_request", "forbidden", "not_found", "cell_repo_mismatch", "cell_conflict", "cell_retired", "cell_busy", "request_conflict", "precondition_failed", "precondition_required", "invalid_page_token", "job_supersession_unsupported":
 			return &jobdb.CellError{Code: cellError.Code, Status: status}
 		}
 	}

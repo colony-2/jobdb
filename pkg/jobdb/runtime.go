@@ -54,11 +54,12 @@ type ConsumerRuntime interface {
 
 // JobHandle identifies a job owned by a runtime implementation.
 type JobHandle struct {
-	Cell     string
-	CellID   string
-	CellRepo string
-	GoalID   string
-	JobKey   JobKey
+	SupersedeOutcome *SupersedeOutcome `json:"supersedeOutcome,omitempty"`
+	Cell             string
+	CellID           string
+	CellRepo         string
+	GoalID           string
+	JobKey           JobKey
 }
 
 // ExecutionLease represents a leased unit of work returned by PollWork or
@@ -108,9 +109,10 @@ type SubmitRestartJobRequest struct {
 }
 
 type CancelJobRequest struct {
-	JobKey   JobKey
-	Reason   string
-	WorkerID string
+	Superseded string `json:"superseded,omitempty"`
+	JobKey     JobKey
+	Reason     string
+	WorkerID   string
 }
 
 type PollWorkRequest struct {

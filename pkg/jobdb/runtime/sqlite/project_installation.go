@@ -36,6 +36,7 @@ type ProjectTableInventory struct {
 
 var projectInventoryTables = map[string]string{
 	jobMetadataTable: "tenant_id", jobMetadataEventsTable: "tenant_id",
+	supersededTable: "tenant_id", handoffReceiptTable: "tenant_id",
 	cellConfigurationTable:     "tenant_id",
 	"jobdb_resource_sequences": "tenant_id",
 	"jobdb_resource_receipts":  "tenant_id",
@@ -64,7 +65,7 @@ func inspectProjects(ctx context.Context, conn *sql.Conn, participants string) (
 		return out, e
 	}
 	var tables [][2]string
-	metadataTables, configTables := 0, 0
+	metadataTables, configTables, supersessionTables := 0, 0, 0
 	for rows.Next() {
 		var name, definition string
 		if e = rows.Scan(&name, &definition); e != nil {
@@ -93,6 +94,17 @@ func inspectProjects(ctx context.Context, conn *sql.Conn, participants string) (
 			}
 			configTables++
 		}
+		if name == supersededTable || name == handoffReceiptTable {
+			expected := supersededSchema
+			if name == handoffReceiptTable {
+				expected = handoffReceiptSchema
+			}
+			if !validateJobMetadataSchema(definition, expected) {
+				rows.Close()
+				return out, fmt.Errorf("inconsistent participant schema %s", name)
+			}
+			supersessionTables++
+		}
 		tables = append(tables, [2]string{name, definition})
 	}
 	e = rows.Err()
@@ -100,7 +112,7 @@ func inspectProjects(ctx context.Context, conn *sql.Conn, participants string) (
 	if e != nil {
 		return out, e
 	}
-	if metadataTables == 1 || len(tables)-metadataTables-configTables != len(projectInventoryTables)-3 {
+	if metadataTables == 1 || supersessionTables == 1 || len(tables)-metadataTables-configTables-supersessionTables != len(projectInventoryTables)-5 {
 		return out, fmt.Errorf("incomplete SQLite participant schema")
 	}
 	scopes := map[string]bool{}

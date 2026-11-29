@@ -21,6 +21,7 @@ type DependencyWaitSummary struct {
 // or evaluated dependency explanations. Client payloads and execution state are
 // returned in full from the same listing snapshot.
 type JobSummary struct {
+	Superseded       string                      `json:"superseded,omitempty"`
 	ExtendedMetadata map[string]JobMetadataEntry `json:"extendedMetadata,omitempty"`
 	// ExtendedMetadataComplete has the same meaning as on JobInfo.
 	ExtendedMetadataComplete bool `json:"-"`

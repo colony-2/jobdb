@@ -5291,6 +5291,8 @@ components:
         - configuration_unavailable
         - configuration_failed
         - invalid_request
+        - forbidden
+        - job_supersession_unsupported
         - cell_restore_unsupported
         - invalid_append_request
         - append_busy
@@ -5596,6 +5598,8 @@ components:
         - cellRepo
       additionalProperties: false
       properties:
+        supersedeOutcome:
+          $ref: '#/components/schemas/SupersedeOutcome'
         goalId:
           type: string
         jobKey:
@@ -5606,6 +5610,17 @@ components:
           $ref: '#/components/schemas/CellRepo'
         cellId:
           $ref: '#/components/schemas/CellId'
+    SupersedeOutcome:
+      type: object
+      additionalProperties: false
+      required: [previousJobId, status]
+      properties:
+        previousJobId:
+          type: string
+        status:
+          type: string
+          enum: [cancelled, already_finished, cancel_failed]
+          description: The replacement was published even if cancellation failed or could not be confirmed.
     JobPrerequisite:
       type: object
       required: [jobId, condition]
@@ -5804,15 +5819,6 @@ components:
         requestTime:
           type: string
           format: date-time
-    AppendJobTemplate:
-      allOf:
-        - $ref: '#/components/schemas/SubmitJob'
-        - type: object
-          properties:
-            jobId:
-              type: string
-            goalId:
-              type: string
     AdditionalInputChapter:
       type: object
       required: [kind, input]
@@ -5827,14 +5833,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AppendArtifactReference'
-    SubmitJob:
+    JobSubmissionTemplate:
       type: object
       required:
         - jobType
         - data
         - cell
-      additionalProperties: false
-      properties:
+      properties: &jobSubmissionProperties
         dependencies:
           type: array
           items:
@@ -5862,11 +5867,32 @@ components:
           $ref: '#/components/schemas/CellName'
         cellRepo:
           $ref: '#/components/schemas/CellRepo'
+    SubmitJob:
+      type: object
+      required: [jobType, data, cell]
+      additionalProperties: false
+      properties:
+        <<: *jobSubmissionProperties
+        supersede:
+          type: string
+          description: Cancel this job in the same scope after confirming publication. Not allowed with a lease.
+    AppendJobTemplate:
+      allOf:
+        - $ref: '#/components/schemas/JobSubmissionTemplate'
+        - type: object
+          properties:
+            jobId:
+              type: string
+            goalId:
+              type: string
     JobGoalCapabilities:
       type: object
       additionalProperties: false
       required: [immutableMembership, atomicAdmission, terminalFailureRecords]
       properties:
+        supersession:
+          type: boolean
+          description: Supports linked cancellation and submission handoffs. Treat omission as unsupported.
         immutableMembership:
           type: boolean
           description: One immutable primary goal selected only at job creation.
@@ -5913,6 +5939,9 @@ components:
         - cell
       additionalProperties: false
       properties:
+        supersede:
+          type: string
+          description: Cancel this job in the same scope after confirming publication. Not allowed with a lease.
         shareGoal:
           type: boolean
         dependencies:
@@ -5970,6 +5999,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        superseded:
+          type: string
+          description: Published replacement in the same scope. A 204 alone does not confirm the link.
         reason:
           type: string
         workerId:
@@ -6526,6 +6558,9 @@ components:
         - cellRepo
       additionalProperties: false
       properties:
+        superseded:
+          type: string
+          description: Replacement job ID, omitted unless the reader can see both jobs.
         extendedMetadata:
           type: object
           additionalProperties: {$ref: '#/components/schemas/JobMetadataEntry'}
@@ -6735,6 +6770,9 @@ components:
       description: List responses include stored completion detail, full opaque client payload and revision, execution state, prerequisites, and application metadata. Only additional memberships and evaluated dependency explanations require detail APIs.
       additionalProperties: false
       properties:
+        superseded:
+          type: string
+          description: Replacement job ID, omitted unless the reader can see both jobs.
         extendedMetadata:
           type: object
           additionalProperties: {$ref: '#/components/schemas/JobMetadataEntry'}
@@ -7321,6 +7359,8 @@ components:
         - cellRepo
       additionalProperties: false
       properties:
+        supersedeOutcome:
+          $ref: '#/components/schemas/SupersedeOutcome'
         goalId:
           type: string
         jobKey:
@@ -7345,6 +7385,9 @@ components:
         - cellRepo
       additionalProperties: false
       properties:
+        superseded:
+          type: string
+          description: Replacement job ID, omitted unless the reader can see both jobs.
         extendedMetadata:
           type: object
           additionalProperties: {$ref: '#/components/schemas/JobMetadataEntry'}
@@ -7457,6 +7500,9 @@ components:
       description: List responses include stored completion detail, full opaque client payload and revision, execution state, prerequisites, and application metadata. Only additional memberships and evaluated dependency explanations require detail APIs.
       additionalProperties: false
       properties:
+        superseded:
+          type: string
+          description: Replacement job ID, omitted unless the reader can see both jobs.
         extendedMetadata:
           type: object
           additionalProperties: {$ref: '#/components/schemas/JobMetadataEntry'}
@@ -7766,6 +7812,9 @@ components:
         - cell
       additionalProperties: false
       properties:
+        supersede:
+          type: string
+          description: Cancel this job in the same scope after confirming publication. Not allowed with a lease.
         shareGoal:
           type: boolean
         dependencies:

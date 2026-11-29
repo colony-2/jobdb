@@ -79,6 +79,8 @@ func localCellAdministration(next http.Handler) http.Handler {
 		// goal eligibility and destination authority remain runtime checks.
 		ctx = jobdb.WithProjectAdministration(ctx, func(context.Context) error { return nil })
 		ctx = jobdb.WithPrimaryGoalSelectionAuthorizer(ctx, func(context.Context, jobdb.GoalKey, jobdb.ResolvedCell) error { return nil })
+		ctx = jobdb.WithJobCancellationAuthorizer(ctx, func(context.Context, jobdb.JobKey) error { return nil })
+		ctx = jobdb.WithJobReadAuthorizer(ctx, func(context.Context, jobdb.JobKey) error { return nil })
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

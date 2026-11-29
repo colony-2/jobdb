@@ -13,11 +13,15 @@ func (s *proxyServer) GetJobGoalCapabilities(_ context.Context, _ runtimeapi.Get
 	if provider, ok := s.runtime.(jobdb.JobGoalCapability); ok {
 		capabilities = provider.JobGoalCapabilities()
 	}
-	return runtimeapi.GetJobGoalCapabilities200JSONResponse{
+	response := runtimeapi.GetJobGoalCapabilities200JSONResponse{
 		ImmutableMembership:    capabilities.ImmutableMembership,
 		AtomicAdmission:        capabilities.AtomicAdmission,
 		TerminalFailureRecords: capabilities.TerminalFailureRecords,
-	}, nil
+	}
+	if supports := supportsSupersession(s.runtime); supports {
+		response.Supersession = &supports
+	}
+	return response, nil
 }
 
 // GetJobGoalCapabilities queries backend guarantees without inspecting goal

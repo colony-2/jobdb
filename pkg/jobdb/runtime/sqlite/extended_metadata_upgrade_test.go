@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,9 +32,8 @@ func TestJobExtendedMetadataSQLiteUpgradeFromMain(t *testing.T) {
 	before, err := InspectProjectInstallation(ctx, db, manifest)
 	require.NoError(t, err)
 	require.Equal(t, 15, before.Format)
-	for _, table := range before.Tables {
-		require.NotContains(t, table.Name, "extended_job_metadata")
-	}
+	const explicitNonTableSchema = `SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE type<>'table' AND sql IS NOT NULL ORDER BY name`
+	beforeNonTableSchema := storedQuery(t, db, explicitNonTableSchema)
 	goalStates := map[string]jobdb.GoalState{"ready": jobdb.GoalOpen, "retained": jobdb.GoalSucceeded}
 	assertExisting := func(reader jobdb.ConsumerRuntime, runtime *Runtime, states map[string]jobdb.GoalState) {
 		t.Helper()
@@ -66,23 +66,27 @@ func TestJobExtendedMetadataSQLiteUpgradeFromMain(t *testing.T) {
 	t.Cleanup(func() { _ = runtime.Close(ctx) })
 	after, err := InspectProjectInstallation(ctx, db, manifest)
 	require.NoError(t, err)
+	wantAddedTables := []string{
+		"jobdb_cell_configuration",
+		"jobdb_extended_job_metadata",
+		"jobdb_extended_job_metadata_events",
+		"jobdb_handoff_receipts",
+		"jobdb_superseded",
+	}
 	var originalTables []ProjectTableInventory
-	var cellConfigurationTables int
+	var addedTables []string
 	for _, table := range after.Tables {
-		if table.Name == cellConfigurationTable {
-			require.Zero(t, table.Rows)
-			cellConfigurationTables++
-			continue
-		}
-		if table.Name == jobMetadataTable || table.Name == jobMetadataEventsTable {
-			require.Zero(t, table.Rows)
+		if slices.Contains(wantAddedTables, table.Name) {
+			require.Zero(t, table.Rows, "%s must start empty", table.Name)
+			addedTables = append(addedTables, table.Name)
 		} else {
 			originalTables = append(originalTables, table)
 		}
 	}
-	require.Equal(t, 1, cellConfigurationTables)
-	require.Len(t, after.Tables, len(before.Tables)+3)
+	require.ElementsMatch(t, wantAddedTables, addedTables)
 	require.Equal(t, before.Tables, originalTables)
+	require.Equal(t, beforeNonTableSchema, storedQuery(t, db, explicitNonTableSchema))
+	require.Equal(t, before.Format, after.Format)
 	require.Equal(t, before.Scopes, after.Scopes)
 	assertExisting(runtime, runtime, goalStates)
 	key := jobdb.JobKey{TenantId: "c2", JobId: "retained"}

@@ -22,6 +22,9 @@ func encodeProjectCLI(w io.Writer, value any) error {
 				"cancelRequested": j.CancelRequested, "createdAt": j.CreatedAt, "archivedAt": j.ArchivedAt, "clientPayload": j.ClientPayload,
 				"clientPayloadRevision": j.ClientPayloadRevision, "executionState": j.ExecutionState, "metadata": j.Metadata, "schemaHash": j.SchemaHash, "parentJobId": j.ParentJobID, "blockingWaitSummary": j.BlockingWaitSummary,
 			})
+			if j.Superseded != "" {
+				rows[len(rows)-1]["superseded"] = j.Superseded
+			}
 		}
 		return json.NewEncoder(w).Encode(struct {
 			Jobs          []map[string]any `json:"jobs"`

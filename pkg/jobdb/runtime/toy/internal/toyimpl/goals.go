@@ -203,6 +203,19 @@ func (e *ToyEngine) publishGoalLocked(ctx context.Context, key jobdb.JobKey, rec
 	if err := engine.CheckCycle(key.TenantId, jobdb.DependencyTarget{GoalID: p.GoalID}); err != nil {
 		return err
 	}
+	intent, err := goalstate.HandoffFromDescriptor(p.Request.Descriptor)
+	if err != nil {
+		return err
+	}
+	if intent.PreviousJobID != "" {
+		if _, err = goalstate.ValidateHandoffTarget(key, intent.PreviousJobID); err != nil {
+			return err
+		}
+		if e.handoffs == nil {
+			e.handoffs = make(map[jobdb.JobKey]goalstate.HandoffReceipt)
+		}
+		e.handoffs[key] = goalstate.HandoffReceipt{Key: key, Intent: intent}
+	}
 	if p.Request.SelectedGoalID != "" {
 		h := target.Handle(key, p.GoalID)
 		p.Receipt = &h

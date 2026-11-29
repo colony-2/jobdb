@@ -70,6 +70,10 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		return jobdb.JobHandle{}, err
 	}
 	parentJobID = prep.ParentJobID
+	store := handoffStore{r}
+	if err = goalstate.CheckHandoff(ctx, store, prep, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	reserved, err := r.PrepareJob(ctx, prep)
 	err = submissionStorageError(err, "prepare_job", prep.Key, nil)
 	if err != nil {
@@ -83,6 +87,9 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		}
 	}()
 	req.Job.JobID = reserved.Key.JobId
+	if req.Job.Supersede != "" {
+		defer func() { handle, retErr = goalstate.FinishHandoff(ctx, store, prep, reserved.Published, handle, retErr) }()
+	}
 	if reserved.Published {
 		return reserved.AcceptedHandle(req.Job.GoalID != "")
 	}
@@ -203,6 +210,10 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		return jobdb.JobHandle{}, err
 	}
 	parentJobID = prep.ParentJobID
+	store := handoffStore{r}
+	if err = goalstate.CheckHandoff(ctx, store, prep, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	reserved, err := r.PrepareJob(ctx, prep)
 	err = submissionStorageError(err, "prepare_job", prep.Key, nil)
 	if err != nil {
@@ -216,6 +227,9 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		}
 	}()
 	req.Job.JobID = reserved.Key.JobId
+	if req.Job.Supersede != "" {
+		defer func() { handle, retErr = goalstate.FinishHandoff(ctx, store, prep, reserved.Published, handle, retErr) }()
+	}
 	if reserved.Published {
 		return reserved.Target.Handle(reserved.Key, reserved.GoalID), nil
 	}
@@ -412,9 +426,29 @@ func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) err
 	if err := r.validate(); err != nil {
 		return err
 	}
-	now := r.now()
+	if req.Superseded != "" {
+		if err := goalstate.AuthorizeLinkedCancellation(ctx, req, (handoffStore{r}).VisibleJob); err != nil {
+			return err
+		}
+	}
 	return r.withTx(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `
+		_, err := r.cancelJobTx(ctx, tx, req)
+		return err
+	})
+}
+
+func (r *Runtime) cancelJobTx(ctx context.Context, tx *sql.Tx, req jobdb.CancelJobRequest) (jobdb.SupersedeStatus, error) {
+	if req.Superseded != "" {
+		if err := visibleJob(ctx, tx, req.JobKey); err != nil {
+			return "", err
+		}
+		replacement := jobdb.JobKey{TenantId: req.JobKey.TenantId, JobId: req.Superseded}
+		if err := visibleJob(ctx, tx, replacement); err != nil {
+			return "", err
+		}
+	}
+	now := r.now()
+	result, err := tx.ExecContext(ctx, `
 UPDATE jobdb_jobs
 SET cancel_requested = 1,
 	archived_at_ns = COALESCE(archived_at_ns, ?),
@@ -425,18 +459,35 @@ SET cancel_requested = 1,
 	lease_expires_at_ns = NULL,
 	updated_at_ns = ?
 WHERE tenant_id = ? AND job_id = ? AND archived_at_ns IS NULL`,
-			timeToNS(now), req.Reason, timeToNS(now), req.JobKey.TenantId, req.JobKey.JobId)
-		if err != nil {
-			return err
-		}
-		n, _ := result.RowsAffected()
-		if n == 0 {
-			// Cancellation is a no-op after finalization; preserve its outcome.
+		timeToNS(now), req.Reason, timeToNS(now), req.JobKey.TenantId, req.JobKey.JobId)
+	if err != nil {
+		return "", err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if count == 0 {
+		if req.Superseded == "" {
 			_, err := r.loadJobRowTx(ctx, tx, req.JobKey)
-			return err
+			return jobdb.SupersedeAlreadyFinished, err
 		}
-		return goalEngine(ctx, tx).Complete(req.JobKey)
-	})
+		var linked string
+		err = tx.QueryRowContext(ctx, `SELECT replacement_id FROM jobdb_superseded WHERE tenant_id=? AND job_id=?`, req.JobKey.TenantId, req.JobKey.JobId).Scan(&linked)
+		if err == nil && linked == req.Superseded {
+			return jobdb.SupersedeCancelled, nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		return jobdb.SupersedeAlreadyFinished, nil
+	}
+	if req.Superseded != "" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO jobdb_superseded(tenant_id,job_id,replacement_id) VALUES(?,?,?)`, req.JobKey.TenantId, req.JobKey.JobId, req.Superseded); err != nil {
+			return "", err
+		}
+	}
+	return jobdb.SupersedeCancelled, goalEngine(ctx, tx).Complete(req.JobKey)
 }
 
 func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jobdb.ExecutionLease, error) {
@@ -803,6 +854,12 @@ func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (jobdb.JobInf
 		Status:     status,
 		Data:       &jobInfoTaskData{err: jobdb.ErrJobNotComplete},
 		SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(row.metadata),
+	}
+	if status == jobdb.JobStatusCancelled {
+		var replacement string
+		if r.db.QueryRowContext(ctx, `SELECT `+supersededProjectionSQL+` FROM jobdb_jobs p WHERE p.tenant_id=? AND p.job_id=?`, jobKey.TenantId, jobKey.JobId).Scan(&replacement) == nil {
+			job.Superseded = goalstate.ProjectSuperseded(ctx, jobKey, replacement, (handoffStore{r}).VisibleJob)
+		}
 	}
 	if !row.recordKind.IsTerminalRecord() && jobdb.AuthorizeCell(ctx, jobKey.TenantId, row.cell.CellID, "jobs.list") == nil {
 		var raw []byte

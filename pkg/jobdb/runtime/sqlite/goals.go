@@ -253,6 +253,23 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 		if e = req.Key.Validate(); e != nil {
 			return e
 		}
+		intent, e := goalstate.HandoffFromDescriptor(req.Descriptor)
+		if e != nil {
+			return e
+		}
+		if intent.PreviousJobID != "" {
+			if _, e = goalstate.ValidateHandoffTarget(req.Key, intent.PreviousJobID); e != nil {
+				return e
+			}
+			var existing int
+			e = tx.QueryRowContext(ctx, `SELECT 1 FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, req.Key.TenantId, req.Key.JobId).Scan(&existing)
+			if e == nil {
+				return jobdb.NewExistingJobMismatchError("destination has no matching handoff intent")
+			}
+			if !errors.Is(e, sql.ErrNoRows) {
+				return e
+			}
+		}
 		if req.RequestID != "" {
 			var previous string
 			e = tx.QueryRowContext(ctx, `SELECT descriptor FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, req.Key.TenantId, req.Key.JobId).Scan(&previous)

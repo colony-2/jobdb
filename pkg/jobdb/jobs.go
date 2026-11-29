@@ -8,6 +8,7 @@ import (
 // SubmitJob defines the parameters for starting a new workflow job.
 // If JobID is provided, it will be used as the job identifier; otherwise, a new unique ID will be generated.
 type SubmitJob struct {
+	Supersede string `json:"supersede,omitempty"`
 	// GoalID selects an existing primary goal. It requires an explicit JobID and
 	// backend support; omission preserves independent goal creation.
 	GoalID              string `json:",omitempty"`
@@ -36,6 +37,7 @@ type ExecutionRestart struct {
 // SubmitRestartJob creates a new job with a retained history prefix and a copy
 // of PriorJobKey's application metadata. Metadata cannot be overridden.
 type SubmitRestartJob struct {
+	Supersede           string `json:"supersede,omitempty"`
 	Cell                string
 	CellRepo            string
 	ShareGoal           bool
@@ -66,8 +68,9 @@ type JobPrerequisite struct {
 }
 
 type CancelJob struct {
-	JobKey JobKey
-	Reason string
+	Superseded string `json:"superseded,omitempty"`
+	JobKey     JobKey
+	Reason     string
 }
 
 type JobStatus string
@@ -84,6 +87,7 @@ const (
 )
 
 type JobInfo struct {
+	Superseded       string                      `json:"superseded,omitempty"`
 	ExtendedMetadata map[string]JobMetadataEntry `json:"extendedMetadata,omitempty"`
 	// ExtendedMetadataComplete attests that the same read returned all entries,
 	// including tombstones, for this job and caller. Only then does a missing

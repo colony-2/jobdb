@@ -18,6 +18,25 @@ func descriptor(t *testing.T, job jobdb.SubmitJob) Preparation {
 	return p
 }
 
+func TestHandoffFromDescriptor(t *testing.T) {
+	for _, descriptor := range []string{
+		`pending`,
+		`{"Kind":"reservation","Job":{"supersede":"old"},"Principal":"owner"}`,
+		`{"Kind":"submit","Job":{"JobType":"work"}}`,
+	} {
+		intent, err := HandoffFromDescriptor(descriptor)
+		require.NoError(t, err, "%s", descriptor)
+		require.Empty(t, intent, "%s", descriptor)
+	}
+	for _, kind := range []string{"submit", "restart"} {
+		intent, err := HandoffFromDescriptor(`{"Kind":"` + kind + `","Job":{"supersede":"old"},"Principal":"owner"}`)
+		require.NoError(t, err)
+		require.Equal(t, HandoffIntent{PreviousJobID: "old", Principal: "owner"}, intent)
+	}
+	_, err := HandoffFromDescriptor(`{"Kind":"submit","Job":{"supersede":123}}`)
+	require.Error(t, err)
+}
+
 func TestSubmitDescriptorLegacyCompatibility(t *testing.T) {
 	job := jobdb.SubmitJob{TenantId: "tenant", JobID: "dest", JobType: "work", Cell: "alias", CellRepo: "example.test/work"}
 	p := descriptor(t, job)

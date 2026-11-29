@@ -72,6 +72,10 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	if _, err := r.submissionParent(ctx, preparation.Key.TenantId, parentJobID); err != nil {
 		return jobdb.JobHandle{}, err
 	}
+	store := r.handoffStore()
+	if err = goalstate.CheckHandoff(ctx, store, preparation, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	reserved, err := r.scheduler.PrepareJob(ctx, preparation)
 	err = jobdb.ClassifyRuntimeIO(err, "prepare_job", &preparation.Key, nil)
 	if err != nil {
@@ -87,6 +91,11 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		}
 	}()
 	req.Job.JobID = reserved.Key.JobId
+	if req.Job.Supersede != "" {
+		defer func() {
+			handle, retErr = goalstate.FinishHandoff(ctx, store, preparation, reserved.Published, handle, retErr)
+		}()
+	}
 	if reserved.Published {
 		if _, err := r.submissionParent(ctx, reserved.Key.TenantId, parentJobID); err != nil {
 			return jobdb.JobHandle{}, err

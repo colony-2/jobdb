@@ -58,6 +58,7 @@ const (
 	ErrorCodeDependencyWaitNotFound            ErrorCode = "dependency_wait_not_found"
 	ErrorCodeExecutionLeaseLost                ErrorCode = "execution_lease_lost"
 	ErrorCodeExistingJobMismatch               ErrorCode = "existing_job_mismatch"
+	ErrorCodeForbidden                         ErrorCode = "forbidden"
 	ErrorCodeGoalConflict                      ErrorCode = "goal_conflict"
 	ErrorCodeGoalNotFound                      ErrorCode = "goal_not_found"
 	ErrorCodeInternal                          ErrorCode = "internal"
@@ -72,6 +73,7 @@ const (
 	ErrorCodeJobSchemaArchived                 ErrorCode = "job_schema_archived"
 	ErrorCodeJobSchemaNotFound                 ErrorCode = "job_schema_not_found"
 	ErrorCodeJobSchemaValidationFailed         ErrorCode = "job_schema_validation_failed"
+	ErrorCodeJobSupersessionUnsupported        ErrorCode = "job_supersession_unsupported"
 	ErrorCodeLeasePermissionDenied             ErrorCode = "lease_permission_denied"
 	ErrorCodeNotFound                          ErrorCode = "not_found"
 	ErrorCodePrimaryGoalSelectionForbidden     ErrorCode = "primary_goal_selection_forbidden"
@@ -230,6 +232,13 @@ const (
 	RestartExtra RestartExtraChapterKind = "restartExtra"
 )
 
+// Defines values for SupersedeOutcomeStatus.
+const (
+	AlreadyFinished SupersedeOutcomeStatus = "already_finished"
+	CancelFailed    SupersedeOutcomeStatus = "cancel_failed"
+	Cancelled       SupersedeOutcomeStatus = "cancelled"
+)
+
 // Defines values for TaskAttemptOutcomeChapterKind.
 const (
 	TaskAttemptOutcome TaskAttemptOutcomeChapterKind = "taskAttemptOutcome"
@@ -352,8 +361,11 @@ type ArtifactWrite = ArtifactUpload
 
 // CancelJobRequest defines model for CancelJobRequest.
 type CancelJobRequest struct {
-	Reason   *string `json:"reason,omitempty"`
-	WorkerId *string `json:"workerId,omitempty"`
+	Reason *string `json:"reason,omitempty"`
+
+	// Superseded Published replacement in the same scope. A 204 alone does not confirm the link.
+	Superseded *string `json:"superseded,omitempty"`
+	WorkerId   *string `json:"workerId,omitempty"`
 }
 
 // CellId Opaque server-generated stable identity. JobDB resolves names to this ID and stores it on owned resources. c2j may use names for submission and ignore the ID until needed.
@@ -749,6 +761,33 @@ type JobStatus string
 // JobStore defines model for JobStore.
 type JobStore string
 
+// JobSubmissionTemplate defines model for JobSubmissionTemplate.
+type JobSubmissionTemplate struct {
+	AvailableAt *time.Time `json:"availableAt,omitempty"`
+
+	// Cell Tenant-unique case-sensitive name. Current names and permanent former-name aliases share uniqueness, including retired cells. root is an ordinary name with no special privileges.
+	Cell CellName `json:"cell"`
+
+	// CellRepo Credential-free repository locator. Accept recognized host/owner/repo, HTTPS,
+	// and standard-port SSH/SCP forms. Canonicalize to lowercase-host/repository-path,
+	// preserving path case and removing one .git suffix and trailing slash. Ignore
+	// SSH transport username. Reject HTTP credentials, query/fragment components,
+	// empty/traversing paths, unsupported custom transports/ports, and local paths.
+	// Deployment-managed aliases can map otherwise unsupported locators to a shared
+	// canonical identity. Do not guess equivalence. No network/provider validation
+	// is performed. Cells return the canonical form, e.g. github.com/colony-2/payments.
+	// Git clone transport and authentication are separate c2j configuration.
+	CellRepo            *CellRepo            `json:"cellRepo,omitempty"`
+	ClientPayloadUpdate *ClientPayloadUpdate `json:"clientPayloadUpdate,omitempty"`
+	Data                TaskDataWrite        `json:"data"`
+	Dependencies        *[]Dependency        `json:"dependencies,omitempty"`
+	JobType             string               `json:"jobType"`
+	Metadata            *Metadata            `json:"metadata,omitempty"`
+	Prerequisites       *[]JobPrerequisite   `json:"prerequisites,omitempty"`
+	RunPolicy           *RunPolicy           `json:"runPolicy,omitempty"`
+	Schema              *JobSchemaSelector   `json:"schema,omitempty"`
+}
+
 // JobTaskFilter defines model for JobTaskFilter.
 type JobTaskFilter struct {
 	JobType  string `json:"jobType"`
@@ -1030,9 +1069,10 @@ type ProjectJobHandle struct {
 	// canonical identity. Do not guess equivalence. No network/provider validation
 	// is performed. Cells return the canonical form, e.g. github.com/colony-2/payments.
 	// Git clone transport and authentication are separate c2j configuration.
-	CellRepo CellRepo      `json:"cellRepo"`
-	GoalId   string        `json:"goalId"`
-	JobKey   ProjectJobKey `json:"jobKey"`
+	CellRepo         CellRepo          `json:"cellRepo"`
+	GoalId           string            `json:"goalId"`
+	JobKey           ProjectJobKey     `json:"jobKey"`
+	SupersedeOutcome *SupersedeOutcome `json:"supersedeOutcome,omitempty"`
 }
 
 // ProjectJobInfo defines model for ProjectJobInfo.
@@ -1079,12 +1119,15 @@ type ProjectJobInfo struct {
 
 	// OtherGoalIds Deprecated; always empty. Jobs have only their immutable primary goal.
 	// Deprecated: Membership is the immutable primary goal.
-	OtherGoalIds    []string       `json:"otherGoalIds"`
-	RecordKind      JobRecordKind  `json:"recordKind,omitempty"`
-	SchemaHash      *JobSchemaHash `json:"schemaHash,omitempty"`
-	Status          JobStatus      `json:"status"`
-	TerminalFailure *GoalFailure   `json:"terminalFailure,omitempty"`
-	WaitFor         *[]string      `json:"waitFor,omitempty"`
+	OtherGoalIds []string       `json:"otherGoalIds"`
+	RecordKind   JobRecordKind  `json:"recordKind,omitempty"`
+	SchemaHash   *JobSchemaHash `json:"schemaHash,omitempty"`
+	Status       JobStatus      `json:"status"`
+
+	// Superseded Replacement job ID, omitted unless the reader can see both jobs.
+	Superseded      *string      `json:"superseded,omitempty"`
+	TerminalFailure *GoalFailure `json:"terminalFailure,omitempty"`
+	WaitFor         *[]string    `json:"waitFor,omitempty"`
 }
 
 // ProjectJobKey defines model for ProjectJobKey.
@@ -1158,13 +1201,16 @@ type ProjectJobSummary struct {
 	Metadata           *Metadata  `json:"metadata,omitempty"`
 	NextRoute          *Route     `json:"nextRoute,omitempty"`
 	// Deprecated: Not populated by ordinary job lists. Use GetJob for details.
-	OtherGoalIds    []string       `json:"otherGoalIds"`
-	ParentJobId     *string        `json:"parentJobId,omitempty"`
-	RecordKind      JobRecordKind  `json:"recordKind,omitempty"`
-	SchemaHash      *JobSchemaHash `json:"schemaHash,omitempty"`
-	Status          JobStatus      `json:"status"`
-	TerminalFailure *GoalFailure   `json:"terminalFailure,omitempty"`
-	WaitFor         []string       `json:"waitFor"`
+	OtherGoalIds []string       `json:"otherGoalIds"`
+	ParentJobId  *string        `json:"parentJobId,omitempty"`
+	RecordKind   JobRecordKind  `json:"recordKind,omitempty"`
+	SchemaHash   *JobSchemaHash `json:"schemaHash,omitempty"`
+	Status       JobStatus      `json:"status"`
+
+	// Superseded Replacement job ID, omitted unless the reader can see both jobs.
+	Superseded      *string      `json:"superseded,omitempty"`
+	TerminalFailure *GoalFailure `json:"terminalFailure,omitempty"`
+	WaitFor         []string     `json:"waitFor"`
 }
 
 // ProjectKeepAliveLeaseResponse defines model for ProjectKeepAliveLeaseResponse.
@@ -1341,6 +1387,9 @@ type ProjectSubmitRestartJob struct {
 	PriorJobKey         ProjectJobKey        `json:"priorJobKey"`
 	Schema              *JobSchemaSelector   `json:"schema,omitempty"`
 	ShareGoal           *bool                `json:"shareGoal,omitempty"`
+
+	// Supersede Cancel this job in the same scope after confirming publication. Not allowed with a lease.
+	Supersede *string `json:"supersede,omitempty"`
 }
 
 // ProjectSubmitRestartJobRequest defines model for ProjectSubmitRestartJobRequest.
@@ -1556,6 +1605,9 @@ type SubmitJob struct {
 	Prerequisites       *[]JobPrerequisite   `json:"prerequisites,omitempty"`
 	RunPolicy           *RunPolicy           `json:"runPolicy,omitempty"`
 	Schema              *JobSchemaSelector   `json:"schema,omitempty"`
+
+	// Supersede Cancel this job in the same scope after confirming publication. Not allowed with a lease.
+	Supersede *string `json:"supersede,omitempty"`
 }
 
 // SubmitJobRequest defines model for SubmitJobRequest.
@@ -1564,6 +1616,17 @@ type SubmitJobRequest struct {
 	RequestTime *time.Time `json:"requestTime,omitempty"`
 	WorkerId    *string    `json:"workerId,omitempty"`
 }
+
+// SupersedeOutcome defines model for SupersedeOutcome.
+type SupersedeOutcome struct {
+	PreviousJobId string `json:"previousJobId"`
+
+	// Status The replacement was published even if cancellation failed or could not be confirmed.
+	Status SupersedeOutcomeStatus `json:"status"`
+}
+
+// SupersedeOutcomeStatus The replacement was published even if cancellation failed or could not be confirmed.
+type SupersedeOutcomeStatus string
 
 // SystemErrorPayload defines model for SystemErrorPayload.
 type SystemErrorPayload struct {

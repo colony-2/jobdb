@@ -362,6 +362,9 @@ func (s *proxyServer) SubmitJob(ctx context.Context, request runtimeapi.SubmitJo
 	if err != nil {
 		return nil, badRequest(err.Error())
 	}
+	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
+		return nil, err
+	}
 	handle, err := s.runtime.SubmitJob(ctx, req)
 	if err != nil {
 		return nil, err
@@ -376,6 +379,9 @@ func (s *proxyServer) PutJob(ctx context.Context, request runtimeapi.PutJobReque
 	req, err := submitJobRequestFromAPI(*request.Body, request.TenantId, request.JobId)
 	if err != nil {
 		return nil, badRequest(err.Error())
+	}
+	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
+		return nil, err
 	}
 	handle, err := s.runtime.SubmitJob(ctx, req)
 	if err != nil {
@@ -398,7 +404,7 @@ func submitJobRequestFromAPI(body runtimeapi.SubmitJobRequest, tenantID string, 
 		return jobdb.SubmitJobRequest{}, err
 	}
 	return jobdb.SubmitJobRequest{
-		Job: jobdb.SubmitJob{Cell: body.Job.Cell, CellRepo: stringValue(body.Job.CellRepo), Dependencies: dependenciesFromAPI(body.Job.Dependencies),
+		Job: jobdb.SubmitJob{Supersede: stringValue(body.Job.Supersede), Cell: body.Job.Cell, CellRepo: stringValue(body.Job.CellRepo), Dependencies: dependenciesFromAPI(body.Job.Dependencies),
 			ClientPayloadUpdate: body.Job.ClientPayloadUpdate,
 			AvailableAt:         cloneTime(body.Job.AvailableAt),
 			TenantId:            tenantID,
@@ -579,6 +585,9 @@ func (s *proxyServer) SubmitRestartJob(ctx context.Context, request runtimeapi.S
 	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
 		return nil, jobdb.ErrJobGoalSemanticsUnsupported
 	}
+	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
+		return nil, err
+	}
 	handle, err := s.runtime.SubmitRestartJob(ctx, req)
 	if err != nil {
 		return nil, err
@@ -597,6 +606,9 @@ func (s *proxyServer) PutRestartJob(ctx context.Context, request runtimeapi.PutR
 	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
 		return nil, jobdb.ErrJobGoalSemanticsUnsupported
 	}
+	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
+		return nil, err
+	}
 	handle, err := s.runtime.SubmitRestartJob(ctx, req)
 	if err != nil {
 		return nil, err
@@ -605,7 +617,7 @@ func (s *proxyServer) PutRestartJob(ctx context.Context, request runtimeapi.PutR
 }
 
 func submitRestartJobRequestFromAPI(body runtimeapi.SubmitRestartJobRequest, tenantID string, jobID string) (jobdb.SubmitRestartJobRequest, error) {
-	job := jobdb.SubmitRestartJob{Cell: body.Job.Cell, CellRepo: stringValue(body.Job.CellRepo), ShareGoal: boolValue(body.Job.ShareGoal), Dependencies: dependenciesFromAPI(body.Job.Dependencies),
+	job := jobdb.SubmitRestartJob{Supersede: stringValue(body.Job.Supersede), Cell: body.Job.Cell, CellRepo: stringValue(body.Job.CellRepo), ShareGoal: boolValue(body.Job.ShareGoal), Dependencies: dependenciesFromAPI(body.Job.Dependencies),
 		ClientPayloadUpdate: body.Job.ClientPayloadUpdate,
 		PriorJobKey:         fromAPIJobKey(body.Job.PriorJobKey),
 		LastStepToKeep:      body.Job.LastStepToKeep,
@@ -666,7 +678,11 @@ func (s *proxyServer) CancelJob(ctx context.Context, request runtimeapi.CancelJo
 	if request.Body == nil {
 		return nil, badRequest("cancel job body is required")
 	}
+	if err := requireSupersession(s.runtime, stringValue(request.Body.Superseded)); err != nil {
+		return nil, err
+	}
 	err := s.runtime.CancelJob(ctx, jobdb.CancelJobRequest{
+		Superseded: stringValue(request.Body.Superseded),
 		JobKey: jobdb.JobKey{
 			TenantId: request.TenantId,
 			JobId:    request.JobId,
@@ -979,6 +995,9 @@ func (s *proxyServer) SubmitJobWithLease(ctx context.Context, request runtimeapi
 	if err != nil {
 		return nil, badRequest(err.Error())
 	}
+	if req.Job.Supersede != "" {
+		return nil, jobdb.ErrLeasePermissionDenied
+	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
 	handle, err := ops.SubmitJobWithLeaseByID(ctx, jobKey, request.LeaseId, claims.WorkerID, req)
 	if err != nil {
@@ -1004,6 +1023,9 @@ func (s *proxyServer) PutJobWithLease(ctx context.Context, request runtimeapi.Pu
 	if err != nil {
 		return nil, badRequest(err.Error())
 	}
+	if req.Job.Supersede != "" {
+		return nil, jobdb.ErrLeasePermissionDenied
+	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
 	handle, err := ops.SubmitJobWithLeaseByID(ctx, jobKey, request.LeaseId, claims.WorkerID, req)
 	if err != nil {
@@ -1028,6 +1050,9 @@ func (s *proxyServer) SubmitRestartJobWithLease(ctx context.Context, request run
 	req, err := submitRestartJobRequestFromAPI(*request.Body, request.TenantId, "")
 	if err != nil {
 		return nil, badRequest(err.Error())
+	}
+	if req.Job.Supersede != "" {
+		return nil, jobdb.ErrLeasePermissionDenied
 	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
 	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
@@ -1056,6 +1081,9 @@ func (s *proxyServer) PutRestartJobWithLease(ctx context.Context, request runtim
 	req, err := submitRestartJobRequestFromAPI(*request.Body, request.TenantId, request.ChildJobId)
 	if err != nil {
 		return nil, badRequest(err.Error())
+	}
+	if req.Job.Supersede != "" {
+		return nil, jobdb.ErrLeasePermissionDenied
 	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
 	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {

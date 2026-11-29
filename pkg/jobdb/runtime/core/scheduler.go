@@ -82,6 +82,7 @@ type AlternateRoute struct {
 
 // StoredJob joins immutable facts with current or archived scheduler state.
 type StoredJob struct {
+	Superseded           string
 	CrashBudgetRemaining *int64
 	ResourceBackoff      *jobdb.ResourceBackoffCapability
 	ResourceResume       *jobdb.ResourceResume
@@ -263,8 +264,9 @@ type WaitingTaskSnapshot struct {
 
 // CancelJobMutation atomically cancels a job.
 type CancelJobMutation struct {
-	JobKey   jobdb.JobKey
-	Reason   string
-	WorkerID string
-	Now      time.Time
+	Superseded string
+	JobKey     jobdb.JobKey
+	Reason     string
+	WorkerID   string
+	Now        time.Time
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/segmentio/ksuid"
 )
 
@@ -21,11 +22,21 @@ func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) err
 	}
 
 	workerID := req.WorkerID
+	if req.Superseded != "" {
+		store := r.handoffStore()
+		if store == nil {
+			return jobdb.ErrJobSupersessionUnsupported
+		}
+		if err := goalstate.AuthorizeLinkedCancellation(ctx, req, store.VisibleJob); err != nil {
+			return err
+		}
+	}
 	if workerID == "" {
 		workerID = "jobdb-core-" + ksuid.New().String()
 	}
 	_, err := r.scheduler.CancelJob(ctx, CancelJobMutation{
-		JobKey: req.JobKey, Reason: req.Reason, WorkerID: workerID,
+		Superseded: req.Superseded,
+		JobKey:     req.JobKey, Reason: req.Reason, WorkerID: workerID,
 		Now: r.now(),
 	})
 	return err
@@ -85,6 +96,7 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 		if err != nil {
 			return jobdb.ListJobsResponse{}, err
 		}
+		summary.Superseded = r.projectSuperseded(ctx, row.JobKey, row.Superseded)
 		out.Jobs = append(out.Jobs, summary)
 	}
 	return out, nil

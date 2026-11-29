@@ -80,7 +80,7 @@ func (s AppendService) StartOrAppendJob(ctx context.Context, req jobdb.StartOrAp
 	if in.MaxInputs == 0 {
 		in.MaxInputs = jobdb.DefaultMaxAppendInputs
 	}
-	if in.Job.JobID != "" || in.Job.GoalID != "" || len(in.Job.Dependencies) > 0 || len(in.Job.Prerequisites) > 0 {
+	if in.Job.JobID != "" || in.Job.GoalID != "" || in.Job.Supersede != "" || len(in.Job.Dependencies) > 0 || len(in.Job.Prerequisites) > 0 {
 		return bad("jobId, goalId, dependencies and prerequisites are server assigned")
 	}
 	if !json.Valid(in.Append) {

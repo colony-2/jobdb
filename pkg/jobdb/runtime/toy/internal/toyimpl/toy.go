@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
@@ -55,6 +56,7 @@ type ToyEngine struct {
 	maxChapterApplicationPayloadBytes int64
 	goalWaits                         map[jobdb.DependencyWaitKey]jobdb.DependencyWaitInfo
 	preparedGoals                     map[jobdb.JobKey]preparedGoalJob
+	handoffs                          map[jobdb.JobKey]goalstate.HandoffReceipt
 	goalRequests                      map[jobdb.GoalKey]jobdb.JobKey
 	configurationLimits               jobdb.ConfigurationLimits
 	secretProvider                    jobdb.SecretProvider
@@ -117,6 +119,7 @@ type jobRecord struct {
 	metadata              json.RawMessage
 	completionDetail      string
 	completionStatus      string
+	superseded            string
 	route                 jobdb.Route
 	alternateRoute        *jobdb.Route
 	alternateAt           time.Time
@@ -314,7 +317,10 @@ func NewToyEngine(opts ...Option) *ToyEngine {
 }
 
 // GetJobRun returns a simplified job run view for the ToyEngine.
-func (e *ToyEngine) GetJobRun(ctx context.Context, req jobdb.GetJobRunRequest) (jobdb.GetJobRunResponse, error) {
+func (e *ToyEngine) GetJobRun(ctx context.Context, req jobdb.GetJobRunRequest) (out jobdb.GetJobRunResponse, retErr error) {
+	defer func() {
+		out.Job.Superseded = goalstate.ProjectSuperseded(ctx, req.JobKey, out.Job.Superseded, e.VisibleJob)
+	}()
 	e.mu.Lock()
 	record, ok := e.jobRecords[req.JobKey]
 	var cell jobdb.ResolvedCell
@@ -332,7 +338,8 @@ func (e *ToyEngine) GetJobRun(ctx context.Context, req jobdb.GetJobRunRequest) (
 	record.mu.Lock()
 	resp := jobdb.GetJobRunResponse{
 		Job: jobdb.JobRunSummary{
-			Cell: cell.Cell, CellID: cell.CellID, CellRepo: cell.CellRepo,
+			Superseded: record.superseded,
+			Cell:       cell.Cell, CellID: cell.CellID, CellRepo: cell.CellRepo,
 			RecordKind: record.recordKind, TerminalFailure: jobdb.CloneGoalFailure(record.terminalFailure), GoalID: record.goalID,
 			JobKey:           req.JobKey,
 			JobType:          record.jobType,
@@ -993,6 +1000,7 @@ func (e *ToyEngine) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jo
 			return jobdb.ListJobsResponse{}, err
 		}
 		summary := jobdb.JobSummary{RecordKind: rec.recordKind, TerminalFailure: jobdb.CloneGoalFailure(rec.terminalFailure), Cell: e.cellsLocked(key.TenantId).Cells[rec.cell.CellID].Name, CellID: rec.cell.CellID, CellRepo: rec.cell.CellRepo, BlockingWaitSummary: blocking, GoalID: rec.goalID,
+			Superseded:               rec.superseded,
 			JobKey:                   key,
 			Status:                   status,
 			CompletionStatus:         rec.completionStatus,
@@ -1064,6 +1072,10 @@ func (e *ToyEngine) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jo
 		filtered = filtered[:pageSize]
 	}
 
+	for index := range filtered {
+		row := &filtered[index]
+		row.Superseded = goalstate.ProjectSuperseded(ctx, row.JobKey, row.Superseded, e.VisibleJob)
+	}
 	return jobdb.ListJobsResponse{Jobs: filtered, NextPageToken: nextToken}, nil
 }
 

@@ -96,6 +96,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err = ensureCellConfigurationSchema(ctx, tx); err != nil {
 		return err
 	}
+	if err = ensureSupersessionSchema(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

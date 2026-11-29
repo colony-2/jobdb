@@ -58,9 +58,13 @@ func selectedReceipt(ctx context.Context, tx *sql.Tx, req goalstate.Preparation)
 	return goalstate.Prepared{Key: req.Key, Target: target, GoalID: h.GoalID, Published: true, Receipt: &h}, true, nil
 }
 
-func saveSelectedReceipt(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, target jobdb.ResolvedCell, goalID string) error {
+func saveSubmissionReceipts(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, target jobdb.ResolvedCell, goalID string) error {
 	var descriptor, requestedCell string
-	if err := tx.QueryRowContext(ctx, `SELECT descriptor,requested_cell FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&descriptor, &requestedCell); err != nil {
+	var requestID sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT descriptor,requested_cell,request_id FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&descriptor, &requestedCell, &requestID); err != nil {
+		return err
+	}
+	if err := saveHandoff(ctx, tx, key, descriptor, requestID); err != nil {
 		return err
 	}
 	selected, err := goalstate.SelectedGoal(descriptor)

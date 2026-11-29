@@ -11,6 +11,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/crashconcern"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	sqlitedriver "modernc.org/sqlite"
@@ -256,7 +257,7 @@ SELECT COALESCE(append_key,''),tenant_id,job_id,cell_id,(SELECT name FROM jobdb_
  client_payload_revision,client_payload,payload,wait_for,metadata,list_parent,available_at_ns,created_at_ns,archived_at_ns,
  cancel_requested,completion_status,completion_detail,lease_expires_at_ns,last_lease_updated_at_ns,list_status,
  CASE WHEN pending_wait THEN dependency_wait_id ELSE '' END,
- CASE WHEN pending_wait THEN json_extract(CAST(wait_payload AS TEXT),'$.deadline') ELSE NULL END, record_kind, goal_failure, crash_budget_remaining, resource_resume, ` + currentJobMetadataSQL + `
+ CASE WHEN pending_wait THEN json_extract(CAST(wait_payload AS TEXT),'$.deadline') ELSE NULL END, record_kind, goal_failure, crash_budget_remaining, resource_resume, ` + currentJobMetadataSQL + `, ` + supersededProjectionSQL + `
 FROM page p ORDER BY created_at_ns DESC,list_key DESC`
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -274,7 +275,7 @@ FROM page p ORDER BY created_at_ns DESC,list_key DESC`
 		var completion, completionDetail, deadline sql.NullString
 		var waitID string
 		if err = rows.Scan(&s.AppendKey, &s.JobKey.TenantId, &s.JobKey.JobId, &s.CellID, &s.Cell, &s.CellRepo, &s.GoalID, &s.JobType, &route.JobType, &route.TaskType,
-			&s.ClientPayloadRevision, &clientPayload, &payload, &waitFor, &metadata, &s.ParentJobID, &available, &created, &archivedAt, &s.CancelRequested, &completion, &completionDetail, &leaseExpires, &lastLeaseUpdated, &s.Status, &waitID, &deadline, &s.RecordKind, &failure, &budget, &resourceResume, &extendedMetadata); err != nil {
+			&s.ClientPayloadRevision, &clientPayload, &payload, &waitFor, &metadata, &s.ParentJobID, &available, &created, &archivedAt, &s.CancelRequested, &completion, &completionDetail, &leaseExpires, &lastLeaseUpdated, &s.Status, &waitID, &deadline, &s.RecordKind, &failure, &budget, &resourceResume, &extendedMetadata, &s.Superseded); err != nil {
 			return jobdb.ListJobsResponse{}, err
 		}
 		if s.ExtendedMetadata, err = decodeCurrentJobMetadata(extendedMetadata); err != nil {
@@ -338,6 +339,13 @@ FROM page p ORDER BY created_at_ns DESC,list_key DESC`
 		if err != nil {
 			return jobdb.ListJobsResponse{}, err
 		}
+	}
+	if err = rows.Close(); err != nil {
+		return jobdb.ListJobsResponse{}, err
+	}
+	for index := range out.Jobs {
+		row := &out.Jobs[index]
+		row.Superseded = goalstate.ProjectSuperseded(ctx, row.JobKey, row.Superseded, (handoffStore{r}).VisibleJob)
 	}
 	return out, nil
 }

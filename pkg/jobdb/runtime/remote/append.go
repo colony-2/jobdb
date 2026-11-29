@@ -13,7 +13,7 @@ import (
 )
 
 func appendToAPI(ctx context.Context, q jobdb.StartOrAppendJobRequest) (runtimeapi.StartOrAppendJobRequest, error) {
-	if !json.Valid(q.Job.Append) || q.Job.Job.JobID != "" || q.Job.Job.GoalID != "" || len(q.Job.Job.Dependencies) > 0 || len(q.Job.Job.Prerequisites) > 0 {
+	if !json.Valid(q.Job.Append) || q.Job.Job.JobID != "" || q.Job.Job.GoalID != "" || q.Job.Job.Supersede != "" || len(q.Job.Job.Dependencies) > 0 || len(q.Job.Job.Prerequisites) > 0 {
 		return runtimeapi.StartOrAppendJobRequest{}, jobdb.ErrInvalidAppendRequest
 	}
 	base, err := submitJobRequestToAPI(ctx, jobdb.SubmitJobRequest{Job: q.Job.Job, WorkerID: q.WorkerID, RequestTime: q.RequestTime})

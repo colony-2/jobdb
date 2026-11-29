@@ -76,7 +76,8 @@ func SubmitPreparation(ctx context.Context, req jobdb.SubmitJobRequest, parent s
 		Kind, Parent string
 		Job          jobdb.SubmitJob
 		Data         string
-	}{"submit", parent, job, data})
+		Principal    string `json:",omitempty"`
+	}{"submit", parent, job, data, handoffPrincipal(ctx, job.Supersede)})
 	return Preparation{Cell: req.Job.Cell, CellRepo: req.Job.CellRepo, ParentJobID: parent, SelectedGoalID: req.Job.GoalID, Key: jobdb.JobKey{TenantId: req.Job.TenantId, JobId: req.Job.JobID}, Descriptor: descriptor, Dependencies: req.Job.Dependencies}, err
 }
 func RestartPreparation(ctx context.Context, req jobdb.SubmitRestartJobRequest, parent string) (Preparation, error) {
@@ -118,7 +119,8 @@ func RestartPreparation(ctx context.Context, req jobdb.SubmitRestartJobRequest, 
 		Kind, Parent  string
 		Job           jobdb.SubmitRestartJob
 		Input, Output string
-	}{"restart", parent, job, in, out})
+		Principal     string `json:",omitempty"`
+	}{"restart", parent, job, in, out, handoffPrincipal(ctx, job.Supersede)})
 	return Preparation{Cell: req.Job.Cell, CellRepo: req.Job.CellRepo, ParentJobID: parent, Key: jobdb.JobKey{TenantId: req.Job.PriorJobKey.TenantId, JobId: req.Job.JobID}, RequestID: req.RequestID, PriorJobID: req.Job.PriorJobKey.JobId, ShareGoal: req.Job.ShareGoal, Descriptor: descriptor, Dependencies: req.Job.Dependencies}, err
 }
 func canonicalJSON(v any) (string, error) {

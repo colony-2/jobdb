@@ -30,6 +30,7 @@ type GetJobRunResponse struct {
 }
 
 type JobRunSummary struct {
+	Superseded      string `json:"superseded,omitempty"`
 	AvailableAt     time.Time
 	Cell            string
 	CellID          string

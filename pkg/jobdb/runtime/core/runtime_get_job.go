@@ -39,6 +39,7 @@ func (r *Runtime) GetJob(ctx context.Context, key jobdb.JobKey) (jobdb.JobInfo, 
 		info.CompletionStatus = stored.Completion.Status
 		info.CompletionDetail = stored.Completion.Detail
 	}
+	info.Superseded = r.projectSuperseded(ctx, key, stored.Superseded)
 	if stored.RecordKind.IsTerminalRecord() {
 		if err := validateProtectedStoredJob(stored); err != nil {
 			return jobdb.JobInfo{}, err

@@ -235,7 +235,7 @@ INSERT INTO jobdb_jobs (
 	if err = goalEngine(ctx, tx).CheckCycle(jobKey.TenantId, jobdb.DependencyTarget{GoalID: goalID}); err != nil {
 		return err
 	}
-	return saveSelectedReceipt(ctx, tx, jobKey, target, goalID)
+	return saveSubmissionReceipts(ctx, tx, jobKey, target, goalID)
 }
 
 func parentJobIDFromMetadata(metadata json.RawMessage) any {

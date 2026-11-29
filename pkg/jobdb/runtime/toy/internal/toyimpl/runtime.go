@@ -99,6 +99,9 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		return jobdb.JobHandle{}, err
 	}
 	parentJobID = prep.ParentJobID
+	if err = goalstate.CheckHandoff(ctx, r.engine, prep, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	reserved, err := r.PrepareJob(ctx, prep)
 	if err != nil {
 		return jobdb.JobHandle{}, err
@@ -109,6 +112,11 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		}
 	}()
 	req.Job.JobID = reserved.Key.JobId
+	if req.Job.Supersede != "" {
+		defer func() {
+			handle, retErr = goalstate.FinishHandoff(ctx, r.engine, prep, reserved.Published, handle, retErr)
+		}()
+	}
 	if reserved.Published {
 		return reserved.AcceptedHandle(req.Job.GoalID != "")
 	}
@@ -330,6 +338,9 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		return jobdb.JobHandle{}, err
 	}
 	parentJobID = preparation.ParentJobID
+	if err = goalstate.CheckHandoff(ctx, r.engine, preparation, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	reserved, err := r.PrepareJob(ctx, preparation)
 	if err != nil {
 		return jobdb.JobHandle{}, err
@@ -340,6 +351,11 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		}
 	}()
 	req.Job.JobID = reserved.Key.JobId
+	if req.Job.Supersede != "" {
+		defer func() {
+			handle, retErr = goalstate.FinishHandoff(ctx, r.engine, preparation, reserved.Published, handle, retErr)
+		}()
+	}
 	if reserved.Published {
 		return reserved.Target.Handle(reserved.Key, reserved.GoalID), nil
 	}
@@ -582,28 +598,15 @@ func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) err
 		return projectErr
 	}
 
-	record := r.engine.getJobRecord(req.JobKey)
-	if record == nil {
-		return jobdb.ErrJobNotFound
+	if req.Superseded != "" {
+		if err := goalstate.AuthorizeLinkedCancellation(ctx, req, r.engine.VisibleJob); err != nil {
+			return err
+		}
 	}
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
-	record.mu.Lock()
-	defer record.mu.Unlock()
-	if record.archived != nil {
-		return nil
-	}
-	record.cancelled = true
-	record.completionStatus = "cancelled"
-	record.completionDetail = req.Reason
-	record.status = jobdb.JobStatusCancelled
-	record.err = context.Canceled
-	now := r.now()
-	record.archived = &now
-	record.leased = false
-	record.leaseID = ""
-	r.engine.initGoalsLocked()
-	return (goalstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(req.JobKey)
+	_, err := r.engine.cancelJobLocked(req)
+	return err
 }
 
 func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jobdb.ExecutionLease, error) {
@@ -843,7 +846,8 @@ func (d *jobInfoTaskData) TaskDataResult() (jobdb.TaskData, error) {
 	return d.taskData, d.err
 }
 
-func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (jobdb.JobInfo, error) {
+func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (out jobdb.JobInfo, retErr error) {
+	defer func() { out.Superseded = goalstate.ProjectSuperseded(ctx, jobKey, out.Superseded, r.engine.VisibleJob) }()
 	record := r.engine.getJobRecord(jobKey)
 	if record == nil {
 		return jobdb.JobInfo{}, jobdb.ErrJobNotFound
@@ -858,6 +862,7 @@ func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (jobdb.JobInf
 		return jobdb.JobInfo{}, err
 	}
 	job := jobdb.JobInfo{AppendKey: record.appendKey, RecordKind: record.recordKind, TerminalFailure: jobdb.CloneGoalFailure(record.terminalFailure), Cell: r.engine.cellsLocked(jobKey.TenantId).Cells[record.cell.CellID].Name, CellID: record.cell.CellID, CellRepo: record.cell.CellRepo, NextRoute: jobdb.CloneRoute(&record.route), WaitFor: append([]string(nil), record.waitFor...), CompletionStatus: record.completionStatus, CompletionDetail: record.completionDetail, BlockingWait: blocking, GoalID: record.goalID, OtherGoalIDs: r.engine.otherGoalsLocked(jobKey),
+		Superseded:    record.superseded,
 		ClientPayload: cloneJSON(record.clientPayload), ClientPayloadRevision: record.clientPayloadRevision, ExecutionState: recordExecutionState(record),
 		Status:     r.engine.availableStatusLocked(jobKey.TenantId, r.now(), record),
 		Data:       &jobInfoTaskData{err: jobdb.ErrJobNotComplete},

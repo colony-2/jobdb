@@ -65,13 +65,17 @@ type ArtifactUpload struct
 func AsDuration func(t time.Duration) *Duration
 func AssignArtifactKey func(art Artifact, key ArtifactKey)
 func AuthorizeCell func(ctx context.Context, tenant string, id string, permission string) error
+func AuthorizeJobCancellation func(ctx context.Context, key JobKey) error
+func AuthorizeJobRead func(ctx context.Context, key JobKey) error
 func AuthorizePrimaryGoalSelection func(ctx context.Context, goal GoalKey, target ResolvedCell) error
 func AuthorizeTenantConfigurationAction func(ctx context.Context, tenant string, action TenantConfigurationAction) error
 func BuildJobMetadataEnvelope func(appMetadata encoding/json.RawMessage, internal RuntimeJobMetadata) (encoding/json.RawMessage, error)
 type CancelJob struct
+  field Superseded string `json:"superseded,omitempty"`
   field JobKey JobKey
   field Reason string
 type CancelJobRequest struct
+  field Superseded string `json:"superseded,omitempty"`
   field JobKey JobKey
   field Reason string
   field WorkerID string
@@ -423,6 +427,7 @@ var ErrJobRecordOperationUnsupported error
 var ErrJobSchemaArchived error
 var ErrJobSchemaNotFound error
 var ErrJobSchemaValidation error
+var ErrJobSupersessionUnsupported *CellError
 var ErrLeaseDelegationUnsupported error
 var ErrLeaseEventsUnsupported *CellError
 var ErrLeasePermissionDenied error
@@ -719,6 +724,7 @@ type JobAttempt struct
   field Tasks []TaskRun
 type JobAttemptOutcomeChapter struct
   field Outcome ChapterOutcome
+type JobCancellationAuthorizer func(context.Context, JobKey) error
 type JobCancelledError struct
   field Detail string
 method JobCancelledError.Error func() string
@@ -738,12 +744,14 @@ type JobGoalCapabilities struct
 type JobGoalCapability interface
   method JobGoalCapabilities func() JobGoalCapabilities
 type JobHandle struct
+  field SupersedeOutcome *SupersedeOutcome `json:"supersedeOutcome,omitempty"`
   field Cell string
   field CellID string
   field CellRepo string
   field GoalID string
   field JobKey JobKey
 type JobInfo struct
+  field Superseded string `json:"superseded,omitempty"`
   field ExtendedMetadata map[string]JobMetadataEntry `json:"extendedMetadata,omitempty"`
   field ExtendedMetadataComplete bool `json:"-"`
   field AppendKey string
@@ -797,6 +805,7 @@ const JobPrereqSuccess JobPrereqCondition = "success"
 type JobPrerequisite struct
   field JobID string
   field Condition JobPrereqCondition
+type JobReadAuthorizer func(context.Context, JobKey) error
 const JobRecordExecution JobRecordKind = "EXECUTION"
 const JobRecordGoalFailure JobRecordKind = "GOAL_FAILURE"
 type JobRecordKind string
@@ -808,6 +817,7 @@ type JobRunReader interface
   method ListChapters func(context.Context, ListChaptersRequest) ([]Chapter, error)
   method ListJobs func(context.Context, ListJobsRequest) (ListJobsResponse, error)
 type JobRunSummary struct
+  field Superseded string `json:"superseded,omitempty"`
   field AvailableAt time.Time
   field Cell string
   field CellID string
@@ -875,6 +885,7 @@ type JobStore string
 const JobStoreActive JobStore = "ACTIVE"
 const JobStoreArchived JobStore = "ARCHIVED"
 type JobSummary struct
+  field Superseded string `json:"superseded,omitempty"`
   field ExtendedMetadata map[string]JobMetadataEntry `json:"extendedMetadata,omitempty"`
   field ExtendedMetadataComplete bool `json:"-"`
   field AppendKey string
@@ -908,6 +919,8 @@ type JobSummary struct
   field SchemaHash string
   field ParentJobID string
 method JobSummary.ValidateRecord func() error
+type JobSupersessionCapability interface
+  method SupportsJobSupersession func() bool
 type JobTaskFilter struct
   field JobType string
   field TaskType string
@@ -1352,6 +1365,7 @@ type StoredArtifact struct
   field Size int64
 func StripRuntimeMetadata func(raw encoding/json.RawMessage) encoding/json.RawMessage
 type SubmitJob struct
+  field Supersede string `json:"supersede,omitempty"`
   field GoalID string `json:",omitempty"`
   field Cell string
   field CellRepo string
@@ -1371,6 +1385,7 @@ type SubmitJobRequest struct
   field WorkerID string
   field RequestTime time.Time
 type SubmitRestartJob struct
+  field Supersede string `json:"supersede,omitempty"`
   field Cell string
   field CellRepo string
   field ShareGoal bool
@@ -1389,6 +1404,13 @@ type SubmitRestartJobRequest struct
   field Job SubmitRestartJob
   field WorkerID string
   field RequestTime time.Time
+const SupersedeAlreadyFinished SupersedeStatus = "already_finished"
+const SupersedeCancelFailed SupersedeStatus = "cancel_failed"
+const SupersedeCancelled SupersedeStatus = "cancelled"
+type SupersedeOutcome struct
+  field PreviousJobID string `json:"previousJobId"`
+  field Status SupersedeStatus `json:"status"`
+type SupersedeStatus string
 type SystemError struct
   field Payload SystemErrorPayload
 method SystemError.As func(target any) bool
@@ -1516,6 +1538,8 @@ func ValidatePrimaryGoalSelection func(job SubmitJob) error
 func ValidateResourceCheckpoint func(ch Chapter, req ResourceBackoffRequest) error
 func ValidateResourceTaskCheckpoint func(checkpoint Chapter, declaration Chapter, req ResourceBackoffRequest) error
 func WithCellAuthority func(ctx context.Context, a CellAuthority) context.Context
+func WithJobCancellationAuthorizer func(ctx context.Context, authorize JobCancellationAuthorizer) context.Context
+func WithJobReadAuthorizer func(ctx context.Context, authorize JobReadAuthorizer) context.Context
 func WithPrimaryGoalSelectionAuthorizer func(ctx context.Context, authorize PrimaryGoalSelectionAuthorizer) context.Context
 func WithProjectAdministration func(ctx context.Context, authorize func(context.Context) error) context.Context
 func WithTenantConfigurationPolicy func(ctx context.Context, permits func(string, TenantConfigurationAction) bool) context.Context
@@ -1649,6 +1673,7 @@ type ArtifactLookup struct
   field Name string
   field Digest string
 type CancelJobMutation struct
+  field Superseded string
   field JobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey
   field Reason string
   field WorkerID string
@@ -1756,6 +1781,8 @@ type GoalScheduler interface
   embedded github.com/colony-2/jobdb/pkg/jobdb.ConsumerGoalRuntime
   method DiscardJobPreparation func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.JobKey) error
   method PrepareJob func(context.Context, JobPreparation) (PreparedJob, error)
+type HandoffIntent = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffIntent
+type HandoffReceipt = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffReceipt
 func IsAppendWorker func(worker string) bool
 type JobDeletionScheduler interface
   method DeleteJobs func(context.Context, DeleteJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.DeleteJobsResponse, error)
@@ -1911,6 +1938,7 @@ method Runtime.SubmitJob func(ctx context.Context, req github.com/colony-2/jobdb
 method Runtime.SubmitJobWithLeaseByID func(ctx context.Context, parent github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitRestartJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitRestartJobWithLeaseByID func(ctx context.Context, parent github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
+method Runtime.SupportsJobSupersession func() bool
 method Runtime.SupportsPrimaryGoalSelection func() bool
 method Runtime.UpdateCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.UpdateCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.ValidateExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string) (github.com/colony-2/jobdb/pkg/jobdb.LeaseValidity, error)
@@ -1950,6 +1978,7 @@ type SchemaStore interface
   method ListJobSchemas func(ctx context.Context, req ListJobSchemasRequest) (ListJobSchemasResponse, error)
   method StoreJobSchema func(ctx context.Context, schema StoredJobSchema) (StoredJobSchema, error)
 type StoredJob struct
+  field Superseded string
   field CrashBudgetRemaining *int64
   field ResourceBackoff *github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffCapability
   field ResourceResume *github.com/colony-2/jobdb/pkg/jobdb.ResourceResume
@@ -1996,6 +2025,10 @@ type StoredJobSchema struct
   field State github.com/colony-2/jobdb/pkg/jobdb.JobSchemaState
   field CreatedAt time.Time
   field ArchivedAt *time.Time
+type SupersessionScheduler interface
+  method CancelHandoff func(context.Context, HandoffReceipt) (github.com/colony-2/jobdb/pkg/jobdb.SupersedeStatus, error)
+  method LoadHandoff func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.JobKey, string) (HandoffReceipt, error)
+  method VisibleJob func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.JobKey) error
 type TaskWork struct
   field TaskType string
   field ResumeJobType string
@@ -2828,6 +2861,7 @@ method Runtime.SubmitJob func(ctx context.Context, req github.com/colony-2/jobdb
 method Runtime.SubmitJobWithLeaseByID func(ctx context.Context, parentJobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitRestartJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitRestartJobWithLeaseByID func(ctx context.Context, parentJobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
+method Runtime.SupportsJobSupersession func() bool
 method Runtime.SupportsPrimaryGoalSelection func() bool
 method Runtime.UpdateCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.UpdateCellRequest) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
 method Runtime.ValidateExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string) (github.com/colony-2/jobdb/pkg/jobdb.LeaseValidity, error)

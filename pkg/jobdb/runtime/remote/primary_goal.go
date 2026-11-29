@@ -53,6 +53,9 @@ func (s *proxyServer) SubmitJobWithPrimaryGoal(ctx context.Context, request runt
 	}
 	// The advertised backend reauthorizes goal access and selection using stored
 	// identity during preparation, atomic publication and receipt replay.
+	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
+		return nil, err
+	}
 	h, err := s.runtime.SubmitJob(ctx, req)
 	if err != nil {
 		return nil, err

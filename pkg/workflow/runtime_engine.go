@@ -52,8 +52,9 @@ func (e *runtimeEngine) SubmitRestartJob(ctx context.Context, restart SubmitRest
 
 func (e *runtimeEngine) CancelJob(ctx context.Context, cancel CancelJob) error {
 	return e.runtime.CancelJob(ctx, CancelJobRequest{
-		JobKey: cancel.JobKey,
-		Reason: cancel.Reason,
+		Superseded: cancel.Superseded,
+		JobKey:     cancel.JobKey,
+		Reason:     cancel.Reason,
 	})
 }
 
