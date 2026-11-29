@@ -87,6 +87,76 @@ func TestExecutionGoalWaitRecoveryAndReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskAwaitDependenciesCycleKeepsLease(t *testing.T) {
+	for _, backend := range []string{"sqlite", "remote"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := celltest.Context(context.Background())
+			rt := alternateRuntime(t, backend)
+			worker := wf.ExecutionWorker{JobType: "cycle-wait", Execute: func(execution wf.ExecutionContext, in jobdb.JobData) (jobdb.JobData, error) {
+				return execution.DoTask(invocation("wait"), func(context.Context) (jobdb.TaskData, error) { return in, nil })
+			}}
+			jobA := submitExecutionTest(t, rt, worker)
+			jobB := submitExecutionTest(t, rt, worker)
+			dependencyOn := func(key jobdb.JobKey) jobdb.Dependency {
+				return jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: key.JobId}, Condition: jobdb.JobPrereqSuccess}
+			}
+			run := func(key jobdb.JobKey, task wf.TaskWorker) wf.JobRunOutcome {
+				lease, err := rt.GetJobLease(ctx, jobdb.GetJobLeaseRequest{
+					JobKey: key, WorkerID: "cycle-test", Routes: []jobdb.Route{{JobType: worker.Name()}}, LeaseDuration: time.Minute,
+				})
+				require.NoError(t, err)
+				require.NotNil(t, lease)
+				runnable, err := wf.GetJobForRunWithLease(ctx, rt, lease, wf.GetJobForRunRequest{
+					JobKey: key, JobWorker: worker, TaskWorkers: []wf.TaskWorker{task},
+				})
+				require.NoError(t, err)
+				outcome, err := runnable.Run(nil)
+				require.NoError(t, err)
+				return outcome
+			}
+			waitForA := dependencyOn(jobA)
+			taskB := executionTestTask{"echo", func(taskCtx wf.TaskContext, _ jobdb.TaskData) (jobdb.TaskData, error) {
+				bindings, err := taskCtx.AwaitDependencies(waitForA)
+				if err != nil {
+					return nil, err
+				}
+				if len(bindings) != 1 || bindings[0].State != jobdb.DependencySatisfied {
+					return nil, fmt.Errorf("expected one satisfied dependency, got %+v", bindings)
+				}
+				return jobdb.NewTaskDataOrPanic(bindings[0].SatisfiedByJobID), nil
+			}}
+			blocked := run(jobB, taskB)
+			require.Equal(t, wf.JobRunSuspended, blocked.Status)
+			require.NotNil(t, blocked.BlockingWait)
+			require.NotEmpty(t, blocked.BlockingWait.WaitID)
+			require.Equal(t, jobdb.DependencyPending, blocked.BlockingWait.State)
+			require.Len(t, blocked.BlockingWait.Dependencies, 1)
+			require.Equal(t, waitForA.Target, blocked.BlockingWait.Dependencies[0].Target)
+			originalWait := jobdb.DependencyWaitKey{JobKey: jobB, WaitID: blocked.BlockingWait.WaitID}
+
+			taskA := executionTestTask{"echo", func(taskCtx wf.TaskContext, _ jobdb.TaskData) (jobdb.TaskData, error) {
+				if _, err := taskCtx.AwaitDependencies(dependencyOn(jobB)); !errors.Is(err, jobdb.ErrDependencyCycle) {
+					return nil, fmt.Errorf("expected dependency cycle, got %v", err)
+				}
+				return jobdb.NewTaskDataOrPanic("handled cycle"), nil
+			}}
+			completedA := run(jobA, taskA)
+			require.Equal(t, wf.JobRunCompleted, completedA.Status)
+			require.Equal(t, `"handled cycle"`, string(completedA.Output.GetDataOrPanic()))
+
+			wait, err := rt.GetDependencyWait(ctx, originalWait)
+			require.NoError(t, err)
+			require.Equal(t, jobdb.DependencySatisfied, wait.State)
+			require.Len(t, wait.Dependencies, 1)
+			require.Equal(t, jobA.JobId, wait.Dependencies[0].SatisfiedByJobID)
+			completedB := run(jobB, taskB)
+			require.Equal(t, wf.JobRunCompleted, completedB.Status)
+			require.Equal(t, jobdb.NewTaskDataOrPanic(jobA.JobId).GetDataOrPanic(), completedB.Output.GetDataOrPanic())
+		})
+	}
+}
+
 func TestExecutionGoalFailureAdmissionAndReplay(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite", "remote"} {
 		for _, submission := range []bool{false, true} {

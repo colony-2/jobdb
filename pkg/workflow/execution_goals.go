@@ -60,7 +60,7 @@ func (c *executionContext) AwaitDependencies(deps ...jobdb.Dependency) ([]jobdb.
 	if err != nil && !errors.Is(err, jobdb.ErrDependencyWaitNotFound) {
 		return nil, err
 	}
-	return nil, c.suspendForDependencies(jobdb.DependencyWait{WaitID: waitID, Dependencies: deps, Deadline: nonzeroTime(c.deadline)})
+	return nil, c.suspendForDependencies(jobdb.DependencyWait{WaitID: waitID, Dependencies: deps, Deadline: nonzeroTime(c.deadline)}, false)
 }
 func (c *executionContext) dependencyResult(rec jobdb.ExecutionRecord) ([]jobdb.DependencyResolution, error) {
 	data, err := c.run.resultData(rec)
@@ -78,12 +78,15 @@ func (c *executionContext) dependencyResult(rec jobdb.ExecutionRecord) ([]jobdb.
 	}
 	return wait.Dependencies, wait.Err()
 }
-func (c *executionContext) suspendForDependencies(wait jobdb.DependencyWait) error {
+func (c *executionContext) suspendForDependencies(wait jobdb.DependencyWait, taskWait bool) error {
 	if err := c.checkpointPath(); err != nil {
 		return err
 	}
 	err := c.run.r.lease.Reschedule(c.ctx, RescheduleExecutionRequest{NextRoute: Route{JobType: c.run.r.worker.JobWorker.Name()}, DependencyWait: &wait})
 	if err != nil {
+		if taskWait && errors.Is(err, jobdb.ErrDependencyCycle) && !isExecutionControl(err) {
+			return err
+		}
 		return c.run.control(err)
 	}
 	return c.run.suspend()
@@ -120,7 +123,7 @@ func (c *executionContext) awaitTaskDependencies(deps ...jobdb.Dependency) ([]jo
 	if c.run.r.replay {
 		return nil, ReplayCacheMissError{JobKey: c.GetJobKey(), Ordinal: c.run.nextOrdinal(), Reason: ReplayCacheMissAwaitJobsPending}
 	}
-	return nil, c.suspendForDependencies(jobdb.DependencyWait{WaitID: id, Dependencies: deps, Deadline: nonzeroTime(c.deadline)})
+	return nil, c.suspendForDependencies(jobdb.DependencyWait{WaitID: id, Dependencies: deps, Deadline: nonzeroTime(c.deadline)}, true)
 }
 
 // Admission snapshots structured submission dependencies once in history.
