@@ -19,7 +19,7 @@ import (
 func TestSubmissionAvailabilityFailedSuccessSettlement(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite"} {
 		for _, overHTTP := range []bool{false, true} {
-			for _, goal := range []bool{false, true} {
+			for _, goal := range []bool{false} {
 				for _, future := range []bool{false, true} {
 					t.Run(fmt.Sprintf("%s/http=%v/goal=%v/future=%v", backend, overHTTP, goal, future), func(t *testing.T) {
 						t.Parallel()
@@ -36,8 +36,6 @@ func TestSubmissionAvailabilityFailedSuccessSettlement(t *testing.T) {
 							return nil, fmt.Errorf("producer failed")
 						}}
 						key := submitExecutionTest(t, rt, producer)
-						info, err := rt.GetJob(ctx, key)
-						require.NoError(t, err)
 						var calls atomic.Int32
 						consumer := wf.ExecutionWorker{JobType: "consumer", Execute: func(wf.ExecutionContext, jobdb.JobData) (jobdb.JobData, error) {
 							calls.Add(1)
@@ -45,16 +43,21 @@ func TestSubmissionAvailabilityFailedSuccessSettlement(t *testing.T) {
 						}}
 						dep := jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: key.JobId}, Condition: jobdb.JobPrereqSuccess}
 						if goal {
-							dep.Target = jobdb.DependencyTarget{GoalID: info.GoalID}
+							dep.Target = jobdb.DependencyTarget{GoalID: "retired"}
 						}
 						at := time.Now().UTC().Add(-time.Hour)
 						if future {
 							at = time.Now().UTC().Add(time.Second)
 						}
 						h, err := celltest.Submit(rt, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "test", CellRepo: "example.test/test", JobType: "consumer", Data: jobdb.NewTaskDataOrPanic(nil), AvailableAt: &at, Dependencies: []jobdb.Dependency{dep}}})
+						if goal {
+							require.ErrorIs(t, err, jobdb.ErrInvalidDependency)
+							require.Empty(t, h)
+							return
+						}
 						require.NoError(t, err)
 						if goal {
-							_, err = rt.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: "tenant", GoalID: info.GoalID}, Message: "upstream rejected"})
+							err = rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: key})
 							require.NoError(t, err)
 						} else {
 							out, err := runExecutionTest(t, rt, key, producer)

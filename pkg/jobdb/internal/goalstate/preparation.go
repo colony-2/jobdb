@@ -6,15 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"sort"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 )
 
 // Preparation reserves stable identities before history is written. The owning
-// scheduler publishes the reserved goal and job together only after preparation.
+// scheduler publishes the reserved job only after preparation.
 type Preparation struct {
 	Cell, CellRepo string
 	Target         jobdb.ResolvedCell
@@ -31,31 +31,20 @@ type Preparation struct {
 type Prepared struct {
 	Target    jobdb.ResolvedCell
 	Key       jobdb.JobKey
-	GoalID    string
 	Published bool
-	// Receipt is the immutable complete handle captured at publication. It must
-	// survive job hiding/deletion and must not be reconstructed from live state.
-	Receipt *jobdb.JobHandle
 }
 
 func SubmitPreparation(ctx context.Context, req jobdb.SubmitJobRequest, parent string) (Preparation, error) {
+	if err := exactinput.Submit(req.Job); err != nil {
+		return Preparation{}, err
+	}
 	var normalizeErr error
 	parent, normalizeErr = cellstate.ParentJobID(ctx, req.Job.TenantId, parent)
 	if normalizeErr != nil {
 		return Preparation{}, normalizeErr
 	}
-	req.Job, normalizeErr = CanonicalSelectedJob(req.Job)
-	if normalizeErr != nil {
-		return Preparation{}, normalizeErr
-	}
-	if err := jobdb.ValidatePrimaryGoalSelection(req.Job); err != nil {
-		return Preparation{}, err
-	}
 	if len(req.Job.Prerequisites) > 0 && len(req.Job.Dependencies) > 0 {
 		return Preparation{}, jobdb.ErrInvalidDependency
-	}
-	if err := jobdb.ValidateDependencies(req.Job.Dependencies); err != nil {
-		return Preparation{}, err
 	}
 	data, err := taskFingerprint(ctx, req.Job.Data)
 	if err != nil {
@@ -78,22 +67,19 @@ func SubmitPreparation(ctx context.Context, req jobdb.SubmitJobRequest, parent s
 		Data         string
 		Principal    string `json:",omitempty"`
 	}{"submit", parent, job, data, handoffPrincipal(ctx, job.Supersede)})
-	return Preparation{Cell: req.Job.Cell, CellRepo: req.Job.CellRepo, ParentJobID: parent, SelectedGoalID: req.Job.GoalID, Key: jobdb.JobKey{TenantId: req.Job.TenantId, JobId: req.Job.JobID}, Descriptor: descriptor, Dependencies: req.Job.Dependencies}, err
+	return Preparation{Cell: req.Job.Cell, CellRepo: req.Job.CellRepo, ParentJobID: parent, Key: jobdb.JobKey{TenantId: req.Job.TenantId, JobId: req.Job.JobID}, Descriptor: descriptor, Dependencies: req.Job.Dependencies}, err
 }
 func RestartPreparation(ctx context.Context, req jobdb.SubmitRestartJobRequest, parent string) (Preparation, error) {
+	if err := exactinput.Restart(req.Job); err != nil {
+		return Preparation{}, err
+	}
 	var parentErr error
 	parent, parentErr = cellstate.ParentJobID(ctx, req.Job.PriorJobKey.TenantId, parent)
 	if parentErr != nil {
 		return Preparation{}, parentErr
 	}
-	if req.Job.ShareGoal && req.Job.JobID == "" && req.RequestID == "" {
-		return Preparation{}, fmt.Errorf("%w: shareGoal with generated job ID requires requestId", jobdb.ErrInvalidDependency)
-	}
 	if len(req.Job.Prerequisites) > 0 && len(req.Job.Dependencies) > 0 {
 		return Preparation{}, jobdb.ErrInvalidDependency
-	}
-	if err := jobdb.ValidateDependencies(req.Job.Dependencies); err != nil {
-		return Preparation{}, err
 	}
 	in, err := taskFingerprint(ctx, req.Job.ExtraTaskInput)
 	if err != nil {
@@ -121,7 +107,7 @@ func RestartPreparation(ctx context.Context, req jobdb.SubmitRestartJobRequest, 
 		Input, Output string
 		Principal     string `json:",omitempty"`
 	}{"restart", parent, job, in, out, handoffPrincipal(ctx, job.Supersede)})
-	return Preparation{Cell: req.Job.Cell, CellRepo: req.Job.CellRepo, ParentJobID: parent, Key: jobdb.JobKey{TenantId: req.Job.PriorJobKey.TenantId, JobId: req.Job.JobID}, RequestID: req.RequestID, PriorJobID: req.Job.PriorJobKey.JobId, ShareGoal: req.Job.ShareGoal, Descriptor: descriptor, Dependencies: req.Job.Dependencies}, err
+	return Preparation{Cell: req.Job.Cell, CellRepo: req.Job.CellRepo, ParentJobID: parent, Key: jobdb.JobKey{TenantId: req.Job.PriorJobKey.TenantId, JobId: req.Job.JobID}, RequestID: req.RequestID, PriorJobID: req.Job.PriorJobKey.JobId, Descriptor: descriptor, Dependencies: req.Job.Dependencies}, err
 }
 func canonicalJSON(v any) (string, error) {
 	raw, err := json.Marshal(v)

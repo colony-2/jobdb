@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 )
 
 type migrationJob struct {
@@ -34,7 +35,7 @@ type migrationCandidate struct {
 type migrationWait struct {
 	key   jobdb.DependencyWaitKey
 	state string
-	info  jobdb.DependencyWaitInfo
+	info  waitstate.Record
 }
 type migrationTarget struct {
 	key      jobdb.DependencyWaitKey
@@ -434,7 +435,7 @@ func (s *goalMigrationInput) validateWaits(r *GoalMigrationReport, lost map[jobd
 		if affected {
 			tenant(key.JobKey.TenantId).PendingWaitsAffected++
 		}
-		if err := jobdb.ValidateDependencies(deps); err != nil {
+		if !validateLegacyDependencies(deps) {
 			bad("invalid_wait_dependencies", "wait has invalid dependency descriptors")
 		}
 		if w.FailedDependencyIndex != nil && (*w.FailedDependencyIndex < 0 || *w.FailedDependencyIndex >= len(w.Dependencies)) {
@@ -563,7 +564,7 @@ func (s *goalMigrationInput) validatePreparations(r *GoalMigrationReport, lost m
 				bad("restart_goal_mismatch", "shared restart changes its source primary goal")
 			}
 		}
-		if err := jobdb.ValidateDependencies(p.dependencies); err != nil {
+		if !validateLegacyDependencies(p.dependencies) {
 			bad("invalid_preparation_dependencies", "preparation has invalid dependency descriptors")
 		}
 		affected := !published && len(lost[gk]) > 0

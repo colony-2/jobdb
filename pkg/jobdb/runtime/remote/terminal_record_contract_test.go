@@ -47,9 +47,9 @@ func terminalHTTPFixture(kind jobdb.JobRecordKind) *terminalReadContractRuntime 
 		TerminalJobIDs: []string{"a", "b"}, NonTerminalJobIDs: []string{"live"}}
 	return &terminalReadContractRuntime{
 		summary: jobdb.JobSummary{Cell: "work", CellID: "cell", CellRepo: "example.test/work", JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "failure"},
-			RecordKind: kind, TerminalFailure: jobdb.CloneGoalFailure(failure), GoalID: "goal", JobType: jobdb.GoalFailureJobType,
+			RecordKind: kind, TerminalFailure: jobdb.CloneGoalFailure(failure), JobType: jobdb.GoalFailureJobType,
 			Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: failure.Message, CreatedAt: at, ArchivedAt: &at},
-		info: jobdb.JobInfo{Cell: "work", CellID: "cell", CellRepo: "example.test/work", GoalID: "goal", RecordKind: kind,
+		info: jobdb.JobInfo{Cell: "work", CellID: "cell", CellRepo: "example.test/work", RecordKind: kind,
 			TerminalFailure: jobdb.CloneGoalFailure(failure), Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: failure.Message},
 	}
 }
@@ -73,7 +73,7 @@ func TestTerminalRecordHTTPReadContract(t *testing.T) {
 			var failure *jobdb.GoalFailedError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, *backend.info.TerminalFailure, failure.Failure)
-			list, err := rt.ListJobs(context.Background(), jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, GoalIDs: []string{"goal"}})
+			list, err := rt.ListJobs(context.Background(), jobdb.ListJobsRequest{TenantIds: []string{"tenant"}})
 			require.NoError(t, err)
 			require.Len(t, list.Jobs, 1)
 			require.Equal(t, kind, list.Jobs[0].RecordKind)
@@ -111,7 +111,10 @@ func TestTerminalRecordHTTPRejectsMalformedDetail(t *testing.T) {
 	}{
 		{"unknown", func(i *runtimeapi.JobInfo) { i.RecordKind = "UNKNOWN" }},
 		{"missing-snapshot", func(i *runtimeapi.JobInfo) { i.TerminalFailure = nil }},
-		{"mismatched-goal", func(i *runtimeapi.JobInfo) { i.GoalId = "another" }},
+		{"missing-historical-goal", func(i *runtimeapi.JobInfo) {
+			i.TerminalFailure = jobdb.CloneGoalFailure(i.TerminalFailure)
+			i.TerminalFailure.GoalID = ""
+		}},
 		{"wrong-completion", func(i *runtimeapi.JobInfo) { s := "success"; i.CompletionStatus = &s }},
 		{"task-data", func(i *runtimeapi.JobInfo) { i.Data = &runtimeapi.StoredTaskData{} }},
 		{"runnable", func(i *runtimeapi.JobInfo) { i.NextRoute = &runtimeapi.Route{JobType: "work"} }},

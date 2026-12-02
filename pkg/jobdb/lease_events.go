@@ -34,7 +34,6 @@ type LeaseEvent struct {
 	Cell                   string                 `json:"cell"`
 	CellID                 string                 `json:"cellId"`
 	CellRepo               string                 `json:"cellRepo"`
-	GoalID                 string                 `json:"goalId"`
 	JobType                string                 `json:"jobType"`
 	Route                  Route                  `json:"route"`
 	LeaseID                string                 `json:"leaseId"`
@@ -99,6 +98,9 @@ func (r *ListLeaseEventsRequest) UnmarshalJSON(raw []byte) error {
 			return ErrInvalidLeaseEventRequest
 		}
 	}
+	if _, present := fields["goalIds"]; present && len(v.GoalIDs) == 0 {
+		return ErrInvalidLeaseEventRequest
+	}
 	if b, ok := fields["pageSize"]; ok && (string(b) == "null" || v.PageSize < 1 || v.PageSize > 200) {
 		return ErrInvalidLeaseEventRequest
 	}
@@ -108,11 +110,14 @@ func (r *ListLeaseEventsRequest) UnmarshalJSON(raw []byte) error {
 
 // NormalizeLeaseEventRequest validates and canonicalizes filter sets without changing callers' slices.
 func NormalizeLeaseEventRequest(r ListLeaseEventsRequest) (ListLeaseEventsRequest, error) {
+	if len(r.GoalIDs) != 0 {
+		return ListLeaseEventsRequest{}, ErrJobGoalSemanticsUnsupported
+	}
 	bad := func() (ListLeaseEventsRequest, error) { return ListLeaseEventsRequest{}, ErrInvalidLeaseEventRequest }
 	if strings.TrimSpace(r.TenantID) == "" || r.PageSize < 0 || r.PageSize > 200 || (r.CellNames != nil && r.CellIDs != nil) {
 		return bad()
 	}
-	for _, p := range []*[]string{&r.CellNames, &r.CellIDs, &r.JobIDs, &r.GoalIDs, &r.WorkerIDs, &r.LeaseIDs, &r.JobTypes} {
+	for _, p := range []*[]string{&r.CellNames, &r.CellIDs, &r.JobIDs, &r.WorkerIDs, &r.LeaseIDs, &r.JobTypes} {
 		if *p == nil {
 			continue
 		}

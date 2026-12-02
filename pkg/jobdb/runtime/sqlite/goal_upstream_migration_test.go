@@ -70,6 +70,12 @@ SELECT tenant_id,'dormant','PAUSED',1,'historical',x'7b7d',x'7b7d',cell_id,name,
 			var schedules int
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='jobdb_schedules'`).Scan(&schedules))
 			require.Equal(t, map[bool]int{false: 0, true: 1}[dormant], schedules)
+			retirement, err := RetireGoals(ctx, path, retirementBackup(t, db))
+			require.NoError(t, err, "%+v", retirement.Issues)
+			converted := compatibilitySnapshot(t, db)
+			for table, rows := range after {
+				require.Equal(t, rows, converted[table], table)
+			}
 			require.NoError(t, db.Close())
 			r, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: path})
 			require.NoError(t, err)
@@ -87,7 +93,7 @@ SELECT tenant_id,'dormant','PAUSED',1,'historical',x'7b7d',x'7b7d',cell_id,name,
 			appended, err := r.StartOrAppendJob(ctx, jobdb.StartOrAppendJobRequest{Job: jobdb.StartOrAppendJob{AppendKey: "saved-chain", Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "work", JobType: "batch", Data: jobdb.NewTaskDataOrPanic("unused")}, Append: []byte(`{"number":2}`)}})
 			require.NoError(t, err)
 			require.Equal(t, original, appended.JobKey, "continue the existing append generation")
-			check, err = CheckGoalMigration(ctx, path)
+			check, err = CheckGoalRetirement(ctx, path)
 			require.NoError(t, err)
 			require.Equal(t, "CURRENT", check.Verdict)
 		})

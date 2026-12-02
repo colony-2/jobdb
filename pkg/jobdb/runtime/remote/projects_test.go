@@ -187,7 +187,7 @@ func TestProjectUnknownScopePreservesProtectedDenial(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, res.StatusCode)
 }
 
-func TestProjectContractsPreserveImmutableGoalFailureRecords(t *testing.T) {
+func TestProjectContractsPreserveExactDependencyReads(t *testing.T) {
 	ctx := context.Background()
 	server := projectTestServer(t, projectTestCatalog(t))
 	project, err := NewProjectRuntime(server.URL, server.Client())
@@ -200,29 +200,26 @@ func TestProjectContractsPreserveImmutableGoalFailureRecords(t *testing.T) {
 	require.NoError(t, err)
 	origin, err := project.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: created.Project.ID, JobID: "origin", Cell: cell.Name, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
 	require.NoError(t, err)
-	key := jobdb.GoalKey{TenantId: created.Project.ID, GoalID: origin.GoalID}
-	failure, err := project.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: key, Message: "exact\nreason 保存"})
+	target := jobdb.DependencyTarget{JobID: origin.JobKey.JobId}
+	consumer, err := project.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: created.Project.ID, JobID: "consumer", Cell: cell.Name, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil), Dependencies: []jobdb.Dependency{{Target: target, Condition: jobdb.JobPrereqComplete}}}})
 	require.NoError(t, err)
-	require.NotEmpty(t, failure.FailureJobID)
-	marker := jobdb.JobKey{TenantId: created.Project.ID, JobId: failure.FailureJobID}
+	key := jobdb.DependencyWaitKey{JobKey: consumer.JobKey, WaitID: "submission"}
 	for _, client := range []*Runtime{legacy, project} {
-		got, err := client.GetGoal(ctx, key)
+		wait, err := client.GetDependencyWait(ctx, key)
 		require.NoError(t, err)
-		require.Equal(t, failure, got)
-		info, err := client.GetJob(ctx, marker)
+		require.Equal(t, jobdb.DependencyPending, wait.State)
+		require.Len(t, wait.Dependencies, 1)
+		require.Equal(t, target.JobID, wait.Dependencies[0].Target.JobID)
+		history, err := client.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: created.Project.ID, ConsumerJobID: consumer.JobKey.JobId})
 		require.NoError(t, err)
-		require.Equal(t, jobdb.JobRecordGoalFailure, info.RecordKind)
-		require.Equal(t, failure.Failure, info.TerminalFailure)
-		require.Empty(t, info.OtherGoalIDs)
-		page, err := client.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{created.Project.ID}, JobKeys: []jobdb.JobKey{marker}})
+		require.Equal(t, []jobdb.DependencyWaitInfo{wait}, history.Waits)
+		page, err := client.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: created.Project.ID, Target: &target})
 		require.NoError(t, err)
-		require.Len(t, page.Jobs, 1)
-		require.Equal(t, info.RecordKind, page.Jobs[0].RecordKind)
-		require.Equal(t, info.TerminalFailure, page.Jobs[0].TerminalFailure)
+		require.Equal(t, []jobdb.DependencyWaitInfo{wait}, page.Waits)
 	}
 	// Neither wire family revives the removed mutable membership endpoint.
 	for _, family := range []string{"tenants", "projects"} {
-		req, err := http.NewRequest(http.MethodPut, server.URL+"/v1/"+family+"/"+created.Project.ID+"/goals/"+origin.GoalID+"/candidates/origin", nil)
+		req, err := http.NewRequest(http.MethodPut, server.URL+"/v1/"+family+"/"+created.Project.ID+"/goals/obsolete/candidates/origin", nil)
 		require.NoError(t, err)
 		response, err := server.Client().Do(req)
 		require.NoError(t, err)

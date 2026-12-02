@@ -207,8 +207,11 @@ func envelopeToTaskData(env chapterEnvelope, artifacts []Artifact) (result TaskD
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return td, err
 		}
-		if goalErr, ok := jobdb.GoalFailureFromAppError(p); ok {
-			return td, goalErr
+		if dependencyErr, ok := jobdb.DependencyFailureFromAppError(p); ok {
+			return td, dependencyErr
+		}
+		if historicalErr, ok := jobdb.GoalFailureFromAppError(p); ok {
+			return td, historicalErr
 		}
 		if jobFailedErr, ok := decodeJobFailedAppError(p); ok {
 			return td, jobFailedErr

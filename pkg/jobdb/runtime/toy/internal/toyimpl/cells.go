@@ -115,13 +115,6 @@ func (r *Runtime) RetireCell(ctx context.Context, req jobdb.RetireCellRequest) (
 			if busy {
 				return true, nil
 			}
-			g, err := e.goalStoreLocked().Goal(jobdb.GoalKey{TenantId: key.TenantId, GoalID: rec.goalID})
-			if err != nil {
-				return false, err
-			}
-			if g.State == jobdb.GoalOpen {
-				return true, nil
-			}
 		}
 		for key, p := range e.preparedGoals {
 			if key.TenantId == req.TenantID && p.Request.Target.CellID == id && e.jobRecords[key] == nil {
@@ -155,32 +148,6 @@ func (e *ToyEngine) cellParentLocked(ctx context.Context, tenant string) (*jobdb
 	return &c, nil
 }
 func (e *ToyEngine) prepareCellLocked(ctx context.Context, req goalstate.Preparation) (jobdb.ResolvedCell, error) {
-	if req.SelectedGoalID != "" {
-		if _, ok := cellstate.Lease(ctx); ok {
-			return jobdb.ResolvedCell{}, jobdb.ErrPrimaryGoalSelectionUnsupported
-		}
-		c, ok := e.cellsLocked(req.Key.TenantId).ByName(req.Cell)
-		if !ok {
-			return jobdb.ResolvedCell{}, jobdb.ErrCellNotFound
-		}
-		if c.State != jobdb.CellActive {
-			return jobdb.ResolvedCell{}, jobdb.ErrCellRetired
-		}
-		if req.CellRepo != "" {
-			repo, err := jobdb.NormalizeCellRepo(req.CellRepo)
-			if err != nil {
-				return jobdb.ResolvedCell{}, err
-			}
-			if repo != c.Repo {
-				return jobdb.ResolvedCell{}, jobdb.ErrCellRepoMismatch
-			}
-		}
-		target := jobdb.ResolvedCell{Cell: c.Name, CellID: c.ID, CellRepo: c.Repo}
-		if err := jobdb.AuthorizePrimaryGoalSelection(ctx, jobdb.GoalKey{TenantId: req.Key.TenantId, GoalID: req.SelectedGoalID}, target); err != nil {
-			return jobdb.ResolvedCell{}, err
-		}
-		return target, nil
-	}
 	parent, err := e.cellParentLocked(ctx, req.Key.TenantId)
 	if err != nil {
 		return jobdb.ResolvedCell{}, err
@@ -283,5 +250,5 @@ func (e *ToyEngine) cellHandleLocked(key jobdb.JobKey, rec *jobRecord) jobdb.Job
 	if c, ok := e.cellsLocked(key.TenantId).Cells[target.CellID]; ok {
 		target.Cell = c.Name
 	}
-	return target.Handle(key, rec.goalID)
+	return target.Handle(key)
 }

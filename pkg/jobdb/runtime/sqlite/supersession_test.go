@@ -165,7 +165,7 @@ func TestJobSupersessionSQLiteRestartPending(t *testing.T) {
 	require.Equal(t, jobdb.JobStatusReady, info.Status)
 }
 
-func TestJobSupersessionSQLiteOlderFormat15AndFinalizedTarget(t *testing.T) {
+func TestJobSupersessionSQLiteAdditiveSchemaAndFinalizedTarget(t *testing.T) {
 	base := celltest.Context(context.Background())
 	allow := func(context.Context, jobdb.JobKey) error { return nil }
 	ctx := jobdb.WithJobReadAuthorizer(jobdb.WithJobCancellationAuthorizer(base, allow), allow)
@@ -189,7 +189,7 @@ func TestJobSupersessionSQLiteOlderFormat15AndFinalizedTarget(t *testing.T) {
 	require.NoError(t, err)
 	var format int
 	require.NoError(t, runtime.db.QueryRow(`PRAGMA user_version`).Scan(&format))
-	require.Equal(t, 15, format)
+	require.Equal(t, retiredGoalFormat, format)
 	_, err = submit(legacy.JobKey.JobId, old.JobKey.JobId)
 	require.ErrorIs(t, err, jobdb.ErrExistingJobMismatch)
 	replacement, err := submit("replacement", old.JobKey.JobId)

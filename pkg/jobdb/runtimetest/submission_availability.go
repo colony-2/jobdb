@@ -53,7 +53,7 @@ func availabilityRequest(id, typ string, at *time.Time) jobdb.SubmitJobRequest {
 // RunSubmissionAvailabilityWithSubmit also exercises restricted delegated
 // submission. Observer authority is separate from the supplied submit authority.
 func RunSubmissionAvailabilityWithSubmit(t *testing.T, rt jobdb.ConsumerRuntime, submit func(context.Context, jobdb.SubmitJobRequest) (jobdb.JobHandle, error), parentID string) {
-	for _, kind := range []string{"completion", "exact-success", "goal-success", "all-of"} {
+	for _, kind := range []string{"completion", "exact-success", "multi-success", "all-of"} {
 		for _, timeFirst := range []bool{false, true} {
 			for _, poll := range []bool{false, true} {
 				name := fmt.Sprintf("%s/time-first=%v/poll=%v", kind, timeFirst, poll)
@@ -66,7 +66,9 @@ func RunSubmissionAvailabilityWithSubmit(t *testing.T, rt jobdb.ConsumerRuntime,
 					var deps []jobdb.Dependency
 					kinds := []string{kind}
 					if kind == "all-of" {
-						kinds = []string{"completion", "exact-success", "goal-success"}
+						kinds = []string{"completion", "exact-success", "exact-success"}
+					} else if kind == "multi-success" {
+						kinds = []string{"exact-success", "exact-success"}
 					}
 					for i, k := range kinds {
 						p, err := celltest.Submit(rt, ctx, availabilityRequest(fmt.Sprintf("producer-%s-%d", id, i), "producer", nil))
@@ -75,9 +77,6 @@ func RunSubmissionAvailabilityWithSubmit(t *testing.T, rt jobdb.ConsumerRuntime,
 						d := jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: p.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess}
 						if k == "completion" {
 							d.Condition = jobdb.JobPrereqComplete
-						}
-						if k == "goal-success" {
-							d.Target = jobdb.DependencyTarget{GoalID: p.GoalID}
 						}
 						deps = append(deps, d)
 					}
@@ -207,6 +206,12 @@ func RunSubmissionAvailabilityWithSubmit(t *testing.T, rt jobdb.ConsumerRuntime,
 				require.NoError(t, err)
 				require.NotNil(t, l)
 				completeLeaseForTest(t, ctx, l, 1)
+				success, err := celltest.Submit(rt, ctx, availabilityRequest("succeeded-"+id, "producer", nil))
+				require.NoError(t, err)
+				successLease, err := rt.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: success.JobKey, WorkerID: id, Routes: []jobdb.Route{{JobType: "producer"}}})
+				require.NoError(t, err)
+				require.NotNil(t, successLease)
+				completeLeaseForTest(t, ctx, successLease, 1)
 				now := time.Now().UTC().Truncate(time.Microsecond)
 				var at *time.Time
 				if when == "past" {
@@ -220,7 +225,7 @@ func RunSubmissionAvailabilityWithSubmit(t *testing.T, rt jobdb.ConsumerRuntime,
 				req.Job.Metadata, _ = json.Marshal(map[string]string{"consumer": id})
 				req.Job.Dependencies = []jobdb.Dependency{
 					{Target: jobdb.DependencyTarget{JobID: p.JobKey.JobId}, Condition: jobdb.JobPrereqComplete},
-					{Target: jobdb.DependencyTarget{GoalID: p.GoalID}, Condition: jobdb.JobPrereqSuccess},
+					{Target: jobdb.DependencyTarget{JobID: success.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess},
 				}
 				h, err := submit(ctx, req)
 				require.NoError(t, err)

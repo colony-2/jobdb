@@ -14,7 +14,7 @@ import (
 func (e *ToyEngine) appendLeaseEventLocked(r *jobRecord, now time.Time, source jobdb.LeaseAcquisitionSource, previousID string, previousExpiry *time.Time) {
 	e.leaseEventSequence++
 	c := e.cellsLocked(r.key.TenantId).Cells[r.cell.CellID]
-	v := jobdb.LeaseEvent{EventID: strconv.FormatInt(e.leaseEventSequence, 10), EventType: jobdb.LeaseEventAcquired, OccurredAt: now, JobKey: r.key, Cell: c.Name, CellID: c.ID, CellRepo: c.Repo, GoalID: r.goalID, JobType: r.jobType, Route: r.route, LeaseID: r.leaseID, WorkerID: r.leaseWorkerID, LeaseExpiresAt: r.leaseExpiresAt, AcquisitionSource: source, PreviousLeaseID: previousID}
+	v := jobdb.LeaseEvent{EventID: strconv.FormatInt(e.leaseEventSequence, 10), EventType: jobdb.LeaseEventAcquired, OccurredAt: now, JobKey: r.key, Cell: c.Name, CellID: c.ID, CellRepo: c.Repo, JobType: r.jobType, Route: r.route, LeaseID: r.leaseID, WorkerID: r.leaseWorkerID, LeaseExpiresAt: r.leaseExpiresAt, AcquisitionSource: source, PreviousLeaseID: previousID}
 	if previousExpiry != nil {
 		t := *previousExpiry
 		v.PreviousLeaseExpiresAt = &t
@@ -69,9 +69,6 @@ func (r *Runtime) ListLeaseEvents(ctx context.Context, req jobdb.ListLeaseEvents
 					continue
 				}
 			}
-		}
-		if len(req.GoalIDs) > 0 && !slices.Contains(req.GoalIDs, v.GoalID) {
-			continue
 		}
 		if req.OccurredAfter != nil && v.OccurredAt.Before(*req.OccurredAfter) {
 			continue

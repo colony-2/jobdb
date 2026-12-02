@@ -38,6 +38,11 @@ const (
 	CellStateRETIRED CellState = "RETIRED"
 )
 
+// Defines values for DependencyFailureCode.
+const (
+	JobDependencyFailed DependencyFailureCode = "job_dependency_failed"
+)
+
 // Defines values for ErrorCode.
 const (
 	ErrorCodeAppendBusy                        ErrorCode = "append_busy"
@@ -90,11 +95,6 @@ const (
 // Defines values for JobAttemptOutcomeChapterKind.
 const (
 	JobAttemptOutcome JobAttemptOutcomeChapterKind = "jobAttemptOutcome"
-)
-
-// Defines values for JobDependencyFailureCode.
-const (
-	JobDependencyFailed JobDependencyFailureCode = "job_dependency_failed"
 )
 
 // Defines values for JobPrerequisiteCondition.
@@ -197,20 +197,6 @@ const (
 	ProjectDependencyWaitInfoStateTIMEDOUT  ProjectDependencyWaitInfoState = "TIMED_OUT"
 )
 
-// Defines values for ProjectGoalInfoState.
-const (
-	ProjectGoalInfoStateFAILED    ProjectGoalInfoState = "FAILED"
-	ProjectGoalInfoStateOPEN      ProjectGoalInfoState = "OPEN"
-	ProjectGoalInfoStateSUCCEEDED ProjectGoalInfoState = "SUCCEEDED"
-)
-
-// Defines values for ProjectGoalSummaryState.
-const (
-	ProjectGoalSummaryStateFAILED    ProjectGoalSummaryState = "FAILED"
-	ProjectGoalSummaryStateOPEN      ProjectGoalSummaryState = "OPEN"
-	ProjectGoalSummaryStateSUCCEEDED ProjectGoalSummaryState = "SUCCEEDED"
-)
-
 // Defines values for ProjectListDependencyWaitsRequestStates.
 const (
 	ProjectListDependencyWaitsRequestStatesCANCELLED ProjectListDependencyWaitsRequestStates = "CANCELLED"
@@ -218,13 +204,6 @@ const (
 	ProjectListDependencyWaitsRequestStatesPENDING   ProjectListDependencyWaitsRequestStates = "PENDING"
 	ProjectListDependencyWaitsRequestStatesSATISFIED ProjectListDependencyWaitsRequestStates = "SATISFIED"
 	ProjectListDependencyWaitsRequestStatesTIMEDOUT  ProjectListDependencyWaitsRequestStates = "TIMED_OUT"
-)
-
-// Defines values for ProjectListGoalsRequestStates.
-const (
-	FAILED    ProjectListGoalsRequestStates = "FAILED"
-	OPEN      ProjectListGoalsRequestStates = "OPEN"
-	SUCCEEDED ProjectListGoalsRequestStates = "SUCCEEDED"
 )
 
 // Defines values for RestartExtraChapterKind.
@@ -585,7 +564,14 @@ type DeleteJobsResponse struct {
 type Dependency = jobdb.Dependency
 
 // DependencyFailure defines model for DependencyFailure.
-type DependencyFailure = jobdb.GoalFailure
+type DependencyFailure struct {
+	Code    DependencyFailureCode `json:"code"`
+	JobId   string                `json:"jobId"`
+	Message string                `json:"message"`
+}
+
+// DependencyFailureCode defines model for DependencyFailure.Code.
+type DependencyFailureCode string
 
 // DependencyResolution defines model for DependencyResolution.
 type DependencyResolution = jobdb.DependencyResolution
@@ -609,6 +595,11 @@ type ErrorResponse struct {
 	// Details Bounded application-payload size diagnostics for chapter_application_payload_too_large (HTTP 413). Counts application bytes only, excluding metadata, protobuf framing, and artifacts.
 	Details *jobdb.ChapterApplicationPayloadError `json:"details,omitempty"`
 	Message string                                `json:"message"`
+}
+
+// ExactDependencyTarget defines model for ExactDependencyTarget.
+type ExactDependencyTarget struct {
+	JobId string `json:"jobId"`
 }
 
 // ExecutionChapter defines model for ExecutionChapter.
@@ -647,9 +638,6 @@ type ExecutionState struct {
 // ExtendedMetadataComplete True only when the backend attests that the accompanying extendedMetadata object contains all current entries, including tombstones, for this job and read scope. Only true together with a present object allows an absent key to use expectedVersion "0". An omitted or null object, or a false or omitted attestation, does not confirm absence.
 type ExtendedMetadataComplete = bool
 
-// FailGoalRequest defines model for FailGoalRequest.
-type FailGoalRequest = jobdb.FailGoalRequest
-
 // GetJobLeaseRequest defines model for GetJobLeaseRequest.
 type GetJobLeaseRequest struct {
 	// LeaseDuration Duration string controlling how long the acquired lease should be held.
@@ -657,9 +645,6 @@ type GetJobLeaseRequest struct {
 	Routes        []Route `json:"routes"`
 	WorkerId      *string `json:"workerId,omitempty"`
 }
-
-// GoalCandidateFilter defines model for GoalCandidateFilter.
-type GoalCandidateFilter = jobdb.GoalCandidateFilter
 
 // GoalFailure defines model for GoalFailure.
 type GoalFailure = jobdb.GoalFailure
@@ -678,16 +663,6 @@ type JobAttemptOutcomeChapter struct {
 
 // JobAttemptOutcomeChapterKind defines model for JobAttemptOutcomeChapter.Kind.
 type JobAttemptOutcomeChapterKind string
-
-// JobDependencyFailure defines model for JobDependencyFailure.
-type JobDependencyFailure struct {
-	Code    JobDependencyFailureCode `json:"code"`
-	JobId   string                   `json:"jobId"`
-	Message string                   `json:"message"`
-}
-
-// JobDependencyFailureCode defines model for JobDependencyFailure.Code.
-type JobDependencyFailureCode string
 
 // JobKey defines model for JobKey.
 type JobKey struct {
@@ -976,82 +951,6 @@ type ProjectGetJobLeaseResponse struct {
 	Lease *ProjectExecutionLease `json:"lease"`
 }
 
-// ProjectGoalInfo defines model for ProjectGoalInfo.
-type ProjectGoalInfo struct {
-	// Cell Tenant-unique case-sensitive name. Current names and permanent former-name aliases share uniqueness, including retired cells. root is an ordinary name with no special privileges.
-	Cell CellName `json:"cell"`
-
-	// CellId Opaque server-generated stable identity. JobDB resolves names to this ID and stores it on owned resources. c2j may use names for submission and ignore the ID until needed.
-	CellId CellId `json:"cellId"`
-
-	// CellRepo Credential-free repository locator. Accept recognized host/owner/repo, HTTPS,
-	// and standard-port SSH/SCP forms. Canonicalize to lowercase-host/repository-path,
-	// preserving path case and removing one .git suffix and trailing slash. Ignore
-	// SSH transport username. Reject HTTP credentials, query/fragment components,
-	// empty/traversing paths, unsupported custom transports/ports, and local paths.
-	// Deployment-managed aliases can map otherwise unsupported locators to a shared
-	// canonical identity. Do not guess equivalence. No network/provider validation
-	// is performed. Cells return the canonical form, e.g. github.com/colony-2/payments.
-	// Git clone transport and authentication are separate c2j configuration.
-	CellRepo        CellRepo             `json:"cellRepo"`
-	ClosedAt        *time.Time           `json:"closedAt,omitempty"`
-	CreatedAt       time.Time            `json:"createdAt"`
-	Failure         *GoalFailure         `json:"failure,omitempty"`
-	GoalKey         ProjectGoalKey       `json:"goalKey"`
-	Revision        string               `json:"revision"`
-	State           ProjectGoalInfoState `json:"state"`
-	SuccessfulJobId *string              `json:"successfulJobId,omitempty"`
-	UpdatedAt       time.Time            `json:"updatedAt"`
-}
-
-// ProjectGoalInfoState defines model for ProjectGoalInfo.State.
-type ProjectGoalInfoState string
-
-// ProjectGoalKey defines model for ProjectGoalKey.
-type ProjectGoalKey struct {
-	GoalId    string `json:"goalId"`
-	ProjectId string `json:"projectId"`
-}
-
-// ProjectGoalSummary defines model for ProjectGoalSummary.
-type ProjectGoalSummary struct {
-	CandidateCount int64 `json:"candidateCount"`
-
-	// Cell Tenant-unique case-sensitive name. Current names and permanent former-name aliases share uniqueness, including retired cells. root is an ordinary name with no special privileges.
-	Cell CellName `json:"cell"`
-
-	// CellId Opaque server-generated stable identity. JobDB resolves names to this ID and stores it on owned resources. c2j may use names for submission and ignore the ID until needed.
-	CellId CellId `json:"cellId"`
-
-	// CellRepo Credential-free repository locator. Accept recognized host/owner/repo, HTTPS,
-	// and standard-port SSH/SCP forms. Canonicalize to lowercase-host/repository-path,
-	// preserving path case and removing one .git suffix and trailing slash. Ignore
-	// SSH transport username. Reject HTTP credentials, query/fragment components,
-	// empty/traversing paths, unsupported custom transports/ports, and local paths.
-	// Deployment-managed aliases can map otherwise unsupported locators to a shared
-	// canonical identity. Do not guess equivalence. No network/provider validation
-	// is performed. Cells return the canonical form, e.g. github.com/colony-2/payments.
-	// Git clone transport and authentication are separate c2j configuration.
-	CellRepo  CellRepo     `json:"cellRepo"`
-	ClosedAt  *time.Time   `json:"closedAt,omitempty"`
-	CreatedAt time.Time    `json:"createdAt"`
-	Failure   *GoalFailure `json:"failure,omitempty"`
-
-	// FailureJobId Exact retained protected failure job, independent of the failure snapshot's jobId.
-	FailureJobId              *string                 `json:"failureJobId,omitempty"`
-	GoalKey                   ProjectGoalKey          `json:"goalKey"`
-	NonTerminalCandidateCount int64                   `json:"nonTerminalCandidateCount"`
-	Revision                  string                  `json:"revision"`
-	State                     ProjectGoalSummaryState `json:"state"`
-	SuccessfulJobId           *string                 `json:"successfulJobId,omitempty"`
-	TerminalCandidateCount    int64                   `json:"terminalCandidateCount"`
-	UnavailableCandidateCount int64                   `json:"unavailableCandidateCount"`
-	UpdatedAt                 time.Time               `json:"updatedAt"`
-}
-
-// ProjectGoalSummaryState defines model for ProjectGoalSummary.State.
-type ProjectGoalSummaryState string
-
 // ProjectJobHandle defines model for ProjectJobHandle.
 type ProjectJobHandle struct {
 	// Cell Tenant-unique case-sensitive name. Current names and permanent former-name aliases share uniqueness, including retired cells. root is an ordinary name with no special privileges.
@@ -1070,7 +969,6 @@ type ProjectJobHandle struct {
 	// is performed. Cells return the canonical form, e.g. github.com/colony-2/payments.
 	// Git clone transport and authentication are separate c2j configuration.
 	CellRepo         CellRepo          `json:"cellRepo"`
-	GoalId           string            `json:"goalId"`
 	JobKey           ProjectJobKey     `json:"jobKey"`
 	SupersedeOutcome *SupersedeOutcome `json:"supersedeOutcome,omitempty"`
 }
@@ -1114,15 +1012,11 @@ type ProjectJobInfo struct {
 
 	// ExtendedMetadataComplete True only when the backend attests that the accompanying extendedMetadata object contains all current entries, including tombstones, for this job and read scope. Only true together with a present object allows an absent key to use expectedVersion "0". An omitted or null object, or a false or omitted attestation, does not confirm absence.
 	ExtendedMetadataComplete ExtendedMetadataComplete `json:"extendedMetadataComplete,omitempty"`
-	GoalId                   string                   `json:"goalId"`
 	NextRoute                *Route                   `json:"nextRoute,omitempty"`
-
-	// OtherGoalIds Deprecated; always empty. Jobs have only their immutable primary goal.
-	// Deprecated: Membership is the immutable primary goal.
-	OtherGoalIds []string       `json:"otherGoalIds"`
-	RecordKind   JobRecordKind  `json:"recordKind,omitempty"`
-	SchemaHash   *JobSchemaHash `json:"schemaHash,omitempty"`
-	Status       JobStatus      `json:"status"`
+	RecordKind               JobRecordKind            `json:"recordKind,omitempty"`
+	RestartSource            *ProjectJobKey           `json:"restartSource,omitempty"`
+	SchemaHash               *JobSchemaHash           `json:"schemaHash,omitempty"`
+	Status                   JobStatus                `json:"status"`
 
 	// Superseded Replacement job ID, omitted unless the reader can see both jobs.
 	Superseded      *string      `json:"superseded,omitempty"`
@@ -1191,21 +1085,18 @@ type ProjectJobSummary struct {
 
 	// ExtendedMetadataComplete True only when the backend attests that the accompanying extendedMetadata object contains all current entries, including tombstones, for this job and read scope. Only true together with a present object allows an absent key to use expectedVersion "0". An omitted or null object, or a false or omitted attestation, does not confirm absence.
 	ExtendedMetadataComplete ExtendedMetadataComplete `json:"extendedMetadataComplete,omitempty"`
-	GoalId                   string                   `json:"goalId"`
 	JobKey                   ProjectJobKey            `json:"jobKey"`
 	JobType                  string                   `json:"jobType"`
 
 	// LastLeaseUpdatedAt Occurrence time of the most recent successful lease acquisition or renewal, when known.
-	LastLeaseUpdatedAt *time.Time `json:"lastLeaseUpdatedAt,omitempty"`
-	LeaseExpiresAt     *time.Time `json:"leaseExpiresAt,omitempty"`
-	Metadata           *Metadata  `json:"metadata,omitempty"`
-	NextRoute          *Route     `json:"nextRoute,omitempty"`
-	// Deprecated: Not populated by ordinary job lists. Use GetJob for details.
-	OtherGoalIds []string       `json:"otherGoalIds"`
-	ParentJobId  *string        `json:"parentJobId,omitempty"`
-	RecordKind   JobRecordKind  `json:"recordKind,omitempty"`
-	SchemaHash   *JobSchemaHash `json:"schemaHash,omitempty"`
-	Status       JobStatus      `json:"status"`
+	LastLeaseUpdatedAt *time.Time     `json:"lastLeaseUpdatedAt,omitempty"`
+	LeaseExpiresAt     *time.Time     `json:"leaseExpiresAt,omitempty"`
+	Metadata           *Metadata      `json:"metadata,omitempty"`
+	NextRoute          *Route         `json:"nextRoute,omitempty"`
+	ParentJobId        *string        `json:"parentJobId,omitempty"`
+	RecordKind         JobRecordKind  `json:"recordKind,omitempty"`
+	SchemaHash         *JobSchemaHash `json:"schemaHash,omitempty"`
+	Status             JobStatus      `json:"status"`
 
 	// Superseded Replacement job ID, omitted unless the reader can see both jobs.
 	Superseded      *string      `json:"superseded,omitempty"`
@@ -1227,7 +1118,6 @@ type ProjectLeaseEvent struct {
 	CellRepo               string                  `json:"cellRepo"`
 	EventId                string                  `json:"eventId"`
 	EventType              LeaseEventType          `json:"eventType"`
-	GoalId                 string                  `json:"goalId"`
 	JobKey                 ProjectJobKey           `json:"jobKey"`
 	JobType                string                  `json:"jobType"`
 	LeaseExpiresAt         time.Time               `json:"leaseExpiresAt"`
@@ -1263,28 +1153,6 @@ type ProjectListDependencyWaitsRequestStates string
 type ProjectListDependencyWaitsResponse struct {
 	NextPageToken *string                      `json:"nextPageToken,omitempty"`
 	Waits         *[]ProjectDependencyWaitInfo `json:"waits,omitempty"`
-}
-
-// ProjectListGoalsRequest defines model for ProjectListGoalsRequest.
-type ProjectListGoalsRequest struct {
-	Candidate     *GoalCandidateFilter             `json:"candidate,omitempty"`
-	CreatedAfter  *time.Time                       `json:"createdAfter,omitempty"`
-	CreatedBefore *time.Time                       `json:"createdBefore,omitempty"`
-	GoalIds       *[]string                        `json:"goalIds,omitempty"`
-	PageSize      *int                             `json:"pageSize,omitempty"`
-	PageToken     *string                          `json:"pageToken,omitempty"`
-	States        *[]ProjectListGoalsRequestStates `json:"states,omitempty"`
-	UpdatedAfter  *time.Time                       `json:"updatedAfter,omitempty"`
-	UpdatedBefore *time.Time                       `json:"updatedBefore,omitempty"`
-}
-
-// ProjectListGoalsRequestStates defines model for ProjectListGoalsRequest.States.
-type ProjectListGoalsRequestStates string
-
-// ProjectListGoalsResponse defines model for ProjectListGoalsResponse.
-type ProjectListGoalsResponse struct {
-	Goals         *[]ProjectGoalSummary `json:"goals,omitempty"`
-	NextPageToken *string               `json:"nextPageToken,omitempty"`
 }
 
 // ProjectListJobSchemasResponse defines model for ProjectListJobSchemasResponse.
@@ -1535,12 +1403,6 @@ type SecretValue struct {
 	Version    *string `json:"version,omitempty"`
 }
 
-// SelectedSubmitJobRequest defines model for SelectedSubmitJobRequest.
-type SelectedSubmitJobRequest struct {
-	GoalId     string           `json:"goalId"`
-	Submission SubmitJobRequest `json:"submission"`
-}
-
 // SetConfigurationBody defines model for SetConfigurationBody.
 type SetConfigurationBody struct {
 	Name string `json:"name"`
@@ -1600,11 +1462,14 @@ type SubmitJob struct {
 	ClientPayloadUpdate *ClientPayloadUpdate `json:"clientPayloadUpdate,omitempty"`
 	Data                TaskDataWrite        `json:"data"`
 	Dependencies        *[]Dependency        `json:"dependencies,omitempty"`
-	JobType             string               `json:"jobType"`
-	Metadata            *Metadata            `json:"metadata,omitempty"`
-	Prerequisites       *[]JobPrerequisite   `json:"prerequisites,omitempty"`
-	RunPolicy           *RunPolicy           `json:"runPolicy,omitempty"`
-	Schema              *JobSchemaSelector   `json:"schema,omitempty"`
+
+	// GoalId Retired input. Nonempty values are rejected.
+	GoalId        *string            `json:"goalId,omitempty"`
+	JobType       string             `json:"jobType"`
+	Metadata      *Metadata          `json:"metadata,omitempty"`
+	Prerequisites *[]JobPrerequisite `json:"prerequisites,omitempty"`
+	RunPolicy     *RunPolicy         `json:"runPolicy,omitempty"`
+	Schema        *JobSchemaSelector `json:"schema,omitempty"`
 
 	// Supersede Cancel this job in the same scope after confirming publication. Not allowed with a lease.
 	Supersede *string `json:"supersede,omitempty"`
@@ -2042,12 +1907,6 @@ type ProjectsetTenantConfigurationValueJSONRequestBody = SetConfigurationBody
 // ProjectlistDependencyWaitsJSONRequestBody defines body for ProjectlistDependencyWaits for application/json ContentType.
 type ProjectlistDependencyWaitsJSONRequestBody = ProjectListDependencyWaitsRequest
 
-// ProjectlistGoalsJSONRequestBody defines body for ProjectlistGoals for application/json ContentType.
-type ProjectlistGoalsJSONRequestBody = ProjectListGoalsRequest
-
-// ProjectfailGoalJSONRequestBody defines body for ProjectfailGoal for application/json ContentType.
-type ProjectfailGoalJSONRequestBody = FailGoalRequest
-
 // ProjectsubmitJobJSONRequestBody defines body for ProjectsubmitJob for application/json ContentType.
 type ProjectsubmitJobJSONRequestBody = SubmitJobRequest
 
@@ -2104,9 +1963,6 @@ type ProjectrescheduleResourceBackoffJSONRequestBody = ResourceBackoffRequest
 
 // ProjectresolveSecretsWithLeaseJSONRequestBody defines body for ProjectresolveSecretsWithLease for application/json ContentType.
 type ProjectresolveSecretsWithLeaseJSONRequestBody = ResolveSecretsBody
-
-// ProjectsubmitJobWithPrimaryGoalJSONRequestBody defines body for ProjectsubmitJobWithPrimaryGoal for application/json ContentType.
-type ProjectsubmitJobWithPrimaryGoalJSONRequestBody = SelectedSubmitJobRequest
 
 // ProjectputRestartJobJSONRequestBody defines body for ProjectputRestartJob for application/json ContentType.
 type ProjectputRestartJobJSONRequestBody = ProjectSubmitRestartJobRequest
@@ -2878,19 +2734,6 @@ type ClientInterface interface {
 
 	ProjectlistDependencyWaits(ctx context.Context, projectId string, body ProjectlistDependencyWaitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ProjectlistGoalsWithBody request with any body
-	ProjectlistGoalsWithBody(ctx context.Context, projectId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	ProjectlistGoals(ctx context.Context, projectId string, body ProjectlistGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ProjectgetGoal request
-	ProjectgetGoal(ctx context.Context, projectId string, goalId string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ProjectfailGoalWithBody request with any body
-	ProjectfailGoalWithBody(ctx context.Context, projectId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	ProjectfailGoal(ctx context.Context, projectId string, goalId string, body ProjectfailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// ProjectsubmitJobWithBody request with any body
 	ProjectsubmitJobWithBody(ctx context.Context, projectId ProjectId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3015,11 +2858,6 @@ type ClientInterface interface {
 	ProjectresolveSecretsWithLeaseWithBody(ctx context.Context, projectId ProjectId, jobId JobId, leaseId LeaseId, params *ProjectresolveSecretsWithLeaseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	ProjectresolveSecretsWithLease(ctx context.Context, projectId ProjectId, jobId JobId, leaseId LeaseId, params *ProjectresolveSecretsWithLeaseParams, body ProjectresolveSecretsWithLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ProjectsubmitJobWithPrimaryGoalWithBody request with any body
-	ProjectsubmitJobWithPrimaryGoalWithBody(ctx context.Context, projectId ProjectId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	ProjectsubmitJobWithPrimaryGoal(ctx context.Context, projectId ProjectId, jobId JobId, body ProjectsubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ProjectputRestartJobWithBody request with any body
 	ProjectputRestartJobWithBody(ctx context.Context, projectId ProjectId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3376,66 +3214,6 @@ func (c *Client) ProjectlistDependencyWaitsWithBody(ctx context.Context, project
 
 func (c *Client) ProjectlistDependencyWaits(ctx context.Context, projectId string, body ProjectlistDependencyWaitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewProjectlistDependencyWaitsRequest(c.Server, projectId, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectlistGoalsWithBody(ctx context.Context, projectId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectlistGoalsRequestWithBody(c.Server, projectId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectlistGoals(ctx context.Context, projectId string, body ProjectlistGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectlistGoalsRequest(c.Server, projectId, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectgetGoal(ctx context.Context, projectId string, goalId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectgetGoalRequest(c.Server, projectId, goalId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectfailGoalWithBody(ctx context.Context, projectId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectfailGoalRequestWithBody(c.Server, projectId, goalId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectfailGoal(ctx context.Context, projectId string, goalId string, body ProjectfailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectfailGoalRequest(c.Server, projectId, goalId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4012,30 +3790,6 @@ func (c *Client) ProjectresolveSecretsWithLeaseWithBody(ctx context.Context, pro
 
 func (c *Client) ProjectresolveSecretsWithLease(ctx context.Context, projectId ProjectId, jobId JobId, leaseId LeaseId, params *ProjectresolveSecretsWithLeaseParams, body ProjectresolveSecretsWithLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewProjectresolveSecretsWithLeaseRequest(c.Server, projectId, jobId, leaseId, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectsubmitJobWithPrimaryGoalWithBody(ctx context.Context, projectId ProjectId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectsubmitJobWithPrimaryGoalRequestWithBody(c.Server, projectId, jobId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ProjectsubmitJobWithPrimaryGoal(ctx context.Context, projectId ProjectId, jobId JobId, body ProjectsubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewProjectsubmitJobWithPrimaryGoalRequest(c.Server, projectId, jobId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -5286,148 +5040,6 @@ func NewProjectlistDependencyWaitsRequestWithBody(server string, projectId strin
 	}
 
 	operationPath := fmt.Sprintf("/v1/projects/%s/dependency-waits/query", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewProjectlistGoalsRequest calls the generic ProjectlistGoals builder with application/json body
-func NewProjectlistGoalsRequest(server string, projectId string, body ProjectlistGoalsJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewProjectlistGoalsRequestWithBody(server, projectId, "application/json", bodyReader)
-}
-
-// NewProjectlistGoalsRequestWithBody generates requests for ProjectlistGoals with any type of body
-func NewProjectlistGoalsRequestWithBody(server string, projectId string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/goals/query", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewProjectgetGoalRequest generates requests for ProjectgetGoal
-func NewProjectgetGoalRequest(server string, projectId string, goalId string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "goalId", runtime.ParamLocationPath, goalId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/goals/%s", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("GET", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewProjectfailGoalRequest calls the generic ProjectfailGoal builder with application/json body
-func NewProjectfailGoalRequest(server string, projectId string, goalId string, body ProjectfailGoalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewProjectfailGoalRequestWithBody(server, projectId, goalId, "application/json", bodyReader)
-}
-
-// NewProjectfailGoalRequestWithBody generates requests for ProjectfailGoal with any type of body
-func NewProjectfailGoalRequestWithBody(server string, projectId string, goalId string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "goalId", runtime.ParamLocationPath, goalId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/goals/%s/fail", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -7191,60 +6803,6 @@ func NewProjectresolveSecretsWithLeaseRequestWithBody(server string, projectId P
 	return req, nil
 }
 
-// NewProjectsubmitJobWithPrimaryGoalRequest calls the generic ProjectsubmitJobWithPrimaryGoal builder with application/json body
-func NewProjectsubmitJobWithPrimaryGoalRequest(server string, projectId ProjectId, jobId JobId, body ProjectsubmitJobWithPrimaryGoalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewProjectsubmitJobWithPrimaryGoalRequestWithBody(server, projectId, jobId, "application/json", bodyReader)
-}
-
-// NewProjectsubmitJobWithPrimaryGoalRequestWithBody generates requests for ProjectsubmitJobWithPrimaryGoal with any type of body
-func NewProjectsubmitJobWithPrimaryGoalRequestWithBody(server string, projectId ProjectId, jobId JobId, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "jobId", runtime.ParamLocationPath, jobId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/jobs/%s/primary-goal", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("PUT", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewProjectputRestartJobRequest calls the generic ProjectputRestartJob builder with application/json body
 func NewProjectputRestartJobRequest(server string, projectId ProjectId, jobId JobId, body ProjectputRestartJobJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -8247,19 +7805,6 @@ type ClientWithResponsesInterface interface {
 
 	ProjectlistDependencyWaitsWithResponse(ctx context.Context, projectId string, body ProjectlistDependencyWaitsJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectlistDependencyWaitsHTTPResponse, error)
 
-	// ProjectlistGoalsWithBodyWithResponse request with any body
-	ProjectlistGoalsWithBodyWithResponse(ctx context.Context, projectId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectlistGoalsHTTPResponse, error)
-
-	ProjectlistGoalsWithResponse(ctx context.Context, projectId string, body ProjectlistGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectlistGoalsHTTPResponse, error)
-
-	// ProjectgetGoalWithResponse request
-	ProjectgetGoalWithResponse(ctx context.Context, projectId string, goalId string, reqEditors ...RequestEditorFn) (*ProjectgetGoalHTTPResponse, error)
-
-	// ProjectfailGoalWithBodyWithResponse request with any body
-	ProjectfailGoalWithBodyWithResponse(ctx context.Context, projectId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectfailGoalHTTPResponse, error)
-
-	ProjectfailGoalWithResponse(ctx context.Context, projectId string, goalId string, body ProjectfailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectfailGoalHTTPResponse, error)
-
 	// ProjectsubmitJobWithBodyWithResponse request with any body
 	ProjectsubmitJobWithBodyWithResponse(ctx context.Context, projectId ProjectId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectsubmitJobHTTPResponse, error)
 
@@ -8384,11 +7929,6 @@ type ClientWithResponsesInterface interface {
 	ProjectresolveSecretsWithLeaseWithBodyWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, leaseId LeaseId, params *ProjectresolveSecretsWithLeaseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectresolveSecretsWithLeaseHTTPResponse, error)
 
 	ProjectresolveSecretsWithLeaseWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, leaseId LeaseId, params *ProjectresolveSecretsWithLeaseParams, body ProjectresolveSecretsWithLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectresolveSecretsWithLeaseHTTPResponse, error)
-
-	// ProjectsubmitJobWithPrimaryGoalWithBodyWithResponse request with any body
-	ProjectsubmitJobWithPrimaryGoalWithBodyWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectsubmitJobWithPrimaryGoalHTTPResponse, error)
-
-	ProjectsubmitJobWithPrimaryGoalWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, body ProjectsubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectsubmitJobWithPrimaryGoalHTTPResponse, error)
 
 	// ProjectputRestartJobWithBodyWithResponse request with any body
 	ProjectputRestartJobWithBodyWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectputRestartJobHTTPResponse, error)
@@ -8891,72 +8431,6 @@ func (r ProjectlistDependencyWaitsHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ProjectlistDependencyWaitsHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type ProjectlistGoalsHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *ProjectListGoalsResponse
-}
-
-// Status returns HTTPResponse.Status
-func (r ProjectlistGoalsHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ProjectlistGoalsHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type ProjectgetGoalHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *ProjectGoalInfo
-}
-
-// Status returns HTTPResponse.Status
-func (r ProjectgetGoalHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ProjectgetGoalHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type ProjectfailGoalHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *ProjectGoalInfo
-}
-
-// Status returns HTTPResponse.Status
-func (r ProjectfailGoalHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ProjectfailGoalHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9620,34 +9094,6 @@ func (r ProjectresolveSecretsWithLeaseHTTPResponse) StatusCode() int {
 	return 0
 }
 
-type ProjectsubmitJobWithPrimaryGoalHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *ProjectJobHandle
-	JSON400      *ErrorResponse
-	JSON403      *ErrorResponse
-	JSON404      *ErrorResponse
-	JSON409      *ErrorResponse
-	JSON501      *ErrorResponse
-	JSON503      *ErrorResponse
-}
-
-// Status returns HTTPResponse.Status
-func (r ProjectsubmitJobWithPrimaryGoalHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ProjectsubmitJobWithPrimaryGoalHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
 type ProjectputRestartJobHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -10206,49 +9652,6 @@ func (c *ClientWithResponses) ProjectlistDependencyWaitsWithResponse(ctx context
 	return ParseProjectlistDependencyWaitsHTTPResponse(rsp)
 }
 
-// ProjectlistGoalsWithBodyWithResponse request with arbitrary body returning *ProjectlistGoalsHTTPResponse
-func (c *ClientWithResponses) ProjectlistGoalsWithBodyWithResponse(ctx context.Context, projectId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectlistGoalsHTTPResponse, error) {
-	rsp, err := c.ProjectlistGoalsWithBody(ctx, projectId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectlistGoalsHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) ProjectlistGoalsWithResponse(ctx context.Context, projectId string, body ProjectlistGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectlistGoalsHTTPResponse, error) {
-	rsp, err := c.ProjectlistGoals(ctx, projectId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectlistGoalsHTTPResponse(rsp)
-}
-
-// ProjectgetGoalWithResponse request returning *ProjectgetGoalHTTPResponse
-func (c *ClientWithResponses) ProjectgetGoalWithResponse(ctx context.Context, projectId string, goalId string, reqEditors ...RequestEditorFn) (*ProjectgetGoalHTTPResponse, error) {
-	rsp, err := c.ProjectgetGoal(ctx, projectId, goalId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectgetGoalHTTPResponse(rsp)
-}
-
-// ProjectfailGoalWithBodyWithResponse request with arbitrary body returning *ProjectfailGoalHTTPResponse
-func (c *ClientWithResponses) ProjectfailGoalWithBodyWithResponse(ctx context.Context, projectId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectfailGoalHTTPResponse, error) {
-	rsp, err := c.ProjectfailGoalWithBody(ctx, projectId, goalId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectfailGoalHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) ProjectfailGoalWithResponse(ctx context.Context, projectId string, goalId string, body ProjectfailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectfailGoalHTTPResponse, error) {
-	rsp, err := c.ProjectfailGoal(ctx, projectId, goalId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectfailGoalHTTPResponse(rsp)
-}
-
 // ProjectsubmitJobWithBodyWithResponse request with arbitrary body returning *ProjectsubmitJobHTTPResponse
 func (c *ClientWithResponses) ProjectsubmitJobWithBodyWithResponse(ctx context.Context, projectId ProjectId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectsubmitJobHTTPResponse, error) {
 	rsp, err := c.ProjectsubmitJobWithBody(ctx, projectId, contentType, body, reqEditors...)
@@ -10660,23 +10063,6 @@ func (c *ClientWithResponses) ProjectresolveSecretsWithLeaseWithResponse(ctx con
 		return nil, err
 	}
 	return ParseProjectresolveSecretsWithLeaseHTTPResponse(rsp)
-}
-
-// ProjectsubmitJobWithPrimaryGoalWithBodyWithResponse request with arbitrary body returning *ProjectsubmitJobWithPrimaryGoalHTTPResponse
-func (c *ClientWithResponses) ProjectsubmitJobWithPrimaryGoalWithBodyWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProjectsubmitJobWithPrimaryGoalHTTPResponse, error) {
-	rsp, err := c.ProjectsubmitJobWithPrimaryGoalWithBody(ctx, projectId, jobId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectsubmitJobWithPrimaryGoalHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) ProjectsubmitJobWithPrimaryGoalWithResponse(ctx context.Context, projectId ProjectId, jobId JobId, body ProjectsubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectsubmitJobWithPrimaryGoalHTTPResponse, error) {
-	rsp, err := c.ProjectsubmitJobWithPrimaryGoal(ctx, projectId, jobId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProjectsubmitJobWithPrimaryGoalHTTPResponse(rsp)
 }
 
 // ProjectputRestartJobWithBodyWithResponse request with arbitrary body returning *ProjectputRestartJobHTTPResponse
@@ -11811,84 +11197,6 @@ func ParseProjectlistDependencyWaitsHTTPResponse(rsp *http.Response) (*Projectli
 	return response, nil
 }
 
-// ParseProjectlistGoalsHTTPResponse parses an HTTP response from a ProjectlistGoalsWithResponse call
-func ParseProjectlistGoalsHTTPResponse(rsp *http.Response) (*ProjectlistGoalsHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ProjectlistGoalsHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ProjectListGoalsResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseProjectgetGoalHTTPResponse parses an HTTP response from a ProjectgetGoalWithResponse call
-func ParseProjectgetGoalHTTPResponse(rsp *http.Response) (*ProjectgetGoalHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ProjectgetGoalHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ProjectGoalInfo
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseProjectfailGoalHTTPResponse parses an HTTP response from a ProjectfailGoalWithResponse call
-func ParseProjectfailGoalHTTPResponse(rsp *http.Response) (*ProjectfailGoalHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ProjectfailGoalHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ProjectGoalInfo
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseProjectsubmitJobHTTPResponse parses an HTTP response from a ProjectsubmitJobWithResponse call
 func ParseProjectsubmitJobHTTPResponse(rsp *http.Response) (*ProjectsubmitJobHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12746,74 +12054,6 @@ func ParseProjectresolveSecretsWithLeaseHTTPResponse(rsp *http.Response) (*Proje
 			return nil, err
 		}
 		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseProjectsubmitJobWithPrimaryGoalHTTPResponse parses an HTTP response from a ProjectsubmitJobWithPrimaryGoalWithResponse call
-func ParseProjectsubmitJobWithPrimaryGoalHTTPResponse(rsp *http.Response) (*ProjectsubmitJobWithPrimaryGoalHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ProjectsubmitJobWithPrimaryGoalHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ProjectJobHandle
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON409 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON501 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON503 = &dest
 
 	}
 

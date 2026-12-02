@@ -17,7 +17,8 @@ type Scheduler interface {
 	CreateCellWithLeaseByID(context.Context, jobdb.JobKey, string, string, jobdb.CreateCellRequest) (jobdb.Cell, error)
 	ResolveCellWithLeaseByID(context.Context, jobdb.JobKey, string, string, string) (jobdb.ResolvedCell, error)
 	LookupCellWithLeaseByID(context.Context, jobdb.JobKey, string, string, string) (jobdb.ResolvedCell, error)
-	GoalScheduler
+	jobdb.DependencyWaitReader
+	JobPreparationStore
 	CreateJob(ctx context.Context, req CreateJobRequest) (StoredJob, error)
 	GetJob(ctx context.Context, key jobdb.JobKey) (StoredJob, error)
 	ListJobs(ctx context.Context, req ListJobsRequest) (ListJobsResponse, error)
@@ -40,14 +41,9 @@ type Scheduler interface {
 // CreateJobRequest contains the immutable job facts and initial route written
 // after runtime core has validated and encoded the first chapter.
 type CreateJobRequest struct {
-	AppendKey        string
-	AppendGeneration int64
-	// SelectedGoalID requires the scheduler to atomically validate authority,
-	// ownership, openness and cycles and retain the immutable accepted receipt.
-	SelectedGoalID        string
+	AppendKey             string
+	AppendGeneration      int64
 	Cell                  jobdb.ResolvedCell
-	GoalID                string
-	ShareGoal             bool
 	Dependencies          []jobdb.Dependency
 	ClientPayload         json.RawMessage
 	ClientPayloadRevision int64
@@ -55,6 +51,7 @@ type CreateJobRequest struct {
 	JobKey                jobdb.JobKey
 	JobType               string
 	ParentJobID           string
+	RestartSource         *jobdb.JobKey `json:",omitempty"`
 	RunPolicy             jobdb.RunPolicy
 	AppMetadata           json.RawMessage
 	SchemaHash            string
@@ -82,20 +79,18 @@ type AlternateRoute struct {
 
 // StoredJob joins immutable facts with current or archived scheduler state.
 type StoredJob struct {
-	Superseded           string
-	CrashBudgetRemaining *int64
-	ResourceBackoff      *jobdb.ResourceBackoffCapability
-	ResourceResume       *jobdb.ResourceResume
-	AppendKey            string
-	AppendGeneration     int64
-	RecordKind           jobdb.JobRecordKind
-	TerminalFailure      *jobdb.GoalFailure
-	Cell                 jobdb.ResolvedCell
-	BlockingWaitSummary  *jobdb.DependencyWaitSummary
-	BlockingWait         *jobdb.DependencyWaitInfo
-	GoalID               string
-	// Deprecated: always empty; membership is the immutable primary GoalID.
-	OtherGoalIDs          []string
+	Superseded            string
+	CrashBudgetRemaining  *int64
+	ResourceBackoff       *jobdb.ResourceBackoffCapability
+	ResourceResume        *jobdb.ResourceResume
+	AppendKey             string
+	AppendGeneration      int64
+	RecordKind            jobdb.JobRecordKind
+	TerminalFailure       *jobdb.GoalFailure
+	RestartSource         *jobdb.JobKey
+	Cell                  jobdb.ResolvedCell
+	BlockingWaitSummary   *jobdb.DependencyWaitSummary
+	BlockingWait          *jobdb.DependencyWaitInfo
 	JobKey                jobdb.JobKey
 	Store                 jobdb.JobStore
 	JobType               string
@@ -137,7 +132,6 @@ type CompletionSnapshot struct {
 type ListJobsRequest struct {
 	AppendKeys []string
 	CellNames  []string
-	GoalIDs    []string
 	// IncludeHidden must be applied before pagination by deletion-capable stores.
 	IncludeHidden bool
 	TenantIds     []string
@@ -207,7 +201,6 @@ type LeaseSnapshot struct {
 	ResourceBackoff       *jobdb.ResourceBackoffCapability
 	ResourceResume        *jobdb.ResourceResume
 	Cell                  jobdb.ResolvedCell
-	GoalID                string
 	Identity              LeaseIdentity
 	JobType               string
 	RouteJobType          string

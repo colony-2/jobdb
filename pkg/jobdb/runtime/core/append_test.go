@@ -120,7 +120,7 @@ func (f *appendFixture) PrepareJob(_ context.Context, q JobPreparation) (Prepare
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.preparations++
-	return PreparedJob{Key: q.Key, Target: f.cell, GoalID: "goal-" + q.Key.JobId}, nil
+	return PreparedJob{Key: q.Key, Target: f.cell}, nil
 }
 func (f *appendFixture) CreateJob(_ context.Context, q CreateJobRequest) (StoredJob, error) {
 	f.mu.Lock()
@@ -133,11 +133,11 @@ func (f *appendFixture) CreateJob(_ context.Context, q CreateJobRequest) (Stored
 	if _, ok := f.facts[q.JobKey]; !ok {
 		f.facts[q.JobKey] = q
 		if !f.found || f.tail.AppendGeneration < q.AppendGeneration {
-			f.tail = StoredJob{JobKey: q.JobKey, Cell: q.Cell, JobType: q.JobType, GoalID: q.GoalID, AppendKey: q.AppendKey, AppendGeneration: q.AppendGeneration, SchemaHash: q.SchemaHash}
+			f.tail = StoredJob{JobKey: q.JobKey, Cell: q.Cell, JobType: q.JobType, AppendKey: q.AppendKey, AppendGeneration: q.AppendGeneration, SchemaHash: q.SchemaHash}
 			f.found = true
 		}
 	}
-	return StoredJob{JobKey: q.JobKey, Cell: q.Cell, GoalID: q.GoalID}, nil
+	return StoredJob{JobKey: q.JobKey, Cell: q.Cell}, nil
 }
 func (f *appendFixture) Get(ctx context.Context, k ChapterLogKey, ordinal int64) (EncodedChapter, error) {
 	f.mu.Lock()
@@ -324,7 +324,6 @@ func TestAppendRecoversWinningChapter(t *testing.T) {
 				h, err := s.StartOrAppendJob(context.Background(), q)
 				require.NoError(t, err)
 				require.Equal(t, key, h.JobKey)
-				want.GoalID = "goal-" + id
 				require.Equal(t, want, f.facts[key])
 				require.Equal(t, original, f.logs[key][0])
 				require.Len(t, f.logs[key], 2)

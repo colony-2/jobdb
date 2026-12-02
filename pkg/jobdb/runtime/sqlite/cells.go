@@ -216,15 +216,7 @@ func (r *Runtime) RetireCell(ctx context.Context, req jobdb.RetireCellRequest) (
 			if e != nil || n > 0 {
 				return n > 0, e
 			}
-			// Preparations and open goals also prevent retirement.
-			e = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_goal_preparations p WHERE p.tenant_id=? AND p.cell_id=? AND NOT EXISTS(SELECT 1 FROM jobdb_jobs j WHERE j.tenant_id=p.tenant_id AND j.job_id=p.job_id)`, req.TenantID, id).Scan(&n)
-			if e != nil || n > 0 {
-				return n > 0, e
-			}
-			e = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_jobs g WHERE g.tenant_id=? AND g.cell_id=? AND g.goal_origin=1 AND NOT EXISTS(SELECT 1 FROM jobdb_jobs c WHERE c.tenant_id=g.tenant_id AND c.goal_id=g.goal_id AND c.goal_closure_state IS NOT NULL)`, req.TenantID, id).Scan(&n)
-			if e != nil || n > 0 {
-				return n > 0, e
-			}
+			e = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_job_preparations p WHERE p.tenant_id=? AND p.cell_id=? AND NOT EXISTS(SELECT 1 FROM jobdb_jobs j WHERE j.tenant_id=p.tenant_id AND j.job_id=p.job_id)`, req.TenantID, id).Scan(&n)
 			return n > 0, e
 		})
 		return e
@@ -276,32 +268,6 @@ func (r *Runtime) prepareCell(ctx context.Context, tx *sql.Tx, req *goalstate.Pr
 	if e != nil {
 		return jobdb.ResolvedCell{}, e
 	}
-	if req.SelectedGoalID != "" {
-		if _, ok := cellstate.Lease(ctx); ok {
-			return jobdb.ResolvedCell{}, jobdb.ErrPrimaryGoalSelectionUnsupported
-		}
-		c, ok := s.ByName(req.Cell)
-		if !ok {
-			return jobdb.ResolvedCell{}, jobdb.ErrCellNotFound
-		}
-		if c.State != jobdb.CellActive {
-			return jobdb.ResolvedCell{}, jobdb.ErrCellRetired
-		}
-		if req.CellRepo != "" {
-			repo, err := jobdb.NormalizeCellRepo(req.CellRepo)
-			if err != nil {
-				return jobdb.ResolvedCell{}, err
-			}
-			if repo != c.Repo {
-				return jobdb.ResolvedCell{}, jobdb.ErrCellRepoMismatch
-			}
-		}
-		target := jobdb.ResolvedCell{Cell: c.Name, CellID: c.ID, CellRepo: c.Repo}
-		if err := jobdb.AuthorizePrimaryGoalSelection(ctx, jobdb.GoalKey{TenantId: req.Key.TenantId, GoalID: req.SelectedGoalID}, target); err != nil {
-			return jobdb.ResolvedCell{}, err
-		}
-		return target, nil
-	}
 	parent, e := r.cellParent(ctx, tx, s, req.Key.TenantId)
 	if e != nil {
 		return jobdb.ResolvedCell{}, e
@@ -328,13 +294,8 @@ func (r *Runtime) prepareCell(ctx context.Context, tx *sql.Tx, req *goalstate.Pr
 }
 func (r *Runtime) publishCell(ctx context.Context, tx *sql.Tx, key jobdb.JobKey) (jobdb.ResolvedCell, error) {
 	req := goalstate.Preparation{Key: key}
-	if e := tx.QueryRowContext(ctx, `SELECT requested_cell,requested_repo,cell_id,cell_name,cell_repo,parent_job_id,prior_job_id,descriptor FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&req.Cell, &req.CellRepo, &req.Target.CellID, &req.Target.Cell, &req.Target.CellRepo, &req.ParentJobID, &req.PriorJobID, &req.Descriptor); e != nil {
+	if e := tx.QueryRowContext(ctx, `SELECT requested_cell,requested_repo,cell_id,cell_name,cell_repo,parent_job_id,prior_job_id FROM jobdb_job_preparations WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&req.Cell, &req.CellRepo, &req.Target.CellID, &req.Target.Cell, &req.Target.CellRepo, &req.ParentJobID, &req.PriorJobID); e != nil {
 		return jobdb.ResolvedCell{}, e
-	}
-	var err error
-	req.SelectedGoalID, err = goalstate.SelectedGoal(req.Descriptor)
-	if err != nil {
-		return jobdb.ResolvedCell{}, err
 	}
 	target, e := r.prepareCell(ctx, tx, &req)
 	if e != nil {

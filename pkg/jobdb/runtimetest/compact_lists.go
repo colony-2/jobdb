@@ -26,27 +26,23 @@ func RunCompactListConformance(t *testing.T, harnesses ...Harness) {
 			t.Run("stored_fields", func(t *testing.T) { runStoredListFields(t, r, f.WorkerTenantID) })
 			metadata := json.RawMessage(`{"label":"visible","nested":{"array":[1,true,"value"]},"large":9007199254740993}`)
 			policy := jobdb.RunPolicy{Retry: jobdb.RetryPolicy{MaximumAttempts: 7, BackoffCoefficient: 1}}
-			submit := func(id, goal string) jobdb.JobHandle {
+			submit := func(id string) jobdb.JobHandle {
 				handle, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test",
-					TenantId: f.WorkerTenantID, JobID: id, GoalID: goal, JobType: "compact", Data: NumberTaskData(1),
+					TenantId: f.WorkerTenantID, JobID: id, JobType: "compact", Data: NumberTaskData(1),
 					Metadata: metadata, RunPolicy: policy,
 					ClientPayloadUpdate: &jobdb.ClientPayloadUpdate{Mode: "reset", Value: json.RawMessage(`{"detail":"payload"}`)},
 				}})
 				require.NoError(t, err)
 				return handle
 			}
-			// Serial members share their primary goal at creation. The pending
-			// dependency producer belongs to another goal, avoiding a self-cycle.
-			seed := submit("seed", "")
+			seed := submit("seed")
 			seedLease, err := r.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: seed.JobKey, WorkerID: "setup", Routes: []jobdb.Route{{JobType: "compact"}}})
 			require.NoError(t, err)
 			require.NotNil(t, seedLease)
 			final := jobdb.Chapter{Ordinal: 1, TaskType: "compact", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.AppErrorOutcome{Error: jobdb.AppErrorPayload{Message: "seed failure"}}}}
 			require.NoError(t, seedLease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "failed_app", Detail: "seed failure", Chapter: &final}))
-			consumer := submit("consumer", seed.GoalID)
-			require.Equal(t, seed.GoalID, consumer.GoalID)
-			producer := submit("producer", "")
-			require.NotEqual(t, producer.GoalID, consumer.GoalID)
+			consumer := submit("consumer")
+			producer := submit("producer")
 			lease, err := r.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: consumer.JobKey, WorkerID: "setup", Routes: []jobdb.Route{{JobType: "compact"}}})
 			require.NoError(t, err)
 			require.NotNil(t, lease)
@@ -57,7 +53,7 @@ func RunCompactListConformance(t *testing.T, harnesses ...Harness) {
 			}}))
 			filter, err := jobdb.Metadata().EqualFilter("label", "visible")
 			require.NoError(t, err)
-			req := jobdb.ListJobsRequest{TenantIds: []string{f.WorkerTenantID}, GoalIDs: []string{seed.GoalID}, MetadataFilter: filter, PageSize: 1}
+			req := jobdb.ListJobsRequest{TenantIds: []string{f.WorkerTenantID}, JobKeys: []jobdb.JobKey{seed.JobKey, consumer.JobKey}, MetadataFilter: filter, PageSize: 1}
 			seen := map[jobdb.JobKey]bool{}
 			for {
 				page, err := r.ListJobs(ctx, req)
@@ -70,18 +66,15 @@ func RunCompactListConformance(t *testing.T, harnesses ...Harness) {
 				require.EqualValues(t, 1, row.ClientPayloadRevision)
 				require.Equal(t, &jobdb.Route{JobType: "compact"}, row.NextRoute)
 				require.Nil(t, row.BlockingWait)
-				require.Empty(t, row.OtherGoalIDs)
 				require.Empty(t, row.WaitFor)
 				require.Equal(t, json.RawMessage(`{"detail":"payload"}`), row.ClientPayload)
 				require.Equal(t, jobdb.ExecutionState{RunPolicy: policy}, compactLegacyExecutionState(row.ExecutionState))
 				if row.JobKey == consumer.JobKey {
-					require.Equal(t, consumer.GoalID, row.GoalID, "membership filtering must preserve the primary goal")
 					require.Empty(t, row.CompletionDetail)
 					require.Equal(t, jobdb.JobStatusPendingJobs, row.Status)
 					require.Equal(t, &jobdb.DependencyWaitSummary{WaitID: "pending", Deadline: &deadline}, row.BlockingWaitSummary)
 				} else {
 					require.Equal(t, seed.JobKey, row.JobKey)
-					require.Equal(t, seed.GoalID, row.GoalID)
 					require.Equal(t, jobdb.JobStatusCompleted, row.Status)
 					require.Equal(t, "seed failure", row.CompletionDetail)
 					require.Nil(t, row.BlockingWaitSummary)
@@ -91,11 +84,9 @@ func RunCompactListConformance(t *testing.T, harnesses ...Harness) {
 				}
 				req.PageToken = page.NextPageToken
 			}
-			require.Len(t, seen, 2, "primary membership must match terminal and recovery jobs")
+			require.Len(t, seen, 2, "exact selectors must match both the archived and pending jobs")
 			detail, err := r.GetJob(ctx, consumer.JobKey)
 			require.NoError(t, err)
-			require.Equal(t, seed.GoalID, detail.GoalID)
-			require.Empty(t, detail.OtherGoalIDs)
 			require.JSONEq(t, `{"detail":"payload"}`, string(detail.ClientPayload))
 			require.Equal(t, policy, detail.ExecutionState.RunPolicy)
 			require.Equal(t, &jobdb.Route{JobType: "compact"}, detail.NextRoute)
@@ -159,7 +150,6 @@ func runStoredListFields(t *testing.T, r jobdb.ConsumerRuntime, tenant string) {
 				require.EqualValues(t, 1, got.ClientPayloadRevision)
 				require.Equal(t, jobdb.ExecutionState{RunPolicy: policy, TaskWait: task}, compactLegacyExecutionState(got.ExecutionState))
 				require.Equal(t, prerequisites, got.WaitFor)
-				require.Empty(t, got.OtherGoalIDs)
 				require.Nil(t, got.BlockingWait)
 			}
 			taskLease, err := r.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: h.JobKey, WorkerID: "finish", Routes: []jobdb.Route{{JobType: "stored-fields", TaskType: "input"}}})

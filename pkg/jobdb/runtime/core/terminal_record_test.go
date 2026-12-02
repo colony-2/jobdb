@@ -25,7 +25,7 @@ func (s *terminalContractScheduler) ListJobs(context.Context, runtimecore.ListJo
 	return runtimecore.ListJobsResponse{Jobs: []runtimecore.StoredJob{s.row}}, nil
 }
 func (s *terminalContractScheduler) PrepareJob(_ context.Context, p runtimecore.JobPreparation) (runtimecore.PreparedJob, error) {
-	return runtimecore.PreparedJob{Key: p.Key, GoalID: "new-goal"}, nil
+	return runtimecore.PreparedJob{Key: p.Key}, nil
 }
 func (s *terminalContractScheduler) DiscardJobPreparation(context.Context, jobdb.JobKey) error {
 	s.discarded++
@@ -48,7 +48,7 @@ func terminalContractStored(kind jobdb.JobRecordKind) runtimecore.StoredJob {
 		TerminalJobIDs: []string{"previous"}, NonTerminalJobIDs: []string{"active"}}
 	return runtimecore.StoredJob{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "failure"},
 		Cell:       jobdb.ResolvedCell{Cell: "work", CellID: "cell", CellRepo: "example.test/work"},
-		RecordKind: kind, TerminalFailure: failure, GoalID: "goal", JobType: jobdb.GoalFailureJobType,
+		RecordKind: kind, TerminalFailure: failure, JobType: jobdb.GoalFailureJobType,
 		Store: jobdb.JobStoreArchived, Status: jobdb.JobStatusCompleted, CreatedAt: at, ArchivedAt: &at,
 		Completion: &runtimecore.CompletionSnapshot{Status: "failed", Detail: failure.Message}}
 }

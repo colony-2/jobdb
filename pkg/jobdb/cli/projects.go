@@ -212,10 +212,8 @@ func newProjectMaintenanceCmd() *cobra.Command {
 
 func shapeForCLI(v any) string {
 	switch v.(type) {
-	case jobdb.GoalInfo:
-		return "GoalInfo"
-	case jobdb.ListGoalsResponse:
-		return "ListGoalsResponse"
+	case jobdb.DependencyWaitInfo:
+		return "DependencyWaitInfo"
 	case jobdb.ListDependencyWaitsResponse:
 		return "ListDependencyWaitsResponse"
 	case jobdb.ListJobsResponse:

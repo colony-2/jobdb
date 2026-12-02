@@ -62,8 +62,8 @@ func TestProjectCreateCommandReceiptRetry(t *testing.T) {
 	require.Equal(t, run(), run())
 }
 
-func TestProjectPublicGoalAndCandidateViews(t *testing.T) {
-	for _, v := range []any{jobdb.GoalInfo{GoalKey: jobdb.GoalKey{TenantId: "c2", GoalID: "goal"}}, jobdb.ListJobsResponse{Jobs: []jobdb.JobSummary{{JobKey: jobdb.JobKey{TenantId: "c2", JobId: "job"}, Metadata: json.RawMessage(`{"tenantId":"opaque"}`)}}}} {
+func TestProjectPublicExactJobViews(t *testing.T) {
+	for _, v := range []any{jobdb.ListJobsResponse{Jobs: []jobdb.JobSummary{{JobKey: jobdb.JobKey{TenantId: "c2", JobId: "job"}, Metadata: json.RawMessage(`{"tenantId":"opaque"}`)}}}} {
 		var out bytes.Buffer
 		require.NoError(t, encodeProjectCLI(&out, v))
 		require.Contains(t, out.String(), `"projectId":"c2"`)
@@ -83,7 +83,7 @@ func TestProjectInitializeAndInspectCLI(t *testing.T) {
 		Format int `json:"format"`
 	}
 	require.NoError(t, json.Unmarshal(out.Bytes(), &inventory))
-	require.Equal(t, 15, inventory.Format)
+	require.Equal(t, 16, inventory.Format)
 	require.Contains(t, out.String(), `"scopes":[]`)
 	cmd = newProjectsCmd()
 	cmd.SetArgs([]string{"installation", "initialize", "--database", path, "--participants-sha256", projectcatalog.InstallationDigest([]byte("fixture"))})

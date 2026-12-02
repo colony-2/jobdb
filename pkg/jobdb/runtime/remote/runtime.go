@@ -14,6 +14,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
 )
 
@@ -52,11 +53,11 @@ func New(baseURL string, httpClient *http.Client, options ...Option) (*Runtime, 
 }
 
 func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jobdb.JobHandle, error) {
-	if err := r.requireSupersession(ctx, req.Job.Supersede); err != nil {
+	if err := exactinput.Submit(req.Job); err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	if req.Job.GoalID != "" {
-		return r.submitJobWithPrimaryGoal(ctx, req)
+	if err := r.requireSupersession(ctx, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
 	}
 	if req.Job.TenantId == "" {
 		return jobdb.JobHandle{}, fmt.Errorf("tenantId is required")
@@ -86,13 +87,8 @@ func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jo
 }
 
 func submitJobRequestToAPI(ctx context.Context, req jobdb.SubmitJobRequest) (runtimeapi.SubmitJobRequest, error) {
-	if err := jobdb.ValidatePrimaryGoalSelection(req.Job); err != nil {
+	if err := exactinput.Submit(req.Job); err != nil {
 		return runtimeapi.SubmitJobRequest{}, err
-	}
-	// Selection must never reach ordinary submit, including lease routes: older
-	// servers may silently ignore unknown fields and create an independent goal.
-	if req.Job.GoalID != "" {
-		return runtimeapi.SubmitJobRequest{}, jobdb.ErrPrimaryGoalSelectionUnsupported
 	}
 	if err := jobdb.ValidateIdentifier(req.Job.JobType); err != nil {
 		return runtimeapi.SubmitJobRequest{}, err
@@ -126,13 +122,11 @@ func submitJobRequestToAPI(ctx context.Context, req jobdb.SubmitJobRequest) (run
 }
 
 func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
-	if err := r.requireSupersession(ctx, req.Job.Supersede); err != nil {
+	if err := exactinput.Restart(req.Job); err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	if req.Job.ShareGoal {
-		if err := r.requireGoalPublication(ctx, false); err != nil {
-			return jobdb.JobHandle{}, err
-		}
+	if err := r.requireSupersession(ctx, req.Job.Supersede); err != nil {
+		return jobdb.JobHandle{}, err
 	}
 	if req.Job.PriorJobKey.TenantId == "" {
 		return jobdb.JobHandle{}, fmt.Errorf("prior job tenantId is required")
@@ -605,7 +599,6 @@ type remoteExecutionLease struct {
 	runtime        *Runtime
 	leaseID        string
 	jobKey         jobdb.JobKey
-	goalID         string
 	route          jobdb.Route
 	schemaHash     string
 	clientPayload  json.RawMessage
@@ -617,7 +610,7 @@ type remoteExecutionLease struct {
 
 func (l *remoteExecutionLease) LeaseID() string { return l.leaseID }
 func (l *remoteExecutionLease) Job() jobdb.JobHandle {
-	return l.cell.Handle(l.jobKey, l.goalID)
+	return l.cell.Handle(l.jobKey)
 }
 func (l *remoteExecutionLease) Route() jobdb.Route { return l.route }
 func (l *remoteExecutionLease) LeaseSchemaHash() string {
@@ -761,6 +754,9 @@ func (l *remoteExecutionLease) Reschedule(ctx context.Context, req jobdb.Resched
 }
 
 func (l *remoteExecutionLease) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jobdb.JobHandle, error) {
+	if err := exactinput.Submit(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	if req.Job.Supersede != "" {
 		return jobdb.JobHandle{}, jobdb.ErrLeasePermissionDenied
 	}
@@ -804,13 +800,11 @@ func (l *remoteExecutionLease) SubmitJob(ctx context.Context, req jobdb.SubmitJo
 }
 
 func (l *remoteExecutionLease) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
+	if err := exactinput.Restart(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	if req.Job.Supersede != "" {
 		return jobdb.JobHandle{}, jobdb.ErrLeasePermissionDenied
-	}
-	if req.Job.ShareGoal {
-		if err := l.runtime.requireGoalPublication(ctx, false); err != nil {
-			return jobdb.JobHandle{}, err
-		}
 	}
 	if l.delegation != nil {
 		return jobdb.JobHandle{}, jobdb.ErrLeasePermissionDenied
@@ -867,11 +861,11 @@ func (r *Runtime) executionLeaseFromAPI(lease runtimeapi.ExecutionLease) (jobdb.
 		return nil, err
 	}
 	return &remoteExecutionLease{
-		cell:       jobdb.ResolvedCell{Cell: lease.Job.Cell, CellID: lease.Job.CellId, CellRepo: lease.Job.CellRepo},
-		delegation: lease.Delegation,
-		runtime:    r,
-		leaseID:    lease.LeaseId,
-		jobKey:     fromAPIJobKey(lease.Job.JobKey), goalID: lease.Job.GoalId,
+		cell:          jobdb.ResolvedCell{Cell: lease.Job.Cell, CellID: lease.Job.CellId, CellRepo: lease.Job.CellRepo},
+		delegation:    lease.Delegation,
+		runtime:       r,
+		leaseID:       lease.LeaseId,
+		jobKey:        fromAPIJobKey(lease.Job.JobKey),
 		route:         jobdb.Route(lease.Route),
 		schemaHash:    stringValue(lease.SchemaHash),
 		clientPayload: cloneRawMessage(lease.ClientPayload), clientRevision: revision, state: state,

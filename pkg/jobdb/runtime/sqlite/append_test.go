@@ -68,9 +68,8 @@ func seedLegacyAppend(t *testing.T, ctx context.Context, r *Runtime, gen int64, 
 	require.NoError(t, err)
 	require.NoError(t, (appendChapters{r}).Create(ctx, runtimecore.ChapterLogKey{JobKey: key}, ch))
 	if publish {
-		prepared, err := (appendScheduler{r}).PrepareJob(ctx, runtimecore.JobPreparation{Key: key, Cell: cell.Cell, CellRepo: cell.CellRepo, Target: cell, Descriptor: fmt.Sprintf(`{"kind":"start-or-append","id":%q}`, key.JobId)})
+		_, err := (appendScheduler{r}).PrepareJob(ctx, runtimecore.JobPreparation{Key: key, Cell: cell.Cell, CellRepo: cell.CellRepo, Target: cell, Descriptor: fmt.Sprintf(`{"kind":"start-or-append","id":%q}`, key.JobId)})
 		require.NoError(t, err)
-		facts.GoalID = prepared.GoalID
 		_, err = (appendScheduler{r}).CreateJob(ctx, facts)
 		require.NoError(t, err)
 	}

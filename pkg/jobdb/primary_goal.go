@@ -67,11 +67,6 @@ func AuthorizePrimaryGoalSelection(ctx context.Context, goal GoalKey, target Res
 	return authorize(ctx, goal, target)
 }
 
-// PrimaryGoalSelectionCapability is optional. Implementers advertise true only
-// when preparation, atomic publication and retained receipt replay implement
-// the complete selection contract. Unknown support is unsupported.
-type PrimaryGoalSelectionCapability interface{ SupportsPrimaryGoalSelection() bool }
-
 // HasPrimaryGoalSelectionAuthorizer reports an explicit trusted hook, without
 // treating ordinary submission or execution lease authority as a grant.
 func HasPrimaryGoalSelectionAuthorizer(ctx context.Context) bool {

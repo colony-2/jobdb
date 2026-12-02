@@ -92,7 +92,6 @@ func (s *proxyServer) checkedDelegation(ctx context.Context, token string, key j
 	}
 	c.setExpiry(v.ExpiresAt)
 	c.Route = v.Route
-	c.GoalID = v.GoalID
 	c.Parent.Cell = v.Cell
 	c.ExecutionState = s.resourceSnapshot(v.ExecutionState)
 	c.ClientPayloadRevision = v.ClientPayloadRevision
@@ -275,7 +274,7 @@ func delegationSnapshot(c delegationClaims, token string) runtimeapi.ExecutionLe
 		}
 	}
 	wire, _ := executionStateToAPI(state)
-	return runtimeapi.ExecutionLease{LeaseId: c.Parent.LeaseID, LeaseToken: token, Job: toAPIJobHandle(jobdb.JobHandle{JobKey: c.key(), GoalID: c.GoalID, Cell: c.Parent.Cell.Cell, CellID: c.Parent.Cell.CellID, CellRepo: c.Parent.Cell.CellRepo}),
+	return runtimeapi.ExecutionLease{LeaseId: c.Parent.LeaseID, LeaseToken: token, Job: toAPIJobHandle(jobdb.JobHandle{JobKey: c.key(), Cell: c.Parent.Cell.Cell, CellID: c.Parent.Cell.CellID, CellRepo: c.Parent.Cell.CellRepo}),
 		WorkerId: &c.Parent.WorkerID, ExpiresAt: &c.ExpiresAt, Route: runtimeapi.Route(c.Route),
 		ClientPayloadRevision: revision, ExecutionState: wire, Delegation: &c.Grant}
 }
@@ -306,7 +305,6 @@ func (s *proxyServer) CreateLeaseDelegation(ctx context.Context, req runtimeapi.
 	}
 	c.setExpiry(v.ExpiresAt)
 	c.Route = v.Route
-	c.GoalID = v.GoalID
 	c.Parent.Cell = v.Cell
 	c.ExecutionState = s.resourceSnapshot(v.ExecutionState)
 	c.ClientPayloadRevision = v.ClientPayloadRevision

@@ -1,0 +1,66 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
+)
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	ctx := celltest.Context(context.Background())
+	cfg := sqlite.Config{DBPath: os.Args[1]}
+	PROJECT_CONFIG
+	runtime, err := sqlite.NewFromConfig(ctx, cfg)
+	must(err)
+	key := jobdb.JobKey{TenantId: "tenant", JobId: "source"}
+	info, err := runtime.GetJob(ctx, key)
+	must(err)
+	if info.CompletionStatus != "failed_app" {
+		panic(fmt.Sprintf("restored completion: %q", info.CompletionStatus))
+	}
+	chapter, err := runtime.GetChapter(ctx, jobdb.ChapterRef{JobKey: key, Ordinal: 1})
+	must(err)
+	if chapter.Ordinal != 1 {
+		panic("missing restored final chapter")
+	}
+	reader, err := runtime.OpenArtifact(ctx, jobdb.ArtifactRef{JobKey: key, Ordinal: 0, Name: "saved.bin"})
+	must(err)
+	stream, err := reader.Open()
+	must(err)
+	content, err := io.ReadAll(stream)
+	must(err)
+	must(stream.Close())
+	if !bytes.Equal(content, []byte("legacy artifact\x00")) {
+		panic("wrong restored artifact bytes")
+	}
+	req := jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "work", JobType: "work", JobID: "restore-write", Data: jobdb.NewTaskDataOrPanic("restored")}}
+	first, err := runtime.SubmitJob(ctx, req)
+	must(err)
+	must(runtime.Close(ctx))
+	runtime, err = sqlite.NewFromConfig(ctx, cfg)
+	must(err)
+	retry, err := runtime.SubmitJob(ctx, req)
+	must(err)
+	if first.JobKey != (jobdb.JobKey{TenantId: "tenant", JobId: "restore-write"}) || retry.JobKey != first.JobKey {
+		panic("restore write lost its identity on retry")
+	}
+	chapters, err := runtime.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: retry.JobKey})
+	must(err)
+	if len(chapters) != 1 || chapters[0].Ordinal != 0 {
+		panic("restore retry changed start history")
+	}
+	must(runtime.Close(ctx))
+	fmt.Println("restored job, chapter, artifact, submit and retry verified")
+}

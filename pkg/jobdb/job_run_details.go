@@ -30,16 +30,13 @@ type GetJobRunResponse struct {
 }
 
 type JobRunSummary struct {
-	Superseded      string `json:"superseded,omitempty"`
-	AvailableAt     time.Time
-	Cell            string
-	CellID          string
-	CellRepo        string
-	RecordKind      JobRecordKind
-	TerminalFailure *GoalFailure
-	GoalID          string
-	// Deprecated: always empty; membership is the immutable primary GoalID.
-	OtherGoalIDs     []string
+	Superseded       string `json:"superseded,omitempty"`
+	AvailableAt      time.Time
+	Cell             string
+	CellID           string
+	CellRepo         string
+	RecordKind       JobRecordKind
+	TerminalFailure  *GoalFailure
 	BlockingWait     *DependencyWaitInfo
 	JobKey           JobKey
 	JobType          string

@@ -5,6 +5,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 )
 
 func (r *Runtime) SupportsJobSupersession() bool { return true }
@@ -13,7 +14,7 @@ func (e *ToyEngine) LoadHandoff(ctx context.Context, key jobdb.JobKey, requestID
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if requestID != "" {
-		requestKey := e.goalRequests[jobdb.GoalKey{TenantId: key.TenantId, GoalID: requestID}]
+		requestKey := e.goalRequests[restartRequestKey{tenant: key.TenantId, id: requestID}]
 		if receipt := e.handoffs[requestKey]; receipt.Key.JobId != "" {
 			return receipt, nil
 		}
@@ -85,7 +86,7 @@ func (e *ToyEngine) cancelJobLocked(req jobdb.CancelJobRequest) (jobdb.Supersede
 	record.archived = &now
 	record.completionStatus = "cancelled"
 	state := e.goalStoreLocked().Clone()
-	if err := (goalstate.Engine{Store: state, Now: now}).Complete(req.JobKey); err != nil {
+	if err := (waitstate.Engine{Store: state, Now: now}).Complete(req.JobKey); err != nil {
 		record.archived, record.cancelled, record.completionStatus = nil, wasCancelled, previousStatus
 		return "", err
 	}

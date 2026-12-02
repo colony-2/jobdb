@@ -156,7 +156,6 @@ func TestInfrastructureSameJobCrashConcernRecovery(t *testing.T) {
 			info, err := runtime.GetJob(ctx, h.JobKey)
 			require.NoError(t, err)
 			require.Equal(t, jobdb.JobStatusCompleted, info.Status)
-			require.Equal(t, h.GoalID, info.GoalID)
 		})
 	}
 }

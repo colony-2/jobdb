@@ -190,7 +190,7 @@ func (r *Runtime) insertJobRecordTx(ctx context.Context, tx *sql.Tx, jobKey jobd
 	if err != nil {
 		return err
 	}
-	goalID, deps, err := publishGoal(ctx, tx, jobKey, target)
+	deps, err := preparedDependencies(ctx, tx, jobKey)
 	if err != nil {
 		return err
 	}
@@ -204,7 +204,7 @@ INSERT INTO jobdb_jobs (
 	available_at_ns, created_at_ns, updated_at_ns, append_key, append_gen
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		jobKey.TenantId,
-		jobKey.JobId, target.CellID, target.Cell, target.CellRepo, goalID, waitID,
+		jobKey.JobId, target.CellID, target.Cell, target.CellRepo, "", waitID,
 		jobType,
 		jobType, "",
 		payloadBytes, nullableJSON(initial), revision, digest,
@@ -218,24 +218,12 @@ INSERT INTO jobdb_jobs (
 	if err != nil {
 		return fmt.Errorf("sqlite runtime: insert job: %w", err)
 	}
-	var shared bool
-	if err = tx.QueryRowContext(ctx, `SELECT share_goal FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, jobKey.TenantId, jobKey.JobId).Scan(&shared); err != nil {
-		return err
-	}
-	if !shared {
-		if err = retainedStore(ctx, tx).MarkOrigin(jobKey); err != nil {
-			return err
-		}
-	}
 	if len(deps) > 0 {
-		if _, err = goalEngine(ctx, tx).Register(jobKey, jobdb.DependencyWait{WaitID: "submission", Dependencies: deps}, true); err != nil {
+		if _, err = waitEngine(ctx, tx, now).Register(jobKey, jobdb.DependencyWait{WaitID: "submission", Dependencies: deps}, true); err != nil {
 			return err
 		}
 	}
-	if err = goalEngine(ctx, tx).CheckCycle(jobKey.TenantId, jobdb.DependencyTarget{GoalID: goalID}); err != nil {
-		return err
-	}
-	return saveSubmissionReceipts(ctx, tx, jobKey, target, goalID)
+	return saveExactPublication(ctx, tx, jobKey)
 }
 
 func parentJobIDFromMetadata(metadata json.RawMessage) any {

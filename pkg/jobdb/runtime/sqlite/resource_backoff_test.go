@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -18,9 +20,16 @@ import (
 )
 
 func sqliteResourceHarness() runtimetest.ResourceBackoffHarness {
+	return sqliteResourceHarnessFrom(nil)
+}
+
+func sqliteResourceHarnessFrom(prepare func(testing.TB, string)) runtimetest.ResourceBackoffHarness {
 	return runtimetest.ResourceBackoffHarness{Name: "sqlite", Durable: true, New: func(t testing.TB) runtimetest.ResourceBackoffFixture {
 		ctx := celltest.Context(context.Background())
 		cfg := Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "resource.db")}
+		if prepare != nil {
+			prepare(t, cfg.DBPath)
+		}
 		r, err := NewFromConfig(ctx, cfg)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = r.Close(ctx) })
@@ -68,6 +77,21 @@ func sqliteResourceHarness() runtimetest.ResourceBackoffHarness {
 }
 func TestResourceBackoffConformance(t *testing.T) {
 	runtimetest.RunResourceBackoffConformance(t, sqliteResourceHarness())
+}
+
+func TestResourceBackoffUpgradedStore(t *testing.T) {
+	runtimetest.RunResourceBackoffConformance(t, sqliteResourceHarnessFrom(func(t testing.TB, path string) {
+		database, err := sql.Open(sqliteDriverName, path)
+		require.NoError(t, err)
+		fixture, err := os.ReadFile("testdata/retirement-format-15-restarts.sql")
+		require.NoError(t, err)
+		_, err = database.Exec(string(fixture))
+		require.NoError(t, err)
+		opts := retirementBackup(t, database)
+		require.NoError(t, database.Close())
+		report, err := RetireGoals(context.Background(), path, opts)
+		require.NoError(t, err, "%+v", report.Issues)
+	}))
 }
 
 func TestResourceBackoffAvailabilityClockBoundaryB09b(t *testing.T) {
@@ -127,7 +151,7 @@ func TestResourceBackoffAvailabilityClockBoundaryB09b(t *testing.T) {
 }
 
 func TestResourceBackoffSchemaDowngradeB10b(t *testing.T) {
-	for _, pragma := range []string{"PRAGMA user_version=13", "PRAGMA user_version=16"} {
+	for _, pragma := range []string{"PRAGMA user_version=13", "PRAGMA user_version=17"} {
 		t.Run(pragma, func(t *testing.T) { checkResourceBackoffUnsupportedFormat(t, pragma) })
 	}
 }
@@ -166,7 +190,7 @@ func TestResourceBackoffCleanupB17(t *testing.T) {
 	require.NoError(t, r.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: origin.JobKey}))
 	// Origins and goal closures have independent permanent retention. Exercise
 	// physical cleanup on an ordinary member, as the existing storage contract permits.
-	h, err := r.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "cleanup-member", GoalID: origin.GoalID, Cell: "test", CellRepo: "example.test/test", JobType: "work", Data: jobdb.NewTaskDataOrPanic("in")}})
+	h, err := r.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "cleanup-member", Cell: "test", CellRepo: "example.test/test", JobType: "work", Data: jobdb.NewTaskDataOrPanic("in")}})
 	require.NoError(t, err)
 	lease, err := r.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: h.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "work"}}, LeaseDuration: time.Minute})
 	require.NoError(t, err)

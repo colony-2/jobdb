@@ -10,8 +10,8 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
-	"github.com/segmentio/ksuid"
 )
 
 type goalQuery interface {
@@ -24,12 +24,23 @@ type goalStore struct {
 	q   goalQuery
 }
 
-func goalEngine(ctx context.Context, q goalQuery) goalstate.Engine {
-	return goalstate.Engine{Store: retainedQueryStore(ctx, q), Now: time.Now().UTC()}
+func waitEngine(ctx context.Context, query goalQuery, now time.Time) waitstate.Engine {
+	return waitstate.Engine{Store: goalStore{ctx, query}, Now: now}
 }
-func (s goalStore) Wait(key jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error) {
+
+func (s goalStore) ExactJob(key jobdb.JobKey) (waitstate.Job, error) {
+	var job waitstate.Job
+	err := s.q.QueryRowContext(s.ctx, `SELECT archived_at_ns IS NOT NULL,
+		archived_at_ns IS NOT NULL AND coalesce(completion_status IN ('success','succeeded'),0)
+		FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&job.Terminal, &job.Success)
+	if errors.Is(err, sql.ErrNoRows) {
+		return waitstate.Job{}, jobdb.ErrJobNotFound
+	}
+	return job, err
+}
+func (s goalStore) Wait(key jobdb.DependencyWaitKey) (waitstate.Record, error) {
 	var raw []byte
-	var w jobdb.DependencyWaitInfo
+	var w waitstate.Record
 	err := s.q.QueryRowContext(s.ctx, `SELECT payload FROM jobdb_dependency_waits WHERE tenant_id=? AND job_id=? AND wait_id=?`, key.JobKey.TenantId, key.JobKey.JobId, key.WaitID).Scan(&raw)
 	if err == sql.ErrNoRows {
 		return w, jobdb.ErrDependencyWaitNotFound
@@ -40,7 +51,7 @@ func (s goalStore) Wait(key jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, 
 	err = json.Unmarshal(raw, &w)
 	return w, err
 }
-func (s goalStore) SaveWait(w jobdb.DependencyWaitInfo) error {
+func (s goalStore) SaveWait(w waitstate.Record) error {
 	raw, err := json.Marshal(w)
 	if err != nil {
 		return err
@@ -74,23 +85,23 @@ func targetParts(t jobdb.DependencyTarget) (string, string) {
 	}
 	return "job", t.JobID
 }
-func (s goalStore) ConsumerWaits(key jobdb.JobKey) ([]jobdb.DependencyWaitInfo, error) {
+func (s goalStore) ConsumerWaits(key jobdb.JobKey) ([]waitstate.Record, error) {
 	return s.waitQuery(`SELECT payload FROM jobdb_dependency_waits WHERE tenant_id=? AND job_id=? AND state='PENDING'`, key.TenantId, key.JobId)
 }
-func (s goalStore) TargetWaits(tenant string, target jobdb.DependencyTarget) ([]jobdb.DependencyWaitInfo, error) {
+func (s goalStore) TargetWaits(tenant string, target jobdb.DependencyTarget) ([]waitstate.Record, error) {
 	kind, id := targetParts(target)
 	return s.waitQuery(`SELECT w.payload FROM jobdb_dependency_targets t JOIN jobdb_dependency_waits w ON w.tenant_id=t.tenant_id AND w.job_id=t.job_id AND w.wait_id=t.wait_id WHERE t.tenant_id=? AND t.target_kind=? AND t.target_id=? ORDER BY w.job_id,w.wait_id`, tenant, kind, id)
 }
-func (s goalStore) waitQuery(query string, args ...any) ([]jobdb.DependencyWaitInfo, error) {
+func (s goalStore) waitQuery(query string, args ...any) ([]waitstate.Record, error) {
 	rows, err := s.q.QueryContext(s.ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []jobdb.DependencyWaitInfo{}
+	out := []waitstate.Record{}
 	for rows.Next() {
 		var raw []byte
-		var w jobdb.DependencyWaitInfo
+		var w waitstate.Record
 		if err = rows.Scan(&raw); err != nil {
 			return nil, err
 		}
@@ -102,26 +113,10 @@ func (s goalStore) waitQuery(query string, args ...any) ([]jobdb.DependencyWaitI
 	return out, rows.Err()
 }
 
-func (r *Runtime) GetGoal(ctx context.Context, key jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	if err := key.Validate(); err != nil {
-		return jobdb.GoalInfo{}, err
-	}
-	return retainedQueryStore(ctxOrBackground(ctx), r.db).Goal(key)
-}
-func (r *Runtime) FailGoal(ctx context.Context, req jobdb.FailGoalRequest) (out jobdb.GoalInfo, err error) {
-	if err := req.Validate(); err != nil {
-		return jobdb.GoalInfo{}, err
-	}
-	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, req.GoalKey.TenantId); projectErr != nil {
-		var projectZero0 jobdb.GoalInfo
-		return projectZero0, projectErr
-	}
-
-	ctx = ctxOrBackground(ctx)
-	err = r.withTx(ctx, func(tx *sql.Tx) error { var e error; out, e = goalEngine(ctx, tx).FailWithRecord(req); return e })
-	return
-}
 func (r *Runtime) GetDependencyWait(ctx context.Context, key jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error) {
+	if err := jobdb.AuthorizeDependencyRead(ctx, key.JobKey); err != nil {
+		return jobdb.DependencyWaitInfo{}, err
+	}
 	ctx = ctxOrBackground(ctx)
 	// Read all target state at one snapshot and use a clock sampled before that
 	// snapshot. A concurrent resolution cannot become a contradictory timeout.
@@ -130,16 +125,16 @@ func (r *Runtime) GetDependencyWait(ctx context.Context, key jobdb.DependencyWai
 		return jobdb.DependencyWaitInfo{}, err
 	}
 	defer tx.Rollback()
-	now := time.Now().UTC()
-	store := retainedStore(ctx, tx)
-	if _, err := store.Job(key.JobKey); err != nil {
+	engine := waitEngine(ctx, tx, time.Now().UTC())
+	if _, err := engine.Store.ExactJob(key.JobKey); err != nil {
 		return jobdb.DependencyWaitInfo{}, err
 	}
-	wait, err := store.Wait(key)
+	wait, err := engine.Store.Wait(key)
 	if err != nil {
-		return wait, err
+		return jobdb.DependencyWaitInfo{}, err
 	}
-	return (goalstate.Engine{Store: store, Now: now}).Evaluate(wait)
+	wait, err = engine.Evaluate(wait)
+	return waitstate.ProjectReadable(ctx, wait), err
 }
 func (r *Runtime) goalHandle(ctx context.Context, key jobdb.JobKey) (jobdb.JobHandle, error) {
 	j, err := r.loadJobRow(ctxOrBackground(ctx), key)
@@ -151,7 +146,7 @@ func (r *Runtime) goalHandle(ctx context.Context, key jobdb.JobKey) (jobdb.JobHa
 		return jobdb.JobHandle{}, submissionStorageError(err, "get_submitted_job", key, nil)
 	}
 	j.cell.Cell = name
-	return j.cell.Handle(key, j.goalID), nil
+	return j.cell.Handle(key), nil
 }
 
 func structuredWaitReady(ctx context.Context, q queryer, row jobRow, now time.Time) (bool, error) {
@@ -166,15 +161,28 @@ func structuredWaitReady(ctx context.Context, q queryer, row jobRow, now time.Ti
 	if err != nil {
 		return false, err
 	}
-	var w jobdb.DependencyWaitInfo
+	var w waitstate.Record
 	if err = json.Unmarshal(raw, &w); err != nil {
 		return false, err
 	}
 	return w.State != jobdb.DependencyPending || (w.Deadline != nil && !now.Before(*w.Deadline)), nil
 }
 
-// PrepareJob reserves identities without publishing a job or goal.
+const preparationRead = `(SELECT tenant_id,job_id,request_id,descriptor,cell_id,cell_name,cell_repo,0 AS retired
+	FROM jobdb_job_preparations UNION ALL
+	SELECT tenant_id,job_id,request_id,descriptor,cell_id,cell_name,cell_repo,share_goal FROM jobdb_goal_preparations)`
+
+// PrepareJob reserves exact submission identities without publishing a job.
 func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (out goalstate.Prepared, err error) {
+	if req.SelectedGoalID != "" {
+		return out, jobdb.ErrPrimaryGoalSelectionUnsupported
+	}
+	if req.ShareGoal {
+		return out, jobdb.ErrJobGoalSemanticsUnsupported
+	}
+	if err := jobdb.ValidateDependencies(req.Dependencies); err != nil {
+		return out, err
+	}
 	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, req.Key.TenantId); projectErr != nil {
 		var projectZero0 goalstate.Prepared
 		return projectZero0, projectErr
@@ -186,9 +194,13 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 	ctx = ctxOrBackground(ctx)
 	err = r.withTx(ctx, func(tx *sql.Tx) error {
 		if req.RequestID != "" {
-			var id string
-			err := tx.QueryRowContext(ctx, "SELECT job_id FROM jobdb_goal_preparations WHERE tenant_id=? AND request_id=?", req.Key.TenantId, req.RequestID).Scan(&id)
+			var id, descriptor string
+			var shared bool
+			err := tx.QueryRowContext(ctx, "SELECT job_id,descriptor,retired FROM "+preparationRead+" WHERE tenant_id=? AND request_id=?", req.Key.TenantId, req.RequestID).Scan(&id, &descriptor, &shared)
 			if err == nil {
+				if shared || !submissionDescriptorsEqual(descriptor, req.Descriptor) {
+					return jobdb.NewExistingJobMismatchError("submission identity belongs to a different operation")
+				}
 				if req.Key.JobId != "" && req.Key.JobId != id {
 					return jobdb.NewExistingJobMismatchError("destination differs")
 				}
@@ -197,26 +209,28 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 				return err
 			}
 		}
-		if receipt, found, e := selectedReceipt(ctx, tx, req); e != nil {
-			return e
-		} else if found {
-			out = receipt
-			return nil
+		var retired bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobdb_submission_receipts WHERE tenant_id=? AND job_id=?
+			UNION ALL SELECT 1 FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=? AND share_goal=1)`, req.Key.TenantId, req.Key.JobId, req.Key.TenantId, req.Key.JobId).Scan(&retired); err != nil {
+			return err
+		}
+		if retired {
+			return jobdb.NewExistingJobMismatchError("submission identity belongs to a different operation")
 		}
 		target, e := r.prepareCell(ctx, tx, &req)
 		if e != nil {
 			return e
 		}
 		req.Target = target
-		query := `SELECT job_id,goal_id,descriptor,cell_id,cell_name,cell_repo FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`
+		query := `SELECT job_id,descriptor,cell_id,cell_name,cell_repo FROM ` + preparationRead + ` WHERE tenant_id=? AND job_id=?`
 		args := []any{req.Key.TenantId, req.Key.JobId}
 		if req.RequestID != "" {
-			query = `SELECT job_id,goal_id,descriptor,cell_id,cell_name,cell_repo FROM jobdb_goal_preparations WHERE tenant_id=? AND request_id=?`
+			query = `SELECT job_id,descriptor,cell_id,cell_name,cell_repo FROM ` + preparationRead + ` WHERE tenant_id=? AND request_id=?`
 			args = []any{req.Key.TenantId, req.RequestID}
 		}
-		var id, goalID, descriptor string
+		var id, descriptor string
 		var old jobdb.ResolvedCell
-		e = tx.QueryRowContext(ctx, query, args...).Scan(&id, &goalID, &descriptor, &old.CellID, &old.Cell, &old.CellRepo)
+		e = tx.QueryRowContext(ctx, query, args...).Scan(&id, &descriptor, &old.CellID, &old.Cell, &old.CellRepo)
 		if e == nil {
 			if old.CellRepo != target.CellRepo || old.CellID != target.CellID {
 				return jobdb.NewExistingJobMismatchError("cell differs")
@@ -224,24 +238,21 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 			if !submissionDescriptorsEqual(descriptor, req.Descriptor) || (req.Key.JobId != "" && id != req.Key.JobId) {
 				return goalstate.PreparationMismatch(descriptor, req.Descriptor)
 			}
-			out = goalstate.Prepared{Target: target, Key: jobdb.JobKey{TenantId: req.Key.TenantId, JobId: id}, GoalID: goalID}
+			out = goalstate.Prepared{Target: target, Key: jobdb.JobKey{TenantId: req.Key.TenantId, JobId: id}}
 			var count int
 			if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, out.Key.TenantId, id).Scan(&count); e != nil {
 				return e
 			}
-			if req.SelectedGoalID != "" {
-				if count != 0 {
-					return jobdb.ErrSubmissionReceiptUnavailable
+			out.Published = count != 0
+			if !out.Published {
+				var historical bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?)`, out.Key.TenantId, id).Scan(&historical); err != nil {
+					return err
 				}
-				g, e := retainedStore(ctx, tx).Goal(jobdb.GoalKey{TenantId: req.Key.TenantId, GoalID: req.SelectedGoalID})
-				if e != nil {
-					return e
-				}
-				if e = goalstate.ValidateSelectedGoal(ctx, req, target, g); e != nil {
-					return e
+				if historical {
+					return jobdb.NewExistingJobMismatchError("legacy destination is no longer published")
 				}
 			}
-			out.Published = count != 0
 			return nil
 		}
 		if e != sql.ErrNoRows {
@@ -272,38 +283,12 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 		}
 		if req.RequestID != "" {
 			var previous string
-			e = tx.QueryRowContext(ctx, `SELECT descriptor FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, req.Key.TenantId, req.Key.JobId).Scan(&previous)
+			e = tx.QueryRowContext(ctx, `SELECT descriptor FROM `+preparationRead+` WHERE tenant_id=? AND job_id=?`, req.Key.TenantId, req.Key.JobId).Scan(&previous)
 			if e == nil {
 				return jobdb.NewExistingJobMismatchError("destination belongs to a different operation")
 			}
 			if e != sql.ErrNoRows {
 				return e
-			}
-		}
-		goalID = ksuid.New().String()
-		if req.SelectedGoalID != "" {
-			goalID = req.SelectedGoalID
-			g, e := retainedStore(ctx, tx).Goal(jobdb.GoalKey{TenantId: req.Key.TenantId, GoalID: goalID})
-			if e != nil {
-				return e
-			}
-			if e = goalstate.ValidateSelectedGoal(ctx, req, target, g); e != nil {
-				return e
-			}
-		}
-
-		if req.ShareGoal {
-			j, e := retainedStore(ctx, tx).Job(jobdb.JobKey{TenantId: req.Key.TenantId, JobId: req.PriorJobID})
-			if e != nil {
-				return e
-			}
-			goalID = j.GoalID
-			g, e := retainedStore(ctx, tx).Goal(jobdb.GoalKey{TenantId: req.Key.TenantId, GoalID: goalID})
-			if e != nil {
-				return e
-			}
-			if g.State != jobdb.GoalOpen {
-				return jobdb.ErrGoalConflict
 			}
 		}
 		deps, e := json.Marshal(req.Dependencies)
@@ -314,72 +299,31 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 		if req.RequestID != "" {
 			requestID = req.RequestID
 		}
-		_, e = tx.ExecContext(ctx, `INSERT INTO jobdb_goal_preparations(tenant_id,job_id,request_id,goal_id,share_goal,descriptor,requested_cell,requested_repo,cell_id,cell_name,cell_repo,parent_job_id,prior_job_id,dependencies) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, req.Key.TenantId, req.Key.JobId, requestID, goalID, req.ShareGoal || req.SelectedGoalID != "", req.Descriptor, req.Cell, req.CellRepo, target.CellID, target.Cell, target.CellRepo, req.ParentJobID, req.PriorJobID, deps)
+		_, e = tx.ExecContext(ctx, `INSERT INTO jobdb_job_preparations(tenant_id,job_id,request_id,descriptor,requested_cell,requested_repo,cell_id,cell_name,cell_repo,parent_job_id,prior_job_id,dependencies) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, req.Key.TenantId, req.Key.JobId, requestID, req.Descriptor, req.Cell, req.CellRepo, target.CellID, target.Cell, target.CellRepo, req.ParentJobID, req.PriorJobID, deps)
 		if e != nil {
 			return e
 		}
-		out = goalstate.Prepared{Target: target, Key: req.Key, GoalID: goalID}
+		out = goalstate.Prepared{Target: target, Key: req.Key}
 		return nil
 	})
 	return
 }
-func publishGoal(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, target jobdb.ResolvedCell) (string, []jobdb.Dependency, error) {
-	var goalID, descriptor string
-	var shared bool
+func preparedDependencies(ctx context.Context, tx *sql.Tx, key jobdb.JobKey) ([]jobdb.Dependency, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT goal_id,share_goal,dependencies,descriptor FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&goalID, &shared, &raw, &descriptor)
+	err := tx.QueryRowContext(ctx, `SELECT dependencies FROM jobdb_job_preparations WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&raw)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	var deps []jobdb.Dependency
 	if len(raw) > 0 {
 		if err = json.Unmarshal(raw, &deps); err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
-	s := retainedStore(ctx, tx)
-	gk := jobdb.GoalKey{TenantId: key.TenantId, GoalID: goalID}
-	if shared {
-		g, err := s.Goal(gk)
-		if err != nil {
-			return "", nil, err
-		}
-		selected, err := goalstate.SelectedGoal(descriptor)
-		if err != nil {
-			return "", nil, err
-		}
-		if selected != "" {
-			if err = goalstate.ValidateSelectedGoal(ctx, goalstate.Preparation{Key: key, SelectedGoalID: selected}, target, g); err != nil {
-				return "", nil, err
-			}
-		}
-		if err = s.CheckAdmission(gk); err != nil {
-			return "", nil, err
-		}
-	}
-	return goalID, deps, nil
+	return deps, jobdb.ValidateDependencies(deps)
 }
 
 func placeholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
-func goalListPredicate(req jobdb.ListJobsRequest) (string, []any) {
-	tenants := placeholders(len(req.TenantIds))
-	args := []any{}
-	for _, id := range req.TenantIds {
-		args = append(args, id)
-	}
-	where := "tenant_id IN (" + tenants + ")"
-	if !req.IncludeHidden {
-		where += " AND hidden_at_ns IS NULL"
-	}
-	if len(req.GoalIDs) > 0 {
-		goals := placeholders(len(req.GoalIDs))
-		where += " AND goal_id IN (" + goals + ")"
-		for _, id := range req.GoalIDs {
-			args = append(args, id)
-		}
-	}
-	return where, args
-}
 
 func (r *Runtime) DiscardJobPreparation(ctx context.Context, key jobdb.JobKey) error {
 	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, key.TenantId); projectErr != nil {
@@ -387,13 +331,7 @@ func (r *Runtime) DiscardJobPreparation(ctx context.Context, key jobdb.JobKey) e
 	}
 
 	return r.withTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=? AND NOT EXISTS(SELECT 1 FROM jobdb_jobs j WHERE j.tenant_id=? AND j.job_id=?)`, key.TenantId, key.JobId, key.TenantId, key.JobId)
+		_, err := tx.ExecContext(ctx, `DELETE FROM jobdb_job_preparations WHERE tenant_id=? AND job_id=? AND NOT EXISTS(SELECT 1 FROM jobdb_jobs j WHERE j.tenant_id=? AND j.job_id=?)`, key.TenantId, key.JobId, key.TenantId, key.JobId)
 		return err
 	})
-}
-
-// JobGoalCapabilities describes guarantees enforced by this backend's scheduler
-// transaction. It does not certify deployment writer exclusion or overlap drain.
-func (r *Runtime) JobGoalCapabilities() jobdb.JobGoalCapabilities {
-	return jobdb.JobGoalCapabilities{ImmutableMembership: true, AtomicAdmission: true, TerminalFailureRecords: true}
 }

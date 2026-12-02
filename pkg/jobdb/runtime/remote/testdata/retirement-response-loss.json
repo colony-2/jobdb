@@ -1,0 +1,67 @@
+[
+  {
+    "Method": "PUT",
+    "Path": "/v1/tenants/tenant/jobs/ordinary-destination",
+    "Body": {
+      "job": {
+        "availableAt": "2025-01-02T02:04:05Z",
+        "cell": "work",
+        "cellRepo": "example.test/work",
+        "data": {
+          "artifacts": [
+            {
+              "contentBase64": "b2xkLXJlc3BvbnNlIGFydGlmYWN0AA==",
+              "name": "retained.bin",
+              "size": 22
+            }
+          ],
+          "data": "original"
+        },
+        "jobType": "work"
+      }
+    },
+    "Committed": {
+      "tenantId": "tenant",
+      "jobId": "ordinary-destination"
+    }
+  },
+  {
+    "Method": "PUT",
+    "Path": "/v1/tenants/tenant/jobs/restart-destination/restart",
+    "Body": {
+      "job": {
+        "cell": "work",
+        "lastStepToKeep": 0,
+        "priorJobKey": {
+          "jobId": "ordinary-destination",
+          "tenantId": "tenant"
+        },
+        "shareGoal": false
+      }
+    },
+    "Committed": {
+      "tenantId": "tenant",
+      "jobId": "restart-destination"
+    }
+  },
+  {
+    "Method": "POST",
+    "Path": "/v1/tenants/tenant/jobs/restarts",
+    "Body": {
+      "job": {
+        "cell": "work",
+        "lastStepToKeep": 0,
+        "priorJobKey": {
+          "jobId": "restart-destination",
+          "tenantId": "tenant"
+        },
+        "shareGoal": false
+      },
+      "requestId": "retained-request"
+    },
+    "Committed": {
+      "tenantId": "tenant",
+      "jobId": "C23Mt0RJMxx8ahiG7yWVE2THbc6In"
+    }
+  }
+]

@@ -19,6 +19,7 @@ import (
 func newJobsCmd() *cobra.Command {
 	root := &cobra.Command{Use: "jobs", Short: "Manage jobs through the runtime API", Args: cobra.NoArgs}
 	root.AddCommand(newClearCrashConcernCmd())
+	root.AddCommand(newExactJobReadCmd())
 	var tenant, baseURL, olderThan, before string
 	var metadata []string
 	var all, dryRun, jsonOutput bool
@@ -110,6 +111,34 @@ Set JOBDB_BEARER_TOKEN if your deployment requires bearer authentication.`,
 	cmd.Flags().BoolVarP(&jsonOutput, "json", "j", false, "print the result as JSON")
 	root.AddCommand(cmd)
 	return root
+}
+
+func newExactJobReadCmd() *cobra.Command {
+	var project, baseURL string
+	cmd := &cobra.Command{Use: "get JOB_ID", Short: "Read job details by exact job ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if strings.TrimSpace(project) == "" {
+			return fmt.Errorf("--project is required")
+		}
+		runtime, err := exactReadClient(baseURL)
+		if err != nil {
+			return err
+		}
+		info, err := runtime.GetJob(cmd.Context(), jobdb.JobKey{TenantId: project, JobId: args[0]})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
+			Status           jobdb.JobStatus     `json:"status"`
+			RecordKind       jobdb.JobRecordKind `json:"recordKind"`
+			TerminalFailure  *jobdb.GoalFailure  `json:"terminalFailure,omitempty"`
+			CompletionStatus string              `json:"completionStatus,omitempty"`
+			CompletionDetail string              `json:"completionDetail,omitempty"`
+			Superseded       string              `json:"superseded,omitempty"`
+		}{info.Status, info.RecordKind, info.TerminalFailure, info.CompletionStatus, info.CompletionDetail, info.Superseded})
+	}}
+	addProjectSelector(cmd, &project, false)
+	cmd.Flags().StringVarP(&baseURL, "url", "u", "http://127.0.0.1:9047", "runtime server URL")
+	return cmd
 }
 
 func parseJobAge(raw string) (time.Duration, error) {

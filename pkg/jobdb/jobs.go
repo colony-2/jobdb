@@ -87,6 +87,7 @@ const (
 )
 
 type JobInfo struct {
+	RestartSource    *JobKey                     `json:"restartSource,omitempty"`
 	Superseded       string                      `json:"superseded,omitempty"`
 	ExtendedMetadata map[string]JobMetadataEntry `json:"extendedMetadata,omitempty"`
 	// ExtendedMetadataComplete attests that the same read returned all entries,
@@ -104,15 +105,12 @@ type JobInfo struct {
 	CompletionDetail         string
 	WaitFor                  []string
 	BlockingWait             *DependencyWaitInfo
-	GoalID                   string
-	// Deprecated: always empty; membership is the immutable primary GoalID.
-	OtherGoalIDs          []string
-	ClientPayload         json.RawMessage
-	ClientPayloadRevision int64
-	ExecutionState        ExecutionState
-	Status                JobStatus
-	Data                  TaskData
-	SchemaHash            string
+	ClientPayload            json.RawMessage
+	ClientPayloadRevision    int64
+	ExecutionState           ExecutionState
+	Status                   JobStatus
+	Data                     TaskData
+	SchemaHash               string
 }
 
 type JobData = TaskData

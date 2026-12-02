@@ -31,7 +31,7 @@ func (s appendScheduler) ResolveAppendCell(ctx context.Context, j jobdb.SubmitJo
 	return s.prepareCell(ctx, tx, &goalstate.Preparation{Key: jobdb.JobKey{TenantId: j.TenantId}, Cell: j.Cell, CellRepo: j.CellRepo})
 }
 func appendStored(r jobRow) runtimecore.StoredJob {
-	return runtimecore.StoredJob{JobKey: jobdb.JobKey{TenantId: r.tenantID, JobId: r.jobID}, Cell: r.cell, GoalID: r.goalID, JobType: r.jobType, AppendKey: r.appendKey.String, AppendGeneration: r.appendGeneration.Int64, ArchivedAt: nullTimeFromNS(r.archivedAtNS), CancelRequested: r.cancelRequested, LeaseWorkerID: r.leaseWorkerID.String, LeaseExpiresAt: nullTimeFromNS(r.leaseExpiresAtNS), LastLeaseUpdatedAt: leaseUpdateTime(r.lastLeaseUpdatedAtNS), SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(r.metadata)}
+	return runtimecore.StoredJob{JobKey: jobdb.JobKey{TenantId: r.tenantID, JobId: r.jobID}, Cell: r.cell, JobType: r.jobType, AppendKey: r.appendKey.String, AppendGeneration: r.appendGeneration.Int64, ArchivedAt: nullTimeFromNS(r.archivedAtNS), CancelRequested: r.cancelRequested, LeaseWorkerID: r.leaseWorkerID.String, LeaseExpiresAt: nullTimeFromNS(r.leaseExpiresAtNS), LastLeaseUpdatedAt: leaseUpdateTime(r.lastLeaseUpdatedAtNS), SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(r.metadata)}
 }
 func (s appendScheduler) GetAppendTail(ctx context.Context, c runtimecore.AppendChain) (runtimecore.StoredJob, bool, error) {
 	row, err := scanJobRow(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_jobs WHERE tenant_id=? AND cell_id=? AND job_type=? AND append_key=? ORDER BY append_gen DESC LIMIT 1`, c.TenantID, c.CellID, c.JobType, c.AppendKey))

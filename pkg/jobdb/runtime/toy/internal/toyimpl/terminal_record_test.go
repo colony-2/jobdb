@@ -21,9 +21,9 @@ func TestToySeededTerminalRecordReaders(t *testing.T) {
 			require.NoError(t, err)
 			at := time.Date(2026, 11, 12, 14, 15, 16, 0, time.UTC)
 			key := jobdb.JobKey{TenantId: "tenant", JobId: "failure"}
-			failure := &jobdb.GoalFailure{Code: "goal_failed", GoalID: source.GoalID, Message: "exact\nreason 保存", FailedAt: at, NonTerminalJobIDs: []string{source.JobKey.JobId}}
+			failure := &jobdb.GoalFailure{Code: "goal_failed", GoalID: "retained-goal", Message: "exact\nreason 保存", FailedAt: at, NonTerminalJobIDs: []string{source.JobKey.JobId}}
 			r.engine.mu.Lock()
-			rec := &jobRecord{crashBudgetRemaining: 5, key: key, cell: r.engine.jobRecords[source.JobKey].cell, goalID: source.GoalID,
+			rec := &jobRecord{crashBudgetRemaining: 5, key: key, cell: r.engine.jobRecords[source.JobKey].cell, goalID: failure.GoalID,
 				recordKind: kind, terminalFailure: jobdb.CloneGoalFailure(failure), jobType: jobdb.GoalFailureJobType,
 				status: jobdb.JobStatusCompleted, completionStatus: "failed", completionDetail: failure.Message, createdAt: at, archived: &at}
 			r.engine.jobRecords[key] = rec

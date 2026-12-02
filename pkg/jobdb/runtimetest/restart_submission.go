@@ -263,15 +263,13 @@ func runSubmissionRestartBoundaries(t *testing.T, harnesses []Harness) {
 				require.NoError(t, rc.Close())
 				require.Equal(t, d.JobKey.TenantId, string(b))
 			}
-			// A closed source goal rejects continuation, but a fresh goal is valid.
+			// Cancellation does not prevent an independent restart.
 			require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: source.JobKey}))
-			_, err = rt.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: source.JobKey.TenantId, GoalID: source.GoalID}, Message: "closed source goal"})
-			require.NoError(t, err)
 			_, err = rt.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: source.JobKey, ShareGoal: true, JobID: "closed-goal"}})
-			require.ErrorIs(t, err, jobdb.ErrGoalConflict)
+			require.ErrorIs(t, err, jobdb.ErrJobGoalSemanticsUnsupported)
 			branch, err := rt.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: source.JobKey}})
 			require.NoError(t, err)
-			require.NotEqual(t, source.GoalID, branch.GoalID)
+			require.NotEqual(t, source.JobKey, branch.JobKey)
 			// A live lease may restart a submission-only source; cancellation revokes it.
 			parent := submit(f.WorkerTenantID, "parent")
 			lease, err := rt.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: parent.JobKey, WorkerID: "parent-worker", Routes: []jobdb.Route{{JobType: "boundary"}}, LeaseDuration: time.Minute})

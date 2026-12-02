@@ -31,7 +31,6 @@ type groupedStoredState struct {
 	Schemas  map[string]jobdb.ListJobSchemasResponse
 	Jobs     []jobdb.JobSummary
 	Chapters map[jobdb.JobKey][]jobdb.Chapter
-	Goals    map[string]jobdb.ListGoalsResponse
 }
 
 func groupedState(t *testing.T, f *delegationFixture) groupedStoredState {
@@ -40,16 +39,13 @@ func groupedState(t *testing.T, f *delegationFixture) groupedStoredState {
 	page, err := f.backend.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant", "foreign"}, IncludeHidden: true})
 	require.NoError(t, err)
 	require.Empty(t, page.NextPageToken)
-	state := groupedStoredState{Schemas: map[string]jobdb.ListJobSchemasResponse{}, Jobs: page.Jobs, Chapters: map[jobdb.JobKey][]jobdb.Chapter{}, Goals: map[string]jobdb.ListGoalsResponse{}}
+	state := groupedStoredState{Schemas: map[string]jobdb.ListJobSchemasResponse{}, Jobs: page.Jobs, Chapters: map[jobdb.JobKey][]jobdb.Chapter{}}
 	for _, j := range page.Jobs {
 		chapters, err := f.backend.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: j.JobKey})
 		require.NoError(t, err)
 		state.Chapters[j.JobKey] = chapters
 	}
 	for _, tenant := range []string{"tenant", "foreign"} {
-		goals, err := f.backend.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: tenant})
-		require.NoError(t, err)
-		state.Goals[tenant] = goals
 		schemas, err := f.backend.(jobdb.JobSchemaRegistry).ListJobSchemas(ctx, jobdb.ListJobSchemasRequest{TenantId: tenant})
 		require.NoError(t, err)
 		state.Schemas[tenant] = schemas
@@ -103,9 +99,7 @@ func assertGroupedHandle(t *testing.T, f *delegationFixture, h jobdb.JobHandle) 
 	t.Helper()
 	for _, j := range groupedJobs(t, f.backend) {
 		if j.JobKey == h.JobKey {
-			require.Equal(t, jobdb.JobHandle{JobKey: j.JobKey, GoalID: j.GoalID, Cell: j.Cell, CellID: j.CellID, CellRepo: j.CellRepo}, h)
 			require.NotEmpty(t, h.JobKey.JobId)
-			require.NotEmpty(t, h.GoalID)
 			require.NotEmpty(t, h.CellID)
 			require.Equal(t, "tenant", h.JobKey.TenantId)
 			require.Equal(t, "test", h.Cell)

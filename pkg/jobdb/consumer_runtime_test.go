@@ -19,7 +19,6 @@ var _ jobdb.ConsumerRuntime = retainedRuntime{}
 func TestConsumerRuntimeMethodSets(t *testing.T) {
 	for _, pair := range [][2]reflect.Type{
 		{reflect.TypeFor[jobdb.ConsumerRuntime](), reflect.TypeFor[jobdb.WorkflowRuntime]()},
-		{reflect.TypeFor[jobdb.ConsumerGoalRuntime](), reflect.TypeFor[jobdb.GoalRuntime]()},
 	} {
 		require.Equal(t, pair[0].NumMethod(), pair[1].NumMethod())
 		_, found := pair[0].MethodByName("AddGoalCandidate")
@@ -32,8 +31,14 @@ func TestConsumerRuntimeMethodSets(t *testing.T) {
 		}
 	}
 	rt := retainedRuntime{toy.New(toy.WithProjects(celltest.UnrestrictedProjects{}))}
-	_, found := reflect.TypeOf(rt).MethodByName("AddGoalCandidate")
-	require.False(t, found)
+	for _, name := range []string{"AddGoalCandidate", "GetGoal", "ListGoals", "FailGoal"} {
+		_, found := reflect.TypeOf(rt).MethodByName(name)
+		require.False(t, found, name)
+	}
+	for _, name := range []string{"GetDependencyWait", "ListDependencyWaits"} {
+		_, found := reflect.TypeOf(rt).MethodByName(name)
+		require.True(t, found, name)
+	}
 }
 
 type runReadProbe struct {
@@ -75,7 +80,6 @@ func TestJobRunNarrowReader(t *testing.T) {
 	out, err := jobdb.GetJobRun(ctx, r, jobdb.GetJobRunRequest{JobKey: h.JobKey})
 	require.NoError(t, err)
 	require.Equal(t, h.JobKey, out.Job.JobKey)
-	require.Equal(t, h.GoalID, out.Job.GoalID)
 	require.NotEmpty(t, out.Attempts)
 	require.Len(t, r.contexts, 3)
 	for _, got := range r.contexts {

@@ -26,8 +26,6 @@ type consumerServerPorts interface {
 	jobdb.ConfigurationAdmin
 	jobdb.JobSchemaRegistry
 	jobdb.JobDeletionRuntime
-	jobdb.PrimaryGoalSelectionCapability
-	jobdb.JobGoalCapability
 	leaseOperationRuntime
 	leaseRenewalRuntime
 	StartOrAppendJobWithLeaseByID(context.Context, jobdb.JobKey, string, string, jobdb.StartOrAppendJobRequest) (jobdb.JobHandle, error)
@@ -63,7 +61,7 @@ func consumerBackend(t *testing.T, kind string) jobdb.WorkflowRuntime {
 func consumerClient(t *testing.T, handler http.Handler) *Runtime {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handler.ServeHTTP(w, r.WithContext(runtimetest.PrimaryGoalContext(r.Context())))
+		handler.ServeHTTP(w, r.WithContext(celltest.Context(r.Context())))
 	}))
 	t.Cleanup(server.Close)
 	rt, err := New(server.URL, server.Client())
@@ -85,10 +83,13 @@ func TestConsumerServerRegisteredRoutes(t *testing.T) {
 		return routes
 	}
 	oldRoutes, newRoutes := inventory(legacy), inventory(consumer)
-	retired := "PUT /v1/tenants/{tenantId}/goals/{goalId}/candidates/{jobId}"
-	require.False(t, oldRoutes[retired])
-	require.False(t, newRoutes[retired])
-	delete(oldRoutes, retired)
+	for route := range newRoutes {
+		require.NotContains(t, route, "/goals/")
+		require.NotContains(t, route, "/primary-goal")
+		require.NotContains(t, route, "/job-goals")
+	}
+	require.True(t, newRoutes["GET /v1/tenants/{tenantId}/jobs/{jobId}/dependency-waits/{waitId}"])
+	require.True(t, newRoutes["POST /v1/tenants/{tenantId}/dependency-waits/query"])
 	require.Equal(t, oldRoutes, newRoutes)
 	for _, typ := range []reflect.Type{reflect.TypeFor[runtimeapi.ConsumerStrictServerInterface](), reflect.TypeFor[runtimeapi.ConsumerServerInterface](), reflect.TypeFor[*proxyServer]()} {
 		_, found := typ.MethodByName("AddGoalCandidate")
@@ -103,31 +104,43 @@ func TestConsumerServerNoAttachmentAndLegacyCompatibility(t *testing.T) {
 			backend := consumerBackend(t, kind)
 			a, b := goalSubmit(t, backend, "a"), goalSubmit(t, backend, "b")
 			ctx := celltest.Context(context.Background())
-			before, err := backend.GetGoal(ctx, goalKey(a))
+			before, err := backend.GetJob(ctx, a.JobKey)
 			require.NoError(t, err)
 			opts := ServerOptions{LeaseTokenSigningKey: []byte(strings.Repeat("k", 32))}
 			configured, err := NewConsumerServerWithOptions(consumerFixture(t, backend), opts)
 			require.NoError(t, err)
 			for _, handler := range []http.Handler{NewConsumerServer(consumerFixture(t, backend)), configured} {
-				req := httptest.NewRequest(http.MethodPut, "/v1/tenants/tenant/goals/"+a.GoalID+"/candidates/"+b.JobKey.JobId, nil)
+				req := httptest.NewRequest(http.MethodPut, "/v1/tenants/tenant/goals/"+"retired"+"/candidates/"+b.JobKey.JobId, nil)
 				recorder := httptest.NewRecorder()
 				celltest.Handler(handler).ServeHTTP(recorder, req)
 				require.Equal(t, http.StatusNotFound, recorder.Code)
-				after, err := backend.GetGoal(ctx, goalKey(a))
+				after, err := backend.GetJob(ctx, a.JobKey)
 				require.NoError(t, err)
 				require.Equal(t, before, after)
-				info, err := backend.GetJob(ctx, b.JobKey)
+				_, err = backend.GetJob(ctx, b.JobKey)
 				require.NoError(t, err)
-				require.Empty(t, info.OtherGoalIDs)
 			}
 			// Both original constructors also retire attachment.
 			legacy, err := NewServerWithOptions(backend, opts)
 			require.NoError(t, err)
 			for _, handler := range []http.Handler{NewServer(backend), legacy} {
-				req := httptest.NewRequest(http.MethodPut, "/v1/tenants/tenant/goals/"+a.GoalID+"/candidates/"+b.JobKey.JobId, nil)
-				recorder := httptest.NewRecorder()
-				celltest.Handler(handler).ServeHTTP(recorder, req)
-				require.Equal(t, http.StatusNotFound, recorder.Code)
+				for _, scope := range []string{"/v1/tenants/tenant", "/v1/projects/tenant"} {
+					for _, route := range []struct{ method, path string }{
+						{http.MethodGet, "/goals/" + "retired"}, {http.MethodPost, "/goals/query"},
+						{http.MethodPost, "/goals/" + "retired" + "/fail"}, {http.MethodPut, "/jobs/a/primary-goal"},
+						{http.MethodPut, "/goals/" + "retired" + "/candidates/" + b.JobKey.JobId},
+					} {
+						req := httptest.NewRequest(route.method, scope+route.path, strings.NewReader(`{}`))
+						recorder := httptest.NewRecorder()
+						celltest.Handler(handler).ServeHTTP(recorder, req)
+						require.Equal(t, http.StatusNotFound, recorder.Code, "%s %s", route.method, route.path)
+					}
+				}
+				for _, path := range []string{"/v1/capabilities/job-goals", "/v1/capabilities/primary-goal-selection"} {
+					recorder := httptest.NewRecorder()
+					celltest.Handler(handler).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+					require.Equal(t, http.StatusNotFound, recorder.Code, path)
+				}
 			}
 			_, err = NewConsumerServerWithOptions(consumerFixture(t, backend), ServerOptions{})
 			require.Error(t, err)
@@ -140,13 +153,13 @@ func TestConsumerServerNoAttachmentAndLegacyCompatibility(t *testing.T) {
 func TestConsumerServerConformance(t *testing.T) {
 	for _, kind := range []string{"toy", "sqlite"} {
 		t.Run(kind, func(t *testing.T) {
-			t.Run("selection", func(t *testing.T) {
-				retained := consumerFixture(t, consumerBackend(t, kind))
-				require.True(t, retained.SupportsPrimaryGoalSelection())
-				runtimetest.RunPrimaryGoalSelectionConformance(t, consumerClient(t, NewConsumerServer(retained)))
+			t.Run("rejection-race", func(t *testing.T) {
+				client := consumerClient(t, NewConsumerServer(consumerFixture(t, consumerBackend(t, kind))))
+				runConsumerRejectionRace(t, client)
 			})
-			t.Run("boundaries", func(t *testing.T) {
-				runtimetest.RunPrimaryGoalSelectionBoundaries(t, consumerFixture(t, consumerBackend(t, kind)))
+			t.Run("exact-failure-isolation", func(t *testing.T) {
+				client := consumerClient(t, NewConsumerServer(consumerFixture(t, consumerBackend(t, kind))))
+				runConsumerExactFailureIsolation(t, client)
 			})
 			t.Run("configuration", func(t *testing.T) {
 				runtimetest.RunConfigurationConformance(t, consumerClient(t, NewConsumerServer(consumerFixture(t, consumerBackend(t, kind)))))
@@ -283,13 +296,13 @@ func TestConsumerServerRetainedLifecycle(t *testing.T) {
 			client := consumerClient(t, NewConsumerServer(consumerFixture(t, backend)))
 			ctx := celltest.Context(context.Background())
 			a := goalSubmit(t, client, "source")
-			dependent := goalSubmit(t, client, "dependent", jobdb.Dependency{Target: jobdb.DependencyTarget{GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess})
+			dependent := goalSubmit(t, client, "dependent", jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: a.JobKey.JobId}, Condition: jobdb.JobPrereqComplete})
 			require.Nil(t, goalLease(t, client, dependent))
 			goalComplete(t, client, a, false)
-			req := jobdb.SubmitRestartJobRequest{RequestID: "retained-restart", Job: jobdb.SubmitRestartJob{PriorJobKey: a.JobKey, Cell: "test", ShareGoal: true}}
+			req := jobdb.SubmitRestartJobRequest{RequestID: "retained-restart", Job: jobdb.SubmitRestartJob{PriorJobKey: a.JobKey, Cell: "test"}}
 			restart, err := client.SubmitRestartJob(ctx, req)
 			require.NoError(t, err)
-			require.Equal(t, a.GoalID, restart.GoalID)
+			require.NotEqual(t, a.JobKey, restart.JobKey)
 			retry, err := client.SubmitRestartJob(ctx, req)
 			require.NoError(t, err)
 			require.Equal(t, restart, retry)
@@ -300,14 +313,7 @@ func TestConsumerServerRetainedLifecycle(t *testing.T) {
 			wait, err := client.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: dependent.JobKey, WaitID: "submission"})
 			require.NoError(t, err)
 			require.Equal(t, jobdb.DependencySatisfied, wait.State)
-			require.Equal(t, restart.JobKey.JobId, wait.Dependencies[0].SatisfiedByJobID)
-			failed := goalSubmit(t, client, "failed")
-			result, err := client.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: goalKey(failed), Message: "owner stopped"})
-			require.NoError(t, err)
-			require.Equal(t, jobdb.GoalFailed, result.State)
-			info, err := client.GetGoal(ctx, goalKey(failed))
-			require.NoError(t, err)
-			require.Equal(t, result, info)
+			require.Equal(t, a.JobKey.JobId, wait.Dependencies[0].SatisfiedByJobID)
 			require.NoError(t, client.ClearCrashConcern(ctx, jobdb.ClearCrashConcernRequest{JobKey: dependent.JobKey, Reason: "reviewed"}))
 			lease := goalLease(t, client, dependent)
 			require.NotNil(t, lease)

@@ -18,7 +18,6 @@ type workerRunnerOptions struct {
 	JobPolicy      RunPolicy
 	WorkerID       string
 	JobKey         JobKey
-	GoalID         string
 	Cell           jobdb.ResolvedCell
 	Observer       ReplayObserver
 	Replay         bool
@@ -44,7 +43,6 @@ type workerRunner struct {
 
 	ctx                context.Context
 	jobKey             JobKey
-	goalID             string
 	cell               jobdb.ResolvedCell
 	configurationCache attemptCache[*ConfigurationSnapshot]
 	secretCache        *attemptCache[map[string]*SecretValue]
@@ -58,11 +56,9 @@ func newWorkerRunner(runtime WorkflowRuntime, ws *WorkSet, lease ExecutionLease,
 		logger = slog.Default()
 	}
 	jobKey := JobKey{}
-	goalID := opts.GoalID
 	cell := opts.Cell
 	if lease != nil {
 		jobKey = lease.Job().JobKey
-		goalID = lease.Job().GoalID
 		h := lease.Job()
 		cell = jobdb.ResolvedCell{Cell: h.Cell, CellID: h.CellID, CellRepo: h.CellRepo}
 	} else if opts.JobKey != (JobKey{}) {
@@ -81,7 +77,6 @@ func newWorkerRunner(runtime WorkflowRuntime, ws *WorkSet, lease ExecutionLease,
 		replay:         opts.Replay,
 		awaitThreshold: opts.AwaitThreshold,
 		jobKey:         jobKey,
-		goalID:         goalID,
 		cell:           cell,
 	}
 	runner.runtime = &guardedRuntime{WorkflowRuntime: runtime, guard: &runner.guard}

@@ -15,9 +15,9 @@ func protectedRecordFixture(kind JobRecordKind) (JobSummary, JobInfo) {
 	failure := &GoalFailure{Code: "goal_failed", GoalID: "goal", Message: "No recovery\n保存 <reason>", FailedAt: at,
 		TerminalJobIDs: []string{"old"}, NonTerminalJobIDs: []string{"running"}}
 	summary := JobSummary{Cell: "work", CellID: "cell", CellRepo: "example.test/work", RecordKind: kind, TerminalFailure: CloneGoalFailure(failure),
-		JobKey: JobKey{TenantId: "tenant", JobId: "failure"}, GoalID: "goal", JobType: GoalFailureJobType,
+		JobKey: JobKey{TenantId: "tenant", JobId: "failure"}, JobType: GoalFailureJobType,
 		Status: JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: failure.Message, CreatedAt: at, ArchivedAt: &at}
-	info := JobInfo{Cell: summary.Cell, CellID: summary.CellID, CellRepo: summary.CellRepo, GoalID: summary.GoalID,
+	info := JobInfo{Cell: summary.Cell, CellID: summary.CellID, CellRepo: summary.CellRepo,
 		RecordKind: kind, TerminalFailure: CloneGoalFailure(failure), Status: summary.Status,
 		CompletionStatus: summary.CompletionStatus, CompletionDetail: summary.CompletionDetail}
 	return summary, info
@@ -45,7 +45,7 @@ func TestProtectedRecordRunAndOutputWithoutChapters(t *testing.T) {
 			run, err := GetJobRun(context.Background(), protectedReadRuntime{summary: summary, info: info}, GetJobRunRequest{JobKey: summary.JobKey})
 			require.NoError(t, err)
 			require.Equal(t, kind, run.Job.RecordKind)
-			require.Equal(t, summary.GoalID, run.Job.GoalID)
+			require.Equal(t, summary.TerminalFailure, run.Job.TerminalFailure)
 			require.Equal(t, summary.CellID, run.Job.CellID)
 			require.Equal(t, summary.CellRepo, run.Job.CellRepo)
 			require.Equal(t, *info.TerminalFailure, *run.Job.TerminalFailure)
@@ -76,7 +76,7 @@ func TestProtectedRecordRejectsMalformedOrUnknownViews(t *testing.T) {
 		{"unknown-detail", func(_ *JobSummary, i *JobInfo) { i.RecordKind = "FUTURE_KIND" }},
 		{"missing-summary-snapshot", func(s *JobSummary, _ *JobInfo) { s.TerminalFailure = nil }},
 		{"missing-detail-snapshot", func(_ *JobSummary, i *JobInfo) { i.TerminalFailure = nil }},
-		{"missing-goal", func(_ *JobSummary, i *JobInfo) { i.GoalID = "" }},
+		{"missing-goal", func(_ *JobSummary, i *JobInfo) { i.TerminalFailure.GoalID = "" }},
 		{"wrong-snapshot-goal", func(_ *JobSummary, i *JobInfo) { i.TerminalFailure.GoalID = "another" }},
 		{"wrong-message", func(_ *JobSummary, i *JobInfo) { i.CompletionDetail = "another" }},
 		{"wrong-time", func(_ *JobSummary, i *JobInfo) { i.TerminalFailure.FailedAt = time.Time{} }},

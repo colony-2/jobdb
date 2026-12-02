@@ -106,7 +106,6 @@ func RunLeaseEventConformance(t *testing.T, harnesses ...Harness) {
 			require.Equal(t, lease.LeaseID(), a.LeaseID)
 			require.Equal(t, "worker-1", a.WorkerID)
 			require.NotEmpty(t, a.CellID)
-			require.NotEmpty(t, a.GoalID)
 			require.Equal(t, "test", a.Cell)
 			require.Equal(t, "example.test/test", a.CellRepo)
 			require.Empty(t, a.PreviousLeaseID)
@@ -138,13 +137,13 @@ func RunLeaseEventConformance(t *testing.T, harnesses ...Harness) {
 			// Every filter dimension and the half-open interval agree with stored snapshots.
 			after, before := a.OccurredAt, a.OccurredAt.Add(time.Nanosecond)
 			for _, q := range []jobdb.ListLeaseEventsRequest{
-				{JobIDs: []string{key.JobId}}, {GoalIDs: []string{a.GoalID}}, {WorkerIDs: []string{a.WorkerID}}, {LeaseIDs: []string{a.LeaseID}}, {JobTypes: []string{a.JobType}}, {Routes: []jobdb.Route{a.Route}}, {CellIDs: []string{a.CellID}}, {CellNames: []string{a.Cell}},
+				{JobIDs: []string{key.JobId}}, {WorkerIDs: []string{a.WorkerID}}, {LeaseIDs: []string{a.LeaseID}}, {JobTypes: []string{a.JobType}}, {Routes: []jobdb.Route{a.Route}}, {CellIDs: []string{a.CellID}}, {CellNames: []string{a.Cell}},
 			} {
 				require.Len(t, list(q).Events, 2)
 			}
 			require.Len(t, list(jobdb.ListLeaseEventsRequest{OccurredAfter: &after, OccurredBefore: &before}).Events, 1)
 			require.Len(t, list(jobdb.ListLeaseEventsRequest{EventTypes: []jobdb.LeaseEventType{jobdb.LeaseEventAcquired}}).Events, 1)
-			for _, q := range []jobdb.ListLeaseEventsRequest{{JobIDs: []string{"unknown"}}, {GoalIDs: []string{"unknown"}}, {WorkerIDs: []string{"unknown"}}, {LeaseIDs: []string{"unknown"}}, {Routes: []jobdb.Route{{JobType: a.JobType, TaskType: "other"}}}} {
+			for _, q := range []jobdb.ListLeaseEventsRequest{{JobIDs: []string{"unknown"}}, {WorkerIDs: []string{"unknown"}}, {LeaseIDs: []string{"unknown"}}, {Routes: []jobdb.Route{{JobType: a.JobType, TaskType: "other"}}}} {
 				require.Empty(t, list(q).Events)
 			}
 			// Returned pointers cannot rewrite retained history.
@@ -225,19 +224,12 @@ func RunLeaseEventConformance(t *testing.T, harnesses ...Harness) {
 			byAlias := list(jobdb.ListLeaseEventsRequest{CellNames: []string{"test"}})
 			require.Equal(t, byName, byAlias)
 			require.Equal(t, "test", byName.Events[0].Cell)
-			// Duplicate primary selectors preserve historical identity. A job in
-			// another goal cannot change which events match this job's primary.
-			target := submit("goal-target")
-			info, e := r.GetJob(ctx, target)
-			require.NoError(t, e)
-			require.NotEqual(t, a.GoalID, info.GoalID)
-			require.Empty(t, list(jobdb.ListLeaseEventsRequest{GoalIDs: []string{info.GoalID}, JobIDs: []string{key.JobId}}).Events)
-			matched := list(jobdb.ListLeaseEventsRequest{GoalIDs: []string{a.GoalID, a.GoalID}, JobIDs: []string{key.JobId}})
-			require.Len(t, matched.Events, len(original))
-			require.Equal(t, original, matched.Events)
-			for _, v := range matched.Events {
-				require.Equal(t, a.GoalID, v.GoalID)
+			target := submit("independent")
+			for _, goals := range [][]string{{"obsolete"}, {""}} {
+				_, err := r.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: tenant, GoalIDs: goals, JobIDs: []string{key.JobId}})
+				require.ErrorIs(t, err, jobdb.ErrJobGoalSemanticsUnsupported)
 			}
+			require.Equal(t, original, list(jobdb.ListLeaseEventsRequest{JobIDs: []string{key.JobId, key.JobId}}).Events)
 
 			// Live traversal: old continuation excludes a new renewal; fresh first page sees it.
 			first := list(jobdb.ListLeaseEventsRequest{PageSize: 1})

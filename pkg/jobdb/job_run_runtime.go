@@ -38,7 +38,7 @@ func GetJobRun(ctx context.Context, runtime JobRunReader, req GetJobRunRequest) 
 			AvailableAt: job.AvailableAt,
 			Cell:        job.Cell, CellID: job.CellID, CellRepo: job.CellRepo,
 			RecordKind: job.RecordKind, TerminalFailure: CloneGoalFailure(job.TerminalFailure),
-			GoalID: job.GoalID, OtherGoalIDs: append([]string(nil), job.OtherGoalIDs...), BlockingWait: job.BlockingWait,
+			BlockingWait:     job.BlockingWait,
 			JobKey:           req.JobKey,
 			JobType:          job.JobType,
 			Status:           job.Status,
@@ -298,11 +298,10 @@ func loadJobSummary(ctx context.Context, runtime JobRunReader, jobKey JobKey) (J
 					return JobSummary{}, err
 				}
 				if job.RecordKind.IsTerminalRecord() != info.RecordKind.IsTerminalRecord() ||
-					(job.RecordKind.IsTerminalRecord() && (job.RecordKind != info.RecordKind || job.GoalID != info.GoalID)) {
+					(job.RecordKind.IsTerminalRecord() && (job.RecordKind != info.RecordKind || job.TerminalFailure.GoalID != info.TerminalFailure.GoalID)) {
 					return JobSummary{}, fmt.Errorf("%w: summary and detail disagree on protected identity", ErrInvalidJobRecord)
 				}
 				job.BlockingWait = info.BlockingWait
-				job.OtherGoalIDs = info.OtherGoalIDs
 				job.CompletionDetail = info.CompletionDetail
 				job.Superseded = info.Superseded
 				job.ClientPayload = info.ClientPayload

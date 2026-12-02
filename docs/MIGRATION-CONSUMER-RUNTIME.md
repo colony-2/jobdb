@@ -69,7 +69,7 @@ either would promote attachment again. Do not add an error-returning mutation
 stub to satisfy the old contract.
 
 Server decorators need `ConfigurationAdmin` in addition to the consumer methods.
-Forward `JobSchemaRegistry`, `PrimaryGoalSelectionCapability`,
+Forward `JobSchemaRegistry`,
 `JobDeletionRuntime`, configuration/secret limit readers and development secret
 administration when supported. Lease transport needs the backend's existing
 `*WithLeaseByID` operations (including `StartOrAppendJobWithLeaseByID`), expiry-aware keepalive, `RenewExecutionLeaseByID`,

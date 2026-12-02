@@ -27,7 +27,7 @@ func (r *Runtime) insertLeaseEvent(ctx context.Context, tx *sql.Tx, old jobRow, 
 		}
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO jobdb_lease_events(tenant_id,job_id,event_type,occurred_at_ns,cell_id,cell_name,cell_repo,goal_id,job_type,route_job_type,route_task_type,lease_id,worker_id,lease_expires_at_ns,previous_lease_expires_at_ns,acquisition_source,previous_lease_id)
- SELECT j.tenant_id,j.job_id,?,?,j.cell_id,c.name,c.repo,j.goal_id,j.job_type,j.route_job_type,j.route_task_type,j.lease_id,j.lease_worker_id,j.lease_expires_at_ns,?,?,?
+ SELECT j.tenant_id,j.job_id,?,?,j.cell_id,c.name,c.repo,'',j.job_type,j.route_job_type,j.route_task_type,j.lease_id,j.lease_worker_id,j.lease_expires_at_ns,?,?,?
  FROM jobdb_jobs j JOIN jobdb_cells c ON c.tenant_id=j.tenant_id AND c.cell_id=j.cell_id WHERE j.tenant_id=? AND j.job_id=?`, typ, timeToNS(now), prevExpiry, src, prevID, old.tenantID, old.jobID)
 	if err != nil {
 		return err
@@ -112,7 +112,7 @@ func (r *Runtime) ListLeaseEvents(ctx context.Context, req jobdb.ListLeaseEvents
 		var id, at, expiry int64
 		var prev sql.NullInt64
 		var source, prevID sql.NullString
-		if err = rows.Scan(&id, &e.JobKey.TenantId, &e.JobKey.JobId, &e.EventType, &at, &e.CellID, &e.Cell, &e.CellRepo, &e.GoalID, &e.JobType, &e.Route.JobType, &e.Route.TaskType, &e.LeaseID, &e.WorkerID, &expiry, &prev, &source, &prevID); err != nil {
+		if err = rows.Scan(&id, &e.JobKey.TenantId, &e.JobKey.JobId, &e.EventType, &at, &e.CellID, &e.Cell, &e.CellRepo, &e.JobType, &e.Route.JobType, &e.Route.TaskType, &e.LeaseID, &e.WorkerID, &expiry, &prev, &source, &prevID); err != nil {
 			return empty, err
 		}
 		e.EventID = strconv.FormatInt(id, 10)
@@ -154,7 +154,6 @@ func leaseEventQuery(req jobdb.ListLeaseEventsRequest, ids []string, pos *cellst
 	}
 	add("e.event_type", types)
 	join := ""
-	add("e.goal_id", req.GoalIDs)
 	if !req.IncludeHidden {
 		where = append(where, "(f.hidden_at_ns IS NULL)")
 	}
@@ -189,5 +188,5 @@ func leaseEventQuery(req jobdb.ListLeaseEventsRequest, ids []string, pos *cellst
 		args = append(args, timeToNS(pos.Time), pos.ID)
 	}
 	args = append(args, req.PageSize+1)
-	return `SELECT e.event_id,e.tenant_id,e.job_id,e.event_type,e.occurred_at_ns,e.cell_id,e.cell_name,e.cell_repo,e.goal_id,e.job_type,e.route_job_type,e.route_task_type,e.lease_id,e.worker_id,e.lease_expires_at_ns,e.previous_lease_expires_at_ns,e.acquisition_source,e.previous_lease_id FROM jobdb_lease_events e LEFT JOIN jobdb_jobs f ON f.tenant_id=e.tenant_id AND f.job_id=e.job_id` + join + " WHERE " + strings.Join(where, " AND ") + " ORDER BY e.occurred_at_ns DESC,e.event_id DESC LIMIT ?", args
+	return `SELECT e.event_id,e.tenant_id,e.job_id,e.event_type,e.occurred_at_ns,e.cell_id,e.cell_name,e.cell_repo,e.job_type,e.route_job_type,e.route_task_type,e.lease_id,e.worker_id,e.lease_expires_at_ns,e.previous_lease_expires_at_ns,e.acquisition_source,e.previous_lease_id FROM jobdb_lease_events e LEFT JOIN jobdb_jobs f ON f.tenant_id=e.tenant_id AND f.job_id=e.job_id` + join + " WHERE " + strings.Join(where, " AND ") + " ORDER BY e.occurred_at_ns DESC,e.event_id DESC LIMIT ?", args
 }

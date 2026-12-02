@@ -12,14 +12,13 @@ import (
 type WorkflowRuntime = ConsumerRuntime
 
 // ConsumerRuntime is the backend-agnostic runtime used by execution and readers.
-// It retains goal reads, waits and explicit failure, without mutable attachment.
 // Optional capabilities (for example LeaseDelegator, ConfigurationAdmin,
-// JobSchemaRegistry and PrimaryGoalSelectionCapability) must be forwarded
+// and JobSchemaRegistry) must be forwarded
 // explicitly by decorators; embedding this interface does not promote them.
 type ConsumerRuntime interface {
 	LeaseEventReader
 	CellRuntime
-	ConsumerGoalRuntime
+	DependencyWaitReader
 	// GetConfiguration reads the current effective configuration using verified owning lease claims.
 	GetConfiguration(context.Context, GetConfigurationRequest) (ConfigurationSnapshot, error)
 
@@ -58,7 +57,6 @@ type JobHandle struct {
 	Cell             string
 	CellID           string
 	CellRepo         string
-	GoalID           string
 	JobKey           JobKey
 }
 

@@ -37,100 +37,21 @@ tags:
 security:
   - bearerAuth: []
 paths:
-  /v1/capabilities/job-goals:
+  /v1/capabilities/job-supersession:
     get:
-      operationId: getJobGoalCapabilities
+      operationId: getJobSupersessionCapability
       tags: [jobs]
-      summary: Discover immutable membership, atomic admission and terminal failure support
-      description: |
-        Only explicitly true guarantees are supported. Primary-goal selection
-        alone does not imply these guarantees. Atomic admission governs fresh
-        publication; it does not certify that inherited overlaps have drained
-        or that obsolete writers have stopped. Discovery never checks a goal's
-        current state and cannot replace receipt replay or publication checks.
+      summary: Discover support for explicit job supersession
       responses:
         '200':
-          description: Independently advertised backend guarantees
+          description: Explicit supersession support
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/JobGoalCapabilities'
-  /v1/capabilities/primary-goal-selection:
-    get:
-      operationId: getPrimaryGoalSelectionCapability
-      tags: [jobs]
-      summary: Discover complete primary-goal selection support
-      responses:
-        '200':
-          description: Positive support is required before selected submission
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PrimaryGoalSelectionCapability'
-  /v1/tenants/{tenantId}/jobs/{jobId}/primary-goal:
-    put:
-      operationId: submitJobWithPrimaryGoal
-      tags: [jobs]
-      summary: Submit fresh instructions under an existing primary goal
-      description: |
-        Requires explicit destination identity, authenticated tenant, current goal
-        access, explicit selection authority and destination submission authority.
-        Publishes atomically with goal closure and cycle validation. Authorized
-        identical retries return the immutable complete accepted receipt even
-        after closure or soft deletion. Never use ordinary submission as fallback.
-        Execution-lease and delegated credentials are unsupported on this route.
-      parameters:
-        - $ref: '#/components/parameters/TenantId'
-        - $ref: '#/components/parameters/JobId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SelectedSubmitJobRequest'
-      responses:
-        '200':
-          description: Original complete accepted identity
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JobHandle'
-        '400':
-          description: Invalid selected request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: Missing current goal access, selection or submission authority
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Goal or destination is missing
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: Closed goal, dependency cycle or immutable request conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '501':
-          description: Backend or credential route does not support selection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: Committed receipt is unavailable; do not replace destination identity
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+                type: object
+                required: [supported]
+                properties:
+                  supported: {type: boolean}
   /v1/tenants/{tenantId}/lease-events/query:
     post:
       operationId: listLeaseEvents
@@ -171,27 +92,6 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '500': {description: Backend failure}
-  /v1/tenants/{tenantId}/goals/query:
-    post:
-      tags: [jobs]
-      operationId: listGoals
-      description: Read-only discovery. Every page is scoped to the authorized tenant.
-      parameters:
-        - name: tenantId
-          in: path
-          required: true
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ListGoalsRequest'}
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ListGoalsResponse'}
   /v1/tenants/{tenantId}/dependency-waits/query:
     post:
       tags: [jobs]
@@ -213,52 +113,6 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ListDependencyWaitsResponse'}
-  /v1/tenants/{tenantId}/goals/{goalId}:
-    get:
-      tags: [jobs]
-      operationId: getGoal
-      parameters:
-        - name: tenantId
-          in: path
-          required: true
-          schema: {type: string}
-        - name: goalId
-          in: path
-          required: true
-          schema: {type: string}
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GoalInfo'
-  /v1/tenants/{tenantId}/goals/{goalId}/fail:
-    post:
-      tags: [jobs]
-      operationId: failGoal
-      parameters:
-        - name: tenantId
-          in: path
-          required: true
-          schema: {type: string}
-        - name: goalId
-          in: path
-          required: true
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FailGoalRequest'
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GoalInfo'
   /v1/tenants/{tenantId}/jobs/{jobId}/dependency-waits/{waitId}:
     get:
       tags: [jobs]
@@ -2956,83 +2810,6 @@ paths:
           description: Success
       tags:
         - projects
-  /v1/projects/{projectId}/goals/{goalId}:
-    get:
-      operationId: ProjectgetGoal
-      parameters:
-        - in: path
-          name: projectId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: goalId
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectGoalInfo'
-          description: Success
-      tags:
-        - projects
-  /v1/projects/{projectId}/goals/{goalId}/fail:
-    post:
-      operationId: ProjectfailGoal
-      parameters:
-        - in: path
-          name: projectId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: goalId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FailGoalRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectGoalInfo'
-          description: Success
-      tags:
-        - projects
-  /v1/projects/{projectId}/goals/query:
-    post:
-      description: Read-only discovery. Every page is scoped to the authorized tenant.
-      operationId: ProjectlistGoals
-      parameters:
-        - in: path
-          name: projectId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProjectListGoalsRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectListGoalsResponse'
-          description: Success
-      tags:
-        - projects
   /v1/projects/{projectId}/jobs:
     post:
       description: |
@@ -3795,71 +3572,6 @@ paths:
                 const: no-store
                 type: string
       summary: Resolve the allowed subset of requested job secrets
-      tags:
-        - projects
-  /v1/projects/{projectId}/jobs/{jobId}/primary-goal:
-    put:
-      description: |
-        Requires explicit destination identity, authenticated tenant, current goal
-        access, explicit selection authority and destination submission authority.
-        Publishes atomically with goal closure and cycle validation. Authorized
-        identical retries return the immutable complete accepted receipt even
-        after closure or soft deletion. Never use ordinary submission as fallback.
-        Execution-lease and delegated credentials are unsupported on this route.
-      operationId: ProjectsubmitJobWithPrimaryGoal
-      parameters:
-        - $ref: '#/components/parameters/ProjectId'
-        - $ref: '#/components/parameters/JobId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SelectedSubmitJobRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectJobHandle'
-          description: Original complete accepted identity
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          description: Invalid selected request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          description: Missing current goal access, selection or submission authority
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          description: Goal or destination is missing
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          description: Closed goal, dependency cycle or immutable request conflict
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          description: Backend or credential route does not support selection
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          description: Committed receipt is unavailable; do not replace destination identity
-      summary: Submit fresh instructions under an existing primary goal
       tags:
         - projects
   /v1/projects/{projectId}/jobs/{jobId}/restart:
@@ -4878,7 +4590,7 @@ components:
       type: object
       additionalProperties: false
       description: Immutable scheduler snapshot. Acquisitions require acquisitionSource and omit previousLeaseExpiresAt; renewals require previousLeaseExpiresAt and omit acquisitionSource and previousLeaseId. Tokens and credentials are never returned. Renewal can shorten expiry.
-      required: [eventId, eventType, occurredAt, jobKey, cell, cellId, cellRepo, goalId, jobType, route, leaseId, workerId, leaseExpiresAt]
+      required: [eventId, eventType, occurredAt, jobKey, cell, cellId, cellRepo, jobType, route, leaseId, workerId, leaseExpiresAt]
       properties:
         eventId: {type: string}
         eventType: {$ref: '#/components/schemas/LeaseEventType'}
@@ -4887,7 +4599,6 @@ components:
         cell: {type: string}
         cellId: {type: string}
         cellRepo: {type: string}
-        goalId: {type: string}
         jobType: {type: string}
         route: {$ref: '#/components/schemas/Route'}
         leaseId: {type: string}
@@ -4896,17 +4607,6 @@ components:
         previousLeaseExpiresAt: {type: string, format: date-time}
         acquisitionSource: {$ref: '#/components/schemas/LeaseAcquisitionSource'}
         previousLeaseId: {type: string}
-    GoalKey:
-      type: object
-      additionalProperties: false
-      required: [tenantId, goalId]
-      x-go-type: jobdb.GoalKey
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        tenantId: {type: string}
-        goalId: {type: string}
     GoalFailure:
       type: object
       additionalProperties: false
@@ -4923,78 +4623,6 @@ components:
         terminalJobIds: {type: array, items: {type: string}}
         nonTerminalJobIds: {type: array, items: {type: string}}
         failedAt: {type: string, format: date-time}
-    GoalSummary:
-      type: object
-      additionalProperties: false
-      required: [goalKey, state, revision, createdAt, updatedAt, candidateCount, nonTerminalCandidateCount, terminalCandidateCount, unavailableCandidateCount, cell, cellId, cellRepo]
-      x-go-type: jobdb.GoalSummary
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        goalKey: {$ref: '#/components/schemas/GoalKey'}
-        state: {type: string, enum: [OPEN, SUCCEEDED, FAILED]}
-        revision: {type: string, pattern: '^[0-9]+$'}
-        successfulJobId: {type: string}
-        failureJobId:
-          type: string
-          description: Exact retained protected failure job, independent of the failure snapshot's jobId.
-        failure: {$ref: '#/components/schemas/GoalFailure'}
-        createdAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
-        closedAt: {type: string, format: date-time}
-        candidateCount: {type: integer, format: int64}
-        nonTerminalCandidateCount: {type: integer, format: int64}
-        terminalCandidateCount: {type: integer, format: int64}
-        unavailableCandidateCount: {type: integer, format: int64}
-        cell:
-          $ref: '#/components/schemas/CellName'
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        cellRepo:
-          $ref: '#/components/schemas/CellRepo'
-    GoalCandidateFilter:
-      type: object
-      x-go-type: jobdb.GoalCandidateFilter
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        jobIds: {type: array, items: {type: string}}
-        jobTypes: {type: array, items: {type: string}}
-        metadataEquals:
-          type: array
-          items:
-            type: object
-            required: [path, values]
-            properties:
-              path: {type: array, items: {type: string}}
-              values: {type: array, items: {oneOf: [type: string, type: number, type: boolean]}}
-    ListGoalsRequest:
-      type: object
-      x-go-type: jobdb.ListGoalsRequest
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        goalIds: {type: array, items: {type: string}}
-        states: {type: array, items: {type: string, enum: [OPEN, SUCCEEDED, FAILED]}}
-        createdAfter: {type: string, format: date-time}
-        createdBefore: {type: string, format: date-time}
-        updatedAfter: {type: string, format: date-time}
-        updatedBefore: {type: string, format: date-time}
-        candidate: {$ref: '#/components/schemas/GoalCandidateFilter'}
-        pageSize: {type: integer}
-        pageToken: {type: string}
-    ListGoalsResponse:
-      type: object
-      x-go-type: jobdb.ListGoalsResponse
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        goals: {type: array, items: {$ref: '#/components/schemas/GoalSummary'}}
-        nextPageToken: {type: string}
     ListDependencyWaitsRequest:
       type: object
       x-go-type: jobdb.ListDependencyWaitsRequest
@@ -5016,39 +4644,6 @@ components:
       properties:
         waits: {type: array, items: {$ref: '#/components/schemas/DependencyWaitInfo'}}
         nextPageToken: {type: string}
-    GoalInfo:
-      type: object
-      additionalProperties: false
-      required: [goalKey, state, revision, createdAt, updatedAt, cell, cellId, cellRepo]
-      x-go-type: jobdb.GoalInfo
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        goalKey: {$ref: '#/components/schemas/GoalKey'}
-        state: {type: string, enum: [OPEN, SUCCEEDED, FAILED]}
-        revision: {type: string, pattern: '^[0-9]+$'}
-        successfulJobId: {type: string}
-        failure: {$ref: '#/components/schemas/GoalFailure'}
-        createdAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
-        closedAt: {type: string, format: date-time}
-        cell:
-          $ref: '#/components/schemas/CellName'
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        cellRepo:
-          $ref: '#/components/schemas/CellRepo'
-    FailGoalRequest:
-      type: object
-      additionalProperties: false
-      required: [message]
-      x-go-type: jobdb.FailGoalRequest
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      properties:
-        message: {type: string, minLength: 1}
     DependencyTarget:
       type: object
       additionalProperties: false
@@ -5082,7 +4677,7 @@ components:
         waitId: {type: string}
         dependencies: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Dependency'}}
         deadline: {type: string, format: date-time}
-    JobDependencyFailure:
+    DependencyFailure:
       type: object
       additionalProperties: false
       required: [code, jobId, message]
@@ -5090,14 +4685,12 @@ components:
         code: {type: string, enum: [job_dependency_failed]}
         jobId: {type: string}
         message: {type: string}
-    DependencyFailure:
-      x-go-type: jobdb.GoalFailure
-      x-go-type-import:
-        name: jobdb
-        path: github.com/colony-2/jobdb/pkg/jobdb
-      oneOf:
-        - $ref: '#/components/schemas/GoalFailure'
-        - $ref: '#/components/schemas/JobDependencyFailure'
+    ExactDependencyTarget:
+      type: object
+      additionalProperties: false
+      required: [jobId]
+      properties:
+        jobId: {type: string}
     DependencyResolution:
       type: object
       additionalProperties: false
@@ -5107,7 +4700,7 @@ components:
         name: jobdb
         path: github.com/colony-2/jobdb/pkg/jobdb
       properties:
-        target: {$ref: '#/components/schemas/DependencyTarget'}
+        target: {$ref: '#/components/schemas/ExactDependencyTarget'}
         condition: {type: string, enum: [complete, success]}
         state: {type: string, enum: [PENDING, SATISFIED, FAILED, TIMED_OUT, CANCELLED]}
         satisfiedByJobId: {type: string}
@@ -5591,7 +5184,6 @@ components:
     JobHandle:
       type: object
       required:
-        - goalId
         - jobKey
         - cell
         - cellId
@@ -5600,8 +5192,6 @@ components:
       properties:
         supersedeOutcome:
           $ref: '#/components/schemas/SupersedeOutcome'
-        goalId:
-          type: string
         jobKey:
           $ref: '#/components/schemas/JobKey'
         cell:
@@ -5873,6 +5463,9 @@ components:
       additionalProperties: false
       properties:
         <<: *jobSubmissionProperties
+        goalId:
+          type: string
+          description: Retired input. Nonempty values are rejected.
         supersede:
           type: string
           description: Cancel this job in the same scope after confirming publication. Not allowed with a lease.
@@ -5885,40 +5478,6 @@ components:
               type: string
             goalId:
               type: string
-    JobGoalCapabilities:
-      type: object
-      additionalProperties: false
-      required: [immutableMembership, atomicAdmission, terminalFailureRecords]
-      properties:
-        supersession:
-          type: boolean
-          description: Supports linked cancellation and submission handoffs. Treat omission as unsupported.
-        immutableMembership:
-          type: boolean
-          description: One immutable primary goal selected only at job creation.
-        atomicAdmission:
-          type: boolean
-          description: Fresh publication cannot add a nonterminal member while any member is nonterminal. Does not certify overlap drain or exclusion of obsolete writers.
-        terminalFailureRecords:
-          type: boolean
-          description: Protected terminal failure publication and durable goal waiter settlement commit atomically without execution chapters.
-    PrimaryGoalSelectionCapability:
-      type: object
-      additionalProperties: false
-      required: [supported]
-      properties:
-        supported:
-          type: boolean
-    SelectedSubmitJobRequest:
-      type: object
-      additionalProperties: false
-      required: [goalId, submission]
-      properties:
-        goalId:
-          type: string
-          minLength: 1
-        submission:
-          $ref: '#/components/schemas/SubmitJobRequest'
     SubmitJobRequest:
       type: object
       required: [job]
@@ -6547,8 +6106,6 @@ components:
     JobInfo:
       type: object
       required:
-        - goalId
-        - otherGoalIds
         - status
         - data
         - executionState
@@ -6558,6 +6115,8 @@ components:
         - cellRepo
       additionalProperties: false
       properties:
+        restartSource:
+          $ref: '#/components/schemas/JobKey'
         superseded:
           type: string
           description: Replacement job ID, omitted unless the reader can see both jobs.
@@ -6587,14 +6146,6 @@ components:
           items: {type: string}
         blockingWait:
           $ref: '#/components/schemas/DependencyWaitInfo'
-        goalId:
-          type: string
-        otherGoalIds:
-          deprecated: true
-          description: Deprecated; always empty. Jobs have only their immutable primary goal.
-          x-deprecated-reason: Membership is the immutable primary goal.
-          type: array
-          items: {type: string}
         clientPayload:
           x-go-type: json.RawMessage
           x-go-type-skip-optional-pointer: true
@@ -6753,8 +6304,6 @@ components:
     JobSummary:
       type: object
       required:
-        - goalId
-        - otherGoalIds
         - jobKey
         - status
         - jobType
@@ -6793,13 +6342,6 @@ components:
           x-deprecated-reason: Not populated by ordinary job lists. Use GetJob for details.
           allOf:
             - $ref: '#/components/schemas/DependencyWaitInfo'
-        goalId:
-          type: string
-        otherGoalIds:
-          deprecated: true
-          x-deprecated-reason: Not populated by ordinary job lists. Use GetJob for details.
-          type: array
-          items: {type: string}
         completionStatus:
           type: string
           description: Persisted terminal outcome, independent of scheduler status. Absent or empty means unavailable. Unfamiliar values are preserved.
@@ -7297,62 +6839,9 @@ components:
             - $ref: '#/components/schemas/ProjectExecutionLease'
             - type: 'null'
           description: Targeted lease when the job is currently leaseable; `null` otherwise.
-    ProjectGoalInfo:
-      type: object
-      additionalProperties: false
-      required: [goalKey, state, revision, createdAt, updatedAt, cell, cellId, cellRepo]
-      properties:
-        goalKey: {$ref: '#/components/schemas/ProjectGoalKey'}
-        state: {type: string, enum: [OPEN, SUCCEEDED, FAILED]}
-        revision: {type: string, pattern: '^[0-9]+$'}
-        successfulJobId: {type: string}
-        failure: {$ref: '#/components/schemas/GoalFailure'}
-        createdAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
-        closedAt: {type: string, format: date-time}
-        cell:
-          $ref: '#/components/schemas/CellName'
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        cellRepo:
-          $ref: '#/components/schemas/CellRepo'
-    ProjectGoalKey:
-      type: object
-      additionalProperties: false
-      required: [projectId, goalId]
-      properties:
-        projectId: {type: string}
-        goalId: {type: string}
-    ProjectGoalSummary:
-      type: object
-      additionalProperties: false
-      required: [goalKey, state, revision, createdAt, updatedAt, candidateCount, nonTerminalCandidateCount, terminalCandidateCount, unavailableCandidateCount, cell, cellId, cellRepo]
-      properties:
-        goalKey: {$ref: '#/components/schemas/ProjectGoalKey'}
-        state: {type: string, enum: [OPEN, SUCCEEDED, FAILED]}
-        revision: {type: string, pattern: '^[0-9]+$'}
-        successfulJobId: {type: string}
-        failureJobId:
-          type: string
-          description: Exact retained protected failure job, independent of the failure snapshot's jobId.
-        failure: {$ref: '#/components/schemas/GoalFailure'}
-        createdAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
-        closedAt: {type: string, format: date-time}
-        candidateCount: {type: integer, format: int64}
-        nonTerminalCandidateCount: {type: integer, format: int64}
-        terminalCandidateCount: {type: integer, format: int64}
-        unavailableCandidateCount: {type: integer, format: int64}
-        cell:
-          $ref: '#/components/schemas/CellName'
-        cellId:
-          $ref: '#/components/schemas/CellId'
-        cellRepo:
-          $ref: '#/components/schemas/CellRepo'
     ProjectJobHandle:
       type: object
       required:
-        - goalId
         - jobKey
         - cell
         - cellId
@@ -7361,8 +6850,6 @@ components:
       properties:
         supersedeOutcome:
           $ref: '#/components/schemas/SupersedeOutcome'
-        goalId:
-          type: string
         jobKey:
           $ref: '#/components/schemas/ProjectJobKey'
         cell:
@@ -7374,8 +6861,6 @@ components:
     ProjectJobInfo:
       type: object
       required:
-        - goalId
-        - otherGoalIds
         - status
         - data
         - executionState
@@ -7385,6 +6870,8 @@ components:
         - cellRepo
       additionalProperties: false
       properties:
+        restartSource:
+          $ref: '#/components/schemas/ProjectJobKey'
         superseded:
           type: string
           description: Replacement job ID, omitted unless the reader can see both jobs.
@@ -7414,14 +6901,6 @@ components:
           items: {type: string}
         blockingWait:
           $ref: '#/components/schemas/ProjectDependencyWaitInfo'
-        goalId:
-          type: string
-        otherGoalIds:
-          deprecated: true
-          description: Deprecated; always empty. Jobs have only their immutable primary goal.
-          x-deprecated-reason: Membership is the immutable primary goal.
-          type: array
-          items: {type: string}
         clientPayload:
           x-go-type: json.RawMessage
           x-go-type-skip-optional-pointer: true
@@ -7483,8 +6962,6 @@ components:
     ProjectJobSummary:
       type: object
       required:
-        - goalId
-        - otherGoalIds
         - jobKey
         - status
         - jobType
@@ -7523,13 +7000,6 @@ components:
           x-deprecated-reason: Not populated by ordinary job lists. Use GetJob for details.
           allOf:
             - $ref: '#/components/schemas/ProjectDependencyWaitInfo'
-        goalId:
-          type: string
-        otherGoalIds:
-          deprecated: true
-          x-deprecated-reason: Not populated by ordinary job lists. Use GetJob for details.
-          type: array
-          items: {type: string}
         completionStatus:
           type: string
           description: Persisted terminal outcome, independent of scheduler status. Absent or empty means unavailable. Unfamiliar values are preserved.
@@ -7613,7 +7083,7 @@ components:
       type: object
       additionalProperties: false
       description: Immutable scheduler snapshot. Acquisitions require acquisitionSource and omit previousLeaseExpiresAt; renewals require previousLeaseExpiresAt and omit acquisitionSource and previousLeaseId. Tokens and credentials are never returned. Renewal can shorten expiry.
-      required: [eventId, eventType, occurredAt, jobKey, cell, cellId, cellRepo, goalId, jobType, route, leaseId, workerId, leaseExpiresAt]
+      required: [eventId, eventType, occurredAt, jobKey, cell, cellId, cellRepo, jobType, route, leaseId, workerId, leaseExpiresAt]
       properties:
         eventId: {type: string}
         eventType: {$ref: '#/components/schemas/LeaseEventType'}
@@ -7622,7 +7092,6 @@ components:
         cell: {type: string}
         cellId: {type: string}
         cellRepo: {type: string}
-        goalId: {type: string}
         jobType: {type: string}
         route: {$ref: '#/components/schemas/Route'}
         leaseId: {type: string}
@@ -7650,11 +7119,6 @@ components:
       type: object
       properties:
         waits: {type: array, items: {$ref: '#/components/schemas/ProjectDependencyWaitInfo'}}
-        nextPageToken: {type: string}
-    ProjectListGoalsResponse:
-      type: object
-      properties:
-        goals: {type: array, items: {$ref: '#/components/schemas/ProjectGoalSummary'}}
         nextPageToken: {type: string}
     ProjectListJobSchemasResponse:
       type: object
@@ -7887,39 +7351,6 @@ components:
         projects: {type: array, items: {$ref: '#/components/schemas/Project'}}
         nextPageToken: {type: string}
 
-    ProjectListGoalsRequest:
-        properties:
-            candidate:
-                $ref: '#/components/schemas/GoalCandidateFilter'
-            createdAfter:
-                format: date-time
-                type: string
-            createdBefore:
-                format: date-time
-                type: string
-            goalIds:
-                items:
-                    type: string
-                type: array
-            pageSize:
-                type: integer
-            pageToken:
-                type: string
-            states:
-                items:
-                    enum:
-                        - OPEN
-                        - SUCCEEDED
-                        - FAILED
-                    type: string
-                type: array
-            updatedAfter:
-                format: date-time
-                type: string
-            updatedBefore:
-                format: date-time
-                type: string
-        type: object
     ProjectListDependencyWaitsRequest:
         properties:
             consumerJobId:

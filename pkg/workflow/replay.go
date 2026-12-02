@@ -186,18 +186,8 @@ func (r replayReadOnlyRuntime) GetConfiguration(context.Context, jobdb.GetConfig
 	return jobdb.ConfigurationSnapshot{}, replayMutationError("get configuration")
 }
 
-func (r replayReadOnlyRuntime) GetGoal(ctx context.Context, k jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	return r.runtime.GetGoal(ctx, k)
-}
 func (r replayReadOnlyRuntime) GetDependencyWait(ctx context.Context, k jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error) {
 	return r.runtime.GetDependencyWait(ctx, k)
-}
-func (r replayReadOnlyRuntime) FailGoal(context.Context, jobdb.FailGoalRequest) (jobdb.GoalInfo, error) {
-	return jobdb.GoalInfo{}, replayMutationError("fail goal")
-}
-
-func (r replayReadOnlyRuntime) ListGoals(ctx context.Context, req jobdb.ListGoalsRequest) (jobdb.ListGoalsResponse, error) {
-	return r.runtime.ListGoals(ctx, req)
 }
 func (r replayReadOnlyRuntime) ListDependencyWaits(ctx context.Context, req jobdb.ListDependencyWaitsRequest) (jobdb.ListDependencyWaitsResponse, error) {
 	return r.runtime.ListDependencyWaits(ctx, req)

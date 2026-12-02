@@ -27,7 +27,7 @@ func (s appendScheduler) ResolveAppendCell(ctx context.Context, j jobdb.SubmitJo
 	return s.engine.prepareCellLocked(ctx, goalstate.Preparation{Key: jobdb.JobKey{TenantId: j.TenantId}, Cell: j.Cell, CellRepo: j.CellRepo})
 }
 func appendStored(key jobdb.JobKey, r *jobRecord, now time.Time) runtimecore.StoredJob {
-	out := runtimecore.StoredJob{JobKey: key, Cell: r.cell, GoalID: r.goalID, JobType: r.jobType, AppendKey: r.appendKey, AppendGeneration: r.appendGeneration, ArchivedAt: r.archived, CancelRequested: r.cancelled, LeaseWorkerID: r.leaseWorkerID, SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(r.metadata), Status: r.currentStatus(now)}
+	out := runtimecore.StoredJob{JobKey: key, Cell: r.cell, JobType: r.jobType, AppendKey: r.appendKey, AppendGeneration: r.appendGeneration, ArchivedAt: r.archived, CancelRequested: r.cancelled, LeaseWorkerID: r.leaseWorkerID, SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(r.metadata), Status: r.currentStatus(now)}
 	if r.leaseID != "" {
 		t := r.leaseExpiresAt
 		out.LeaseExpiresAt = &t

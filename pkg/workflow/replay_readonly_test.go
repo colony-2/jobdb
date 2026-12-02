@@ -170,7 +170,6 @@ func TestReplayReadOnlyRuntimeRejectsMutations(t *testing.T) {
 			_, err := replayRuntime.StartOrAppendJob(ctx, jobdb.StartOrAppendJobRequest{})
 			return err
 		}},
-		{name: "FailGoal", call: func() error { _, err := replayRuntime.FailGoal(ctx, jobdb.FailGoalRequest{}); return err }},
 		{name: "CreateCell", call: func() error { _, err := replayRuntime.CreateCell(ctx, jobdb.CreateCellRequest{}); return err }},
 		{name: "UpdateCell", call: func() error { _, err := replayRuntime.UpdateCell(ctx, jobdb.UpdateCellRequest{}); return err }},
 		{name: "RetireCell", call: func() error { _, err := replayRuntime.RetireCell(ctx, jobdb.RetireCellRequest{}); return err }},

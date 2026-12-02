@@ -19,7 +19,7 @@ import (
 // Compare every original SQL value before any post-reopen mutation, then read
 // retained application objects and external artifact bytes through the runtime.
 func TestLeaseEventStartupPreservesSavedState(t *testing.T) {
-	for _, format := range []int{15} {
+	for _, format := range []int{retiredGoalFormat} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			ctx := celltest.Context(context.Background())
 			dir := t.TempDir()
@@ -53,19 +53,12 @@ func TestLeaseEventStartupPreservesSavedState(t *testing.T) {
 
 			job, e := r.GetJob(ctx, h.JobKey)
 			require.NoError(t, e)
-			goal, e := r.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: h.GoalID})
-			require.NoError(t, e)
+			require.Empty(t, savedPrimaryID(t, r, h.JobKey))
 			config, e := r.GetTenantConfiguration(ctx, "tenant")
 			require.NoError(t, e)
 			chapter, e := r.GetChapter(ctx, jobdb.ChapterRef{JobKey: h.JobKey, Ordinal: 0})
 			require.NoError(t, e)
 			events, e := r.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant"})
-			require.NoError(t, e)
-			if format == 11 {
-				_, e = r.db.Exec("DROP TABLE jobdb_lease_events")
-				require.NoError(t, e)
-			}
-			_, e = r.db.Exec(fmt.Sprintf("PRAGMA user_version=%d", format))
 			require.NoError(t, e)
 			saved := compatibilitySnapshot(t, r.db)
 			require.NoError(t, r.Close(ctx))
@@ -78,13 +71,11 @@ func TestLeaseEventStartupPreservesSavedState(t *testing.T) {
 				}
 				var version int
 				require.NoError(t, r.db.QueryRow("PRAGMA user_version").Scan(&version))
-				require.Equal(t, 15, version)
+				require.Equal(t, format, version)
 				actualJob, err := r.GetJob(ctx, h.JobKey)
 				require.NoError(t, err)
 				require.Equal(t, job, actualJob)
-				actualGoal, err := r.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: h.GoalID})
-				require.NoError(t, err)
-				require.Equal(t, goal, actualGoal)
+				require.Empty(t, savedPrimaryID(t, r, h.JobKey))
 				actualConfig, err := r.GetTenantConfiguration(ctx, "tenant")
 				require.NoError(t, err)
 				require.Equal(t, config, actualConfig)
@@ -99,11 +90,7 @@ func TestLeaseEventStartupPreservesSavedState(t *testing.T) {
 				assertStartArtifact(t, ctx, r, h.JobKey, "input.txt", []byte("saved artifact bytes\x00"))
 				actualEvents, err := r.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant"})
 				require.NoError(t, err)
-				if format == 15 {
-					require.Equal(t, events, actualEvents)
-				} else {
-					require.Empty(t, actualEvents.Events)
-				}
+				require.Equal(t, events, actualEvents)
 				actualSecrets, err := os.ReadFile(secretPath)
 				require.NoError(t, err)
 				require.Equal(t, secretBytes, actualSecrets)

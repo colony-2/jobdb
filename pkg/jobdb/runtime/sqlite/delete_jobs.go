@@ -91,7 +91,7 @@ WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL`, now, now, now, req.Ten
 			}
 		}
 		for _, id := range matches {
-			if err := goalEngine(ctx, tx).Complete(jobdb.JobKey{TenantId: req.TenantID, JobId: id}); err != nil {
+			if err := waitEngine(ctx, tx, timeFromNS(now)).Complete(jobdb.JobKey{TenantId: req.TenantID, JobId: id}); err != nil {
 				return err
 			}
 		}

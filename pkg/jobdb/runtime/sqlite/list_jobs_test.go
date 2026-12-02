@@ -14,20 +14,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCompactListDoesNotReadDetailsOrGoalDiagnostics(t *testing.T) {
+func TestCompactListDoesNotReadExactWaitDetails(t *testing.T) {
 	ctx := celltest.Context(context.Background())
 	r, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "list.db")})
 	require.NoError(t, err)
 	defer r.Close(ctx)
 	producer, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "producer", JobType: "work", Data: jobdb.NewTaskDataOrPanic(1)}})
 	require.NoError(t, err)
-	consumer, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "consumer", JobType: "work", Data: jobdb.NewTaskDataOrPanic(1), Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: producer.GoalID}, Condition: jobdb.JobPrereqSuccess}}}})
+	consumer, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "consumer", JobType: "work", Data: jobdb.NewTaskDataOrPanic(1), Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: producer.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess}}}})
 	require.NoError(t, err)
 	waitKey := jobdb.DependencyWaitKey{JobKey: consumer.JobKey, WaitID: "submission"}
 	_, err = r.GetDependencyWait(ctx, waitKey)
 	require.NoError(t, err)
-	// Evaluated wait diagnostics require the goal payload. Compact lists must not.
-	_, err = r.db.ExecContext(ctx, `DROP TRIGGER jobdb_jobs_identity_immutable; UPDATE jobdb_jobs SET cell_repo='invalid' WHERE job_id='producer'`)
+	_, err = r.db.ExecContext(ctx, `UPDATE jobdb_dependency_waits SET payload=json_set(CAST(payload AS TEXT),'$.dependencies','invalid') WHERE tenant_id=? AND job_id=? AND wait_id=?`, consumer.JobKey.TenantId, consumer.JobKey.JobId, waitKey.WaitID)
 	require.NoError(t, err)
 	_, err = r.GetDependencyWait(ctx, waitKey)
 	require.Error(t, err, "fixture must make diagnostic evaluation fail")
@@ -39,10 +38,6 @@ func TestCompactListDoesNotReadDetailsOrGoalDiagnostics(t *testing.T) {
 		require.Equal(t, jobdb.JobStatusPendingJobs, page.Jobs[0].Status)
 		require.Equal(t, &jobdb.DependencyWaitSummary{WaitID: "submission"}, page.Jobs[0].BlockingWaitSummary)
 	}
-	check()
-	// No membership query is needed without an explicit GoalIDs filter.
-	_, err = r.db.ExecContext(ctx, `DROP TABLE IF EXISTS jobdb_goal_candidates`)
-	require.NoError(t, err)
 	check()
 	// Nor may it read chapters or artifacts.
 	original := r.chapterStore

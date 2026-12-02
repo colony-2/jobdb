@@ -147,8 +147,8 @@ func TestBuildEngineWithWorkflowRuntime(t *testing.T) {
 
 func TestRuntimeEngineDelegatesLifecycleMethodsToRuntime(t *testing.T) {
 	runtime := &fakeWorkflowRuntime{
-		startHandle:   JobHandle{GoalID: "submitted-goal", JobKey: JobKey{TenantId: "tenant-a", JobId: "job-a"}},
-		restartHandle: JobHandle{GoalID: "restart-goal", JobKey: JobKey{TenantId: "tenant-b", JobId: "job-b"}},
+		startHandle:   JobHandle{JobKey: JobKey{TenantId: "tenant-a", JobId: "job-a"}},
+		restartHandle: JobHandle{JobKey: JobKey{TenantId: "tenant-b", JobId: "job-b"}},
 		jobResp:       JobInfo{Status: JobStatusCompleted, Data: NewTaskDataOrPanic(map[string]int{"value": 42})},
 		listResp: ListJobsResponse{Jobs: []JobSummary{
 			{JobKey: JobKey{TenantId: "tenant-d", JobId: "job-d"}},

@@ -68,7 +68,7 @@ func (d *jobInfoTaskData) TaskDataResult() (jobdb.TaskData, error) {
 }
 
 func toAPIJobHandle(handle jobdb.JobHandle) runtimeapi.JobHandle {
-	out := runtimeapi.JobHandle{Cell: handle.Cell, CellId: handle.CellID, CellRepo: handle.CellRepo, GoalId: handle.GoalID,
+	out := runtimeapi.JobHandle{Cell: handle.Cell, CellId: handle.CellID, CellRepo: handle.CellRepo,
 		JobKey: toAPIJobKey(handle.JobKey),
 	}
 	if outcome := handle.SupersedeOutcome; outcome != nil {
@@ -81,10 +81,7 @@ func fromAPIJobHandle(handle runtimeapi.JobHandle) (jobdb.JobHandle, error) {
 	if handle.Cell == "" || handle.CellId == "" || handle.CellRepo == "" {
 		return jobdb.JobHandle{}, fmt.Errorf("server response missing required cell fields")
 	}
-	if handle.GoalId == "" {
-		return jobdb.JobHandle{}, fmt.Errorf("server response missing required goalId")
-	}
-	out := jobdb.JobHandle{Cell: handle.Cell, CellID: handle.CellId, CellRepo: handle.CellRepo, GoalID: handle.GoalId,
+	out := jobdb.JobHandle{Cell: handle.Cell, CellID: handle.CellId, CellRepo: handle.CellRepo,
 		JobKey: fromAPIJobKey(handle.JobKey),
 	}
 	if outcome := handle.SupersedeOutcome; outcome != nil {
@@ -905,6 +902,9 @@ func taskDataFromOutcome(artifacts []jobdb.Artifact, outcome runtimeapi.TaskOutc
 			return nil, err
 		}
 		td := envelopedTaskData(artifacts, runtimecodec.PayloadKindAppError, raw)
+		if err, ok := jobdb.DependencyFailureFromAppError(payload); ok {
+			return td, err
+		}
 		if err, ok := jobdb.GoalFailureFromAppError(payload); ok {
 			return td, err
 		}
@@ -1475,12 +1475,16 @@ func jobInfoToAPI(ctx context.Context, info jobdb.JobInfo) (runtimeapi.JobInfo, 
 		return runtimeapi.JobInfo{Cell: info.Cell, CellId: info.CellID, CellRepo: info.CellRepo}, err
 	}
 	waitFor := nonNilStrings(info.WaitFor)
-	out := runtimeapi.JobInfo{Superseded: stringPtrOrNil(info.Superseded), AppendKey: stringPtrOrNil(info.AppendKey), RecordKind: info.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(info.TerminalFailure), Cell: info.Cell, CellId: info.CellID, CellRepo: info.CellRepo, NextRoute: routePtrToAPI(info.NextRoute), CompletionStatus: stringPtrOrNil(info.CompletionStatus), CompletionDetail: stringPtrOrNil(info.CompletionDetail), WaitFor: &waitFor, BlockingWait: info.BlockingWait, GoalId: info.GoalID, OtherGoalIds: nonNilStrings(info.OtherGoalIDs),
+	out := runtimeapi.JobInfo{Superseded: stringPtrOrNil(info.Superseded), AppendKey: stringPtrOrNil(info.AppendKey), RecordKind: info.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(info.TerminalFailure), Cell: info.Cell, CellId: info.CellID, CellRepo: info.CellRepo, NextRoute: routePtrToAPI(info.NextRoute), CompletionStatus: stringPtrOrNil(info.CompletionStatus), CompletionDetail: stringPtrOrNil(info.CompletionDetail), WaitFor: &waitFor, BlockingWait: info.BlockingWait,
 		ExecutionState: state, ClientPayload: cloneRawMessage(info.ClientPayload), ClientPayloadRevision: strconv.FormatInt(info.ClientPayloadRevision, 10),
 		SchemaHash:               schemaHashPtr(info.SchemaHash),
 		Status:                   runtimeapi.JobStatus(info.Status),
 		ExtendedMetadata:         extendedMetadataToAPI(info.ExtendedMetadata, info.ExtendedMetadataComplete),
 		ExtendedMetadataComplete: info.ExtendedMetadataComplete,
+	}
+	if info.RestartSource != nil {
+		source := toAPIJobKey(*info.RestartSource)
+		out.RestartSource = &source
 	}
 	if info.RecordKind.IsTerminalRecord() {
 		return out, nil
@@ -1499,9 +1503,6 @@ func jobInfoToAPI(ctx context.Context, info jobdb.JobInfo) (runtimeapi.JobInfo, 
 
 func jobInfoFromAPI(runtime *Runtime, jobKey jobdb.JobKey, info runtimeapi.JobInfo) (result jobdb.JobInfo, failure error) {
 	defer func() { failure = jobdb.ClassifyRuntimeIO(failure, "decode_job_response", &jobKey, nil) }()
-	if info.GoalId == "" || info.OtherGoalIds == nil {
-		return jobdb.JobInfo{Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo}, fmt.Errorf("server response missing required goal fields")
-	}
 	state, err := executionStateFromAPI(info.ExecutionState)
 	if err != nil {
 		return jobdb.JobInfo{Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo}, err
@@ -1510,11 +1511,15 @@ func jobInfoFromAPI(runtime *Runtime, jobKey jobdb.JobKey, info runtimeapi.JobIn
 	if err != nil {
 		return jobdb.JobInfo{Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo}, err
 	}
-	out := jobdb.JobInfo{Superseded: stringValue(info.Superseded), AppendKey: stringValue(info.AppendKey), RecordKind: info.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(info.TerminalFailure), Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo, NextRoute: routePtrFromAPI(info.NextRoute), CompletionStatus: stringValue(info.CompletionStatus), CompletionDetail: stringValue(info.CompletionDetail), WaitFor: cloneStringSlice(info.WaitFor), BlockingWait: info.BlockingWait, GoalID: info.GoalId, OtherGoalIDs: info.OtherGoalIds,
+	out := jobdb.JobInfo{Superseded: stringValue(info.Superseded), AppendKey: stringValue(info.AppendKey), RecordKind: info.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(info.TerminalFailure), Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo, NextRoute: routePtrFromAPI(info.NextRoute), CompletionStatus: stringValue(info.CompletionStatus), CompletionDetail: stringValue(info.CompletionDetail), WaitFor: cloneStringSlice(info.WaitFor), BlockingWait: info.BlockingWait,
 		ExecutionState: state, ClientPayload: cloneRawMessage(info.ClientPayload), ClientPayloadRevision: revision,
 		Status:     jobdb.JobStatus(info.Status),
 		Data:       &jobInfoTaskData{err: jobdb.ErrJobNotComplete},
 		SchemaHash: stringValue(info.SchemaHash),
+	}
+	if info.RestartSource != nil {
+		source := fromAPIJobKey(*info.RestartSource)
+		out.RestartSource = &source
 	}
 	out.ExtendedMetadata, out.ExtendedMetadataComplete = extendedMetadataFromAPI(info.ExtendedMetadata, info.ExtendedMetadataComplete)
 	if err := out.ValidateRecord(); err != nil {
@@ -1550,7 +1555,7 @@ func jobSummaryToAPI(summary jobdb.JobSummary) (runtimeapi.JobSummary, error) {
 	if err != nil {
 		return runtimeapi.JobSummary{Cell: summary.Cell, CellId: summary.CellID, CellRepo: summary.CellRepo}, err
 	}
-	out := runtimeapi.JobSummary{Superseded: stringPtrOrNil(summary.Superseded), AppendKey: stringPtrOrNil(summary.AppendKey), RecordKind: summary.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(summary.TerminalFailure), Cell: summary.Cell, CellId: summary.CellID, CellRepo: summary.CellRepo, BlockingWaitSummary: summary.BlockingWaitSummary, BlockingWait: summary.BlockingWait, GoalId: summary.GoalID, OtherGoalIds: nonNilStrings(summary.OtherGoalIDs),
+	out := runtimeapi.JobSummary{Superseded: stringPtrOrNil(summary.Superseded), AppendKey: stringPtrOrNil(summary.AppendKey), RecordKind: summary.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(summary.TerminalFailure), Cell: summary.Cell, CellId: summary.CellID, CellRepo: summary.CellRepo, BlockingWaitSummary: summary.BlockingWaitSummary, BlockingWait: summary.BlockingWait,
 		CompletionStatus:         stringPtrOrNil(summary.CompletionStatus),
 		ExtendedMetadata:         extendedMetadataToAPI(summary.ExtendedMetadata, summary.ExtendedMetadataComplete),
 		ExtendedMetadataComplete: summary.ExtendedMetadataComplete,
@@ -1578,22 +1583,19 @@ func jobSummaryToAPI(summary jobdb.JobSummary) (runtimeapi.JobSummary, error) {
 }
 
 func jobSummaryFromAPI(summary runtimeapi.JobSummary) (jobdb.JobSummary, error) {
-	if summary.GoalId == "" || summary.OtherGoalIds == nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo}, fmt.Errorf("server response missing required goal fields")
-	}
 	revision, err := payloadRevision(summary.ClientPayloadRevision)
 	if err != nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait, GoalID: summary.GoalId, OtherGoalIDs: summary.OtherGoalIds}, err
+		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait}, err
 	}
 	state, err := executionStateFromAPI(summary.ExecutionState)
 	if err != nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait, GoalID: summary.GoalId, OtherGoalIDs: summary.OtherGoalIds}, err
+		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait}, err
 	}
 	metadata, err := metadataAPIToJSON(summary.Metadata)
 	if err != nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait, GoalID: summary.GoalId, OtherGoalIDs: summary.OtherGoalIds}, err
+		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait}, err
 	}
-	out := jobdb.JobSummary{Superseded: stringValue(summary.Superseded), AppendKey: stringValue(summary.AppendKey), RecordKind: summary.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(summary.TerminalFailure), Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWaitSummary: summary.BlockingWaitSummary, BlockingWait: summary.BlockingWait, GoalID: summary.GoalId, OtherGoalIDs: summary.OtherGoalIds,
+	out := jobdb.JobSummary{Superseded: stringValue(summary.Superseded), AppendKey: stringValue(summary.AppendKey), RecordKind: summary.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(summary.TerminalFailure), Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWaitSummary: summary.BlockingWaitSummary, BlockingWait: summary.BlockingWait,
 		CompletionStatus:      stringValue(summary.CompletionStatus),
 		CompletionDetail:      stringValue(summary.CompletionDetail),
 		JobKey:                fromAPIJobKey(summary.JobKey),

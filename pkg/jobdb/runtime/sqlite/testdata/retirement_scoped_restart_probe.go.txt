@@ -1,0 +1,92 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/colony-2/jobdb/pkg/internal/executionmeta"
+	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
+	"github.com/colony-2/jobdb/pkg/workflow"
+)
+
+type echoTask struct{}
+
+func (echoTask) Name() string { return "echo" }
+func (echoTask) Run(_ workflow.TaskContext, input jobdb.TaskData) (jobdb.TaskData, error) {
+	return input, nil
+}
+
+func taskCall(site string) workflow.TaskCall {
+	return workflow.TaskCall{Site: site, TaskType: "echo", ContractVersion: 1, Command: json.RawMessage(`{"operation":"echo"}`)}
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	ctx := celltest.Context(context.Background())
+	runtime, err := sqlite.NewFromConfig(ctx, sqlite.Config{DBPath: os.Args[1], Projects: celltest.UnrestrictedProjects{}})
+	must(err)
+	worker := workflow.ExecutionWorker{JobType: "restart", Execute: func(run workflow.ExecutionContext, input jobdb.JobData) (jobdb.JobData, error) {
+		if _, err := run.DoTask(taskCall("prefix"), func(context.Context) (jobdb.TaskData, error) { return input, nil }); err != nil {
+			return nil, err
+		}
+		value := "old"
+		return run.DoScope("patched", workflow.ScopeOptions{OnRestart: func(raw json.RawMessage) error { return json.Unmarshal(raw, &value) }}, func(scope workflow.ExecutionContext) (jobdb.JobData, error) {
+			call := taskCall("suffix")
+			call.Command, _ = json.Marshal(value)
+			return scope.DoTask(call, func(context.Context) (jobdb.TaskData, error) { return jobdb.NewTaskDataOrPanic(value), nil })
+		})
+	}}
+	source, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{
+		TenantId: "tenant", Cell: "test", CellRepo: "example.test/test", JobType: worker.Name(), JobID: "scoped-source",
+		Data: jobdb.NewTaskDataOrPanic("job"),
+	}})
+	must(err)
+	run, err := workflow.GetJobForRun(ctx, runtime, workflow.GetJobForRunRequest{
+		JobKey: source.JobKey, JobWorker: worker, TaskWorkers: []workflow.TaskWorker{echoTask{}}, WorkerID: "scoped-restart", LeaseDuration: time.Minute,
+	})
+	must(err)
+	outcome, err := run.Run(nil)
+	must(err)
+	if outcome.Status != workflow.JobRunCompleted {
+		panic("source execution did not complete")
+	}
+	chapters, err := runtime.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: source.JobKey})
+	must(err)
+	var target string
+	for _, chapter := range chapters {
+		prefix, err := executionmeta.Decode(chapter.Metadata.Fields["metadata"].Map[executionmeta.Key].String)
+		must(err)
+		for _, raw := range prefix {
+			record, err := jobdb.DecodeExecutionRecord(raw)
+			must(err)
+			if record.Kind == "scope" && strings.Contains(record.ID, `"patched"`) {
+				target = record.ID
+			}
+		}
+	}
+	if target == "" {
+		panic("missing patched scope")
+	}
+	request := jobdb.SubmitRestartJobRequest{RequestID: "scoped-restart-retry", Job: jobdb.SubmitRestartJob{
+		Cell: "test", PriorJobKey: source.JobKey, ExecutionRestart: &jobdb.ExecutionRestart{ScopeID: target, Payload: json.RawMessage(`"new"`)},
+	}}
+	destination, err := runtime.SubmitRestartJob(ctx, request)
+	must(err)
+	must(runtime.Close(ctx))
+	capture, err := json.Marshal(struct {
+		Request     jobdb.SubmitRestartJobRequest
+		Destination jobdb.JobKey
+	}{request, destination.JobKey})
+	must(err)
+	must(os.WriteFile(os.Args[2], capture, 0600))
+}

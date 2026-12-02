@@ -55,8 +55,13 @@ func validateRetainedSchemaForFormat(ctx context.Context, tx *sql.Tx, version in
 			return err
 		}
 	}
-	if version >= currentFormat {
+	if version >= retainedGoalFormat {
 		if _, err = expected.ExecContext(ctx, leaseUpdateSchemaSQL); err != nil {
+			return err
+		}
+	}
+	if version >= retiredGoalFormat {
+		if _, err = expected.ExecContext(ctx, exactPreparationSchema+restartSourceSchema); err != nil {
 			return err
 		}
 	}

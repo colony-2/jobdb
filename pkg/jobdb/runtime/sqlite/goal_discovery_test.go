@@ -2,166 +2,108 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"fmt"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 	"github.com/stretchr/testify/require"
 )
 
-func TestGoalDiscoveryFreshSchemaAndReadOnlyProjection(t *testing.T) {
+func TestExactDependencyDiscoveryRetainedFiltersBeforePagination(t *testing.T) {
 	ctx := celltest.Context(context.Background())
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "cells.db"))
+	runtime, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "discovery.db")})
 	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.ExecContext(ctx, retainedGoalSchemaSQL+"PRAGMA user_version=13;")
-	require.NoError(t, err)
-	at := time.Date(2026, 10, 1, 12, 0, 0, 123456789, time.UTC)
-	g := jobdb.GoalInfo{CellID: "cell-test", Cell: "test", CellRepo: "example.test/test", GoalKey: jobdb.GoalKey{TenantId: "tenant", GoalID: "goal"}, State: jobdb.GoalOpen, Revision: 1, CreatedAt: at, UpdatedAt: at}
-	for _, id := range []string{"producer", "consumer"} {
-		_, err = db.ExecContext(ctx, `INSERT INTO jobdb_jobs(cell_id,cell_name,cell_repo,tenant_id,job_id,goal_id,job_type,route_job_type,initial_payload_digest,available_at_ns,created_at_ns,updated_at_ns,goal_origin) VALUES('cell-test','test','example.test/test','tenant',?,'goal','work','work','',1,?,?,?)`, id, at.UnixNano(), at.UnixNano(), id == "producer")
+	t.Cleanup(func() { require.NoError(t, runtime.Close(ctx)) })
+	submit := func(tenant, cell, id string) jobdb.JobHandle {
+		t.Helper()
+		handle, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: tenant, JobID: id, Cell: cell, CellRepo: "example.test/" + cell, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
 		require.NoError(t, err)
+		return handle
 	}
-	rt := &Runtime{db: db}
-	page, err := rt.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: "tenant", States: []jobdb.GoalState{jobdb.GoalOpen}, CreatedAfter: &at, CreatedBefore: &at})
-	require.NoError(t, err)
-	require.Len(t, page.Goals, 1)
-	require.Equal(t, g, page.Goals[0].GoalInfo)
-	require.EqualValues(t, 2, page.Goals[0].NonTerminalCandidateCount)
-	past := time.Now().Add(-time.Minute)
-	w := jobdb.DependencyWaitInfo{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "consumer"}, WaitID: "expired", State: jobdb.DependencyPending, Deadline: &past, Dependencies: []jobdb.DependencyResolution{{Target: jobdb.DependencyTarget{GoalID: "goal"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencyPending}}}
-	store := goalStore{ctx, db}
-	require.NoError(t, store.SaveWait(w))
-	before, err := store.Wait(jobdb.DependencyWaitKey{JobKey: w.JobKey, WaitID: w.WaitID})
-	require.NoError(t, err)
-	for range 2 {
-		waits, err := rt.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: "tenant", ConsumerJobID: "consumer", States: []jobdb.DependencyState{jobdb.DependencyTimedOut}})
-		require.NoError(t, err)
-		require.Len(t, waits.Waits, 1)
-		require.Equal(t, jobdb.DependencyTimedOut, waits.Waits[0].State)
-		reverse, err := rt.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: "tenant", Target: &w.Dependencies[0].Target})
-		require.NoError(t, err)
-		require.Empty(t, reverse.Waits)
+	producer := submit("tenant", "work", "producer")
+	target := jobdb.DependencyTarget{JobID: producer.JobKey.JobId}
+	store := goalStore{ctx, runtime.db}
+	past := time.Now().UTC().Add(-time.Hour)
+	wait := func(id, waitID string, deadline *time.Time) jobdb.DependencyWaitKey {
+		t.Helper()
+		consumer := submit("tenant", "work", id)
+		key := jobdb.DependencyWaitKey{JobKey: consumer.JobKey, WaitID: waitID}
+		require.NoError(t, store.SaveWait(waitstate.Record{JobKey: key.JobKey, WaitID: key.WaitID, State: jobdb.DependencyPending, Deadline: deadline,
+			Dependencies: []waitstate.Resolution{{Target: target, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencyPending}}}))
+		return key
 	}
-	after, err := store.Wait(jobdb.DependencyWaitKey{JobKey: w.JobKey, WaitID: w.WaitID})
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	var edges int
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM jobdb_dependency_targets").Scan(&edges))
-	require.Equal(t, 1, edges, "read-only inspection must not prune subscriptions")
-	for _, test := range []struct{ query, index string }{
-		{"SELECT goal_id FROM jobdb_jobs WHERE tenant_id='tenant' AND goal_origin=1 AND goal_id>'' ORDER BY goal_id LIMIT 100", "jobdb_jobs_goal_origin_unique"},
-		{"SELECT job_id,wait_id FROM jobdb_dependency_targets WHERE tenant_id='tenant' AND target_kind='goal' AND target_id='goal' ORDER BY job_id,wait_id LIMIT 100", "jobdb_dependency_targets_discovery_idx"},
-	} {
-		rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+test.query)
-		require.NoError(t, err)
-		var plans []string
-		for rows.Next() {
-			var a, b, c int
-			var plan string
-			require.NoError(t, rows.Scan(&a, &b, &c, &plan))
-			plans = append(plans, plan)
+	expired := wait("a-expired", "expired", &past)
+	_ = wait("b-denied", "pending", nil)
+	first := wait("c-visible", "visible", nil)
+	second := wait("d-visible", "visible", nil)
+	readCtx := jobdb.WithJobReadAuthorizer(ctx, func(_ context.Context, key jobdb.JobKey) error {
+		if key.JobId == "b-denied" {
+			return jobdb.ErrCellForbidden
 		}
-		require.NoError(t, rows.Err())
-		require.NoError(t, rows.Close())
-		require.Contains(t, strings.Join(plans, " "), test.index)
-	}
-}
+		return nil
+	})
+	before := compatibilitySnapshot(t, runtime.db)
+	request := jobdb.ListDependencyWaitsRequest{TenantId: "tenant", Target: &target, PageSize: 1}
+	page, err := runtime.ListDependencyWaits(readCtx, request)
+	require.NoError(t, err)
+	require.Len(t, page.Waits, 1)
+	require.Equal(t, first.JobKey, page.Waits[0].JobKey)
+	require.NotEmpty(t, page.NextPageToken)
+	request.PageToken = page.NextPageToken
+	page, err = runtime.ListDependencyWaits(readCtx, request)
+	require.NoError(t, err)
+	require.Len(t, page.Waits, 1)
+	require.Equal(t, second.JobKey, page.Waits[0].JobKey)
+	require.Empty(t, page.NextPageToken)
+	history, err := runtime.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: "tenant", ConsumerJobID: expired.JobKey.JobId, States: []jobdb.DependencyState{jobdb.DependencyTimedOut}})
+	require.NoError(t, err)
+	require.Len(t, history.Waits, 1)
+	require.Equal(t, expired.WaitID, history.Waits[0].WaitID)
+	require.Equal(t, jobdb.DependencyTimedOut, history.Waits[0].State)
+	require.Equal(t, before, compatibilitySnapshot(t, runtime.db))
+	plan := storedQuery(t, runtime.db, `EXPLAIN QUERY PLAN SELECT w.payload FROM jobdb_dependency_targets t JOIN jobdb_dependency_waits w USING(tenant_id,job_id,wait_id) WHERE t.tenant_id='tenant' AND t.target_kind='job' AND t.target_id='producer' ORDER BY t.job_id,t.wait_id LIMIT 2`)
+	require.Contains(t, strings.Join(plan, "\n"), "jobdb_dependency_targets_discovery_idx")
 
-func TestGoalDiscoveryRetainedFiltersBeforePagination(t *testing.T) {
-	ctx := runtimetest.PrimaryGoalContext(context.Background())
-	r, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "discovery.db")})
-	require.NoError(t, err)
-	defer r.Close(ctx)
-	expected := []jobdb.GoalInfo{}
-	for i := range 8 {
-		tenant := "tenant"
-		if i == 7 {
-			tenant = "other"
-		}
-		cell := "work"
-		if i%2 == 1 || i == 4 {
-			cell = "other-work"
-		}
-		typ := "work"
-		if i == 6 {
-			typ = "excluded"
-		}
-		h, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: tenant, JobID: fmt.Sprintf("origin-%d", i), Cell: cell, CellRepo: "example.test/" + cell, JobType: typ, Data: jobdb.NewTaskDataOrPanic(nil), Metadata: json.RawMessage(`{"owner":"matching"}`)}})
+	otherCell := submit("tenant", "other-work", "other-cell")
+	otherTenant := submit("other", "work", "other-tenant")
+	archivedAt := time.Now().UTC().Add(-time.Minute)
+	for _, row := range []struct {
+		handle jobdb.JobHandle
+		id     string
+		hidden bool
+		at     time.Time
+	}{
+		{producer, "retained-visible", false, archivedAt},
+		{producer, "retained-hidden", true, archivedAt},
+		{producer, "retained-old", false, archivedAt.Add(-time.Hour)},
+		{otherCell, "retained-other-cell", false, archivedAt},
+		{otherTenant, "retained-other-tenant", false, archivedAt},
+	} {
+		legacyID := "historical-" + row.id
+		failure := jobdb.GoalFailure{Code: "goal_failed", GoalID: legacyID, Message: row.id, FailedAt: row.at, TerminalJobIDs: []string{}, NonTerminalJobIDs: []string{}}
+		payload, err := json.Marshal(failure)
 		require.NoError(t, err)
-		require.NoError(t, r.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: h.JobKey}))
-		g, err := r.GetGoal(ctx, jobdb.GoalKey{TenantId: tenant, GoalID: h.GoalID})
+		var hiddenAt any
+		if row.hidden {
+			hiddenAt = row.at.UnixNano()
+		}
+		_, err = runtime.db.Exec(`INSERT INTO jobdb_jobs(tenant_id,job_id,goal_id,cell_id,cell_name,cell_repo,job_type,route_job_type,initial_payload_digest,created_at_ns,updated_at_ns,available_at_ns,archived_at_ns,completion_status,completion_detail,record_kind,goal_failure,hidden_at_ns) VALUES(?,?,?,?,?,?,?,'','',?,?,?,?,'failed',?,?,?,?)`, row.handle.JobKey.TenantId, row.id, legacyID, row.handle.CellID, row.handle.Cell, row.handle.CellRepo, jobdb.GoalFailureJobType, row.at.UnixNano(), row.at.UnixNano(), row.at.UnixNano(), row.at.UnixNano(), row.id, jobdb.JobRecordGoalFailure, payload, hiddenAt)
 		require.NoError(t, err)
-		if i%2 == 0 {
-			g, err = r.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: g.GoalKey, Message: "closed"})
-			require.NoError(t, err)
-		}
-		if i%3 == 0 {
-			ids := []string{h.JobKey.JobId}
-			if g.FailureJobID != "" {
-				ids = append(ids, g.FailureJobID)
-			}
-			_, err = r.DeleteJobs(ctx, jobdb.DeleteJobsRequest{TenantID: tenant, JobIDs: ids})
-			require.NoError(t, err)
-		}
-		if i < 6 {
-			expected = append(expected, g)
-		}
 	}
-	sort.Slice(expected, func(i, j int) bool { return expected[i].GoalKey.GoalID < expected[j].GoalKey.GoalID })
-	earliest, latest := expected[0].CreatedAt, expected[0].UpdatedAt
-	for _, g := range expected {
-		if g.CreatedAt.Before(earliest) {
-			earliest = g.CreatedAt
-		}
-		if g.UpdatedAt.After(latest) {
-			latest = g.UpdatedAt
-		}
-	}
-	for _, state := range []jobdb.GoalState{jobdb.GoalOpen, jobdb.GoalFailed} {
-		req := jobdb.ListGoalsRequest{TenantId: "tenant", States: []jobdb.GoalState{state}, Candidate: &jobdb.GoalCandidateFilter{JobTypes: []string{"work"}, MetadataEquals: []jobdb.MetadataPredicate{{Path: []string{"owner"}, Values: []any{"matching"}}}}, CreatedAfter: &earliest, UpdatedBefore: &latest, PageSize: 1}
-		want := []jobdb.GoalInfo{}
-		for _, g := range expected {
-			if g.State == state {
-				want = append(want, g)
-			}
-		}
-		got := []jobdb.GoalInfo{}
-		for {
-			page, err := r.ListGoals(ctx, req)
-			require.NoError(t, err)
-			require.Len(t, page.Goals, 1)
-			g := page.Goals[0]
-			got = append(got, g.GoalInfo)
-			require.Equal(t, int64(0), g.NonTerminalCandidateCount)
-			if state == jobdb.GoalFailed {
-				require.EqualValues(t, 2, g.CandidateCount)
-			} else {
-				require.EqualValues(t, 1, g.CandidateCount)
-			}
-			if page.NextPageToken == "" {
-				break
-			}
-			req.PageToken = page.NextPageToken
-			require.LessOrEqual(t, len(got), len(want), "pagination must advance")
-		}
-		require.Equal(t, want, got, "filters and hidden facts must apply before pagination; exact origin ownership is retained")
-	}
-	// Protected member discovery also preserves the existing cell ownership,
-	// visibility and archive filters before job-list pagination.
 	for _, includeHidden := range []bool{false, true} {
-		req := jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, CellNames: []string{"work"}, JobTypes: []string{jobdb.GoalFailureJobType}, Stores: []jobdb.JobStore{jobdb.JobStoreArchived}, Statuses: []jobdb.JobStatus{jobdb.JobStatusCompleted}, CreatedAfter: &earliest, CreatedBefore: &latest, IncludeHidden: includeHidden, PageSize: 1}
-		count := 0
-		for {
-			page, err := r.ListJobs(ctx, req)
+		request := jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, CellNames: []string{"work"}, JobTypes: []string{jobdb.GoalFailureJobType}, Stores: []jobdb.JobStore{jobdb.JobStoreArchived}, Statuses: []jobdb.JobStatus{jobdb.JobStatusCompleted}, CreatedAfter: &archivedAt, CreatedBefore: &archivedAt, IncludeHidden: includeHidden, PageSize: 1}
+		want := []string{"retained-visible"}
+		if includeHidden {
+			want = append(want, "retained-hidden")
+		}
+		var got []string
+		for range want {
+			page, err := runtime.ListJobs(ctx, request)
 			require.NoError(t, err)
 			require.Len(t, page.Jobs, 1)
 			row := page.Jobs[0]
@@ -169,41 +111,12 @@ func TestGoalDiscoveryRetainedFiltersBeforePagination(t *testing.T) {
 			require.Equal(t, "tenant", row.JobKey.TenantId)
 			require.Equal(t, jobdb.JobRecordGoalFailure, row.RecordKind)
 			require.NotNil(t, row.ArchivedAt)
-			count++
-			if page.NextPageToken == "" {
-				break
-			}
-			req.PageToken = page.NextPageToken
-			require.LessOrEqual(t, count, 2)
+			require.NotNil(t, row.TerminalFailure)
+			require.Equal(t, row.JobKey.JobId, row.TerminalFailure.Message)
+			got = append(got, row.JobKey.JobId)
+			request.PageToken = page.NextPageToken
 		}
-		if includeHidden {
-			require.Equal(t, 2, count)
-		} else {
-			require.Equal(t, 1, count)
-		}
+		require.Empty(t, request.PageToken)
+		require.ElementsMatch(t, want, got)
 	}
-	// Explain the complete production query, including correlated primary member
-	// type/metadata filtering, closure state/time bounds and pagination.
-	req := jobdb.ListGoalsRequest{TenantId: "tenant", States: []jobdb.GoalState{jobdb.GoalFailed}, Candidate: &jobdb.GoalCandidateFilter{JobTypes: []string{"work"}, MetadataEquals: []jobdb.MetadataPredicate{{Path: []string{"owner"}, Values: []any{"matching"}}}}, CreatedAfter: &earliest, UpdatedBefore: &latest}
-	query, args, err := goalDiscoveryQuery(req, "", 10)
-	require.NoError(t, err)
-	rows, err := r.db.Query("EXPLAIN QUERY PLAN "+query, args...)
-	require.NoError(t, err)
-	defer rows.Close()
-	plans := []string{}
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-		plans = append(plans, detail)
-	}
-	require.NoError(t, rows.Err())
-	plan := strings.Join(plans, "\n")
-	t.Log("complete discovery query plan:\n" + plan)
-	require.Contains(t, plan, "jobdb_jobs_goal_origin_unique")
-	require.Contains(t, plan, "jobdb_jobs_goal_closure_unique")
-	require.Contains(t, plan, "jobdb_jobs_goal_idx")
-	require.NotContains(t, plan, "SCAN g")
-	require.NotContains(t, plan, "SCAN j")
-	require.NotContains(t, strings.ToLower(query), "chapter")
 }

@@ -65,6 +65,7 @@ type ArtifactUpload struct
 func AsDuration func(t time.Duration) *Duration
 func AssignArtifactKey func(art Artifact, key ArtifactKey)
 func AuthorizeCell func(ctx context.Context, tenant string, id string, permission string) error
+func AuthorizeDependencyRead func(ctx context.Context, key JobKey) error
 func AuthorizeJobCancellation func(ctx context.Context, key JobKey) error
 func AuthorizeJobRead func(ctx context.Context, key JobKey) error
 func AuthorizePrimaryGoalSelection func(ctx context.Context, goal GoalKey, target ResolvedCell) error
@@ -223,16 +224,10 @@ method ConfigurationLimits.WithDefaults func() ConfigurationLimits
 type ConfigurationSnapshot struct
   field Revision string `json:"revision"`
   field Values map[string]encoding/json.RawMessage `json:"values"`
-type ConsumerGoalRuntime interface
-  method FailGoal func(context.Context, FailGoalRequest) (GoalInfo, error)
-  method GetDependencyWait func(context.Context, DependencyWaitKey) (DependencyWaitInfo, error)
-  method GetGoal func(context.Context, GoalKey) (GoalInfo, error)
-  method ListDependencyWaits func(context.Context, ListDependencyWaitsRequest) (ListDependencyWaitsResponse, error)
-  method ListGoals func(context.Context, ListGoalsRequest) (ListGoalsResponse, error)
 type ConsumerRuntime interface
   embedded LeaseEventReader
   embedded CellRuntime
-  embedded ConsumerGoalRuntime
+  embedded DependencyWaitReader
   method CancelJob func(ctx context.Context, req CancelJobRequest) error
   method ClearCrashConcern func(ctx context.Context, req ClearCrashConcernRequest) error
   method CompleteTaskIfWaiting func(ctx context.Context, req CompleteTaskIfWaitingRequest) error
@@ -323,14 +318,24 @@ type Dependency struct
   field Condition JobPrereqCondition `json:"condition"`
 const DependencyCancelled DependencyState = "CANCELLED"
 const DependencyFailed DependencyState = "FAILED"
+type DependencyFailedError struct
+  field Failure DependencyFailure
+method DependencyFailedError.Error func() string
+method DependencyFailedError.NonRetryable func() bool
+method DependencyFailedError.Unwrap func() error
+type DependencyFailure struct
+  field Code string `json:"code"`
+  field JobID string `json:"jobId"`
+  field Message string `json:"message"`
+func DependencyFailureFromAppError func(payload AppErrorPayload) (error, bool)
 const DependencyPending DependencyState = "PENDING"
 type DependencyResolution struct
-  field Target DependencyTarget `json:"target"`
+  field Target ExactDependencyTarget `json:"target"`
   field Condition JobPrereqCondition `json:"condition"`
   field State DependencyState `json:"state"`
   field SatisfiedByJobID string `json:"satisfiedByJobId,omitempty"`
   field BlockedReason string `json:"blockedReason,omitempty"`
-  field Failure *GoalFailure `json:"failure,omitempty"`
+  field Failure *DependencyFailure `json:"failure,omitempty"`
 const DependencySatisfied DependencyState = "SATISFIED"
 type DependencyState string
 type DependencyTarget struct
@@ -348,11 +353,14 @@ type DependencyWaitInfo struct
   field Deadline *time.Time `json:"deadline,omitempty"`
   field Dependencies []DependencyResolution `json:"dependencies"`
   field FailedDependencyIndex *int `json:"failedDependencyIndex,omitempty"`
-  field Failure *GoalFailure `json:"failure,omitempty"`
+  field Failure *DependencyFailure `json:"failure,omitempty"`
 method DependencyWaitInfo.Err func() error
 type DependencyWaitKey struct
   field JobKey JobKey `json:"jobKey"`
   field WaitID string `json:"waitId"`
+type DependencyWaitReader interface
+  method GetDependencyWait func(context.Context, DependencyWaitKey) (DependencyWaitInfo, error)
+  method ListDependencyWaits func(context.Context, ListDependencyWaitsRequest) (ListDependencyWaitsResponse, error)
 type DependencyWaitSummary struct
   field WaitID string `json:"waitId"`
   field Deadline *time.Time `json:"deadline,omitempty"`
@@ -449,6 +457,8 @@ var ErrSecretResolutionFailed error
 var ErrSecretsUnavailable error
 var ErrSubmissionReceiptUnavailable error
 var ErrWorkflowNotDeterministic error
+type ExactDependencyTarget struct
+  field JobID string `json:"jobId"`
 type ExecutionArtifact struct
   field Key *ArtifactKey `json:"key,omitempty"`
   field Name string `json:"name"`
@@ -673,7 +683,6 @@ type GoalKey struct
   field GoalID string `json:"goalId"`
 method GoalKey.Validate func() error
 const GoalOpen GoalState = "OPEN"
-type GoalRuntime = ConsumerGoalRuntime
 type GoalState string
 const GoalSucceeded GoalState = "SUCCEEDED"
 type GoalSummary struct
@@ -737,20 +746,14 @@ type JobFailedError struct
 method JobFailedError.Error func() string
 method JobFailedError.Is func(target error) bool
 method JobFailedError.Unwrap func() error
-type JobGoalCapabilities struct
-  field ImmutableMembership bool `json:"immutableMembership"`
-  field AtomicAdmission bool `json:"atomicAdmission"`
-  field TerminalFailureRecords bool `json:"terminalFailureRecords"`
-type JobGoalCapability interface
-  method JobGoalCapabilities func() JobGoalCapabilities
 type JobHandle struct
   field SupersedeOutcome *SupersedeOutcome `json:"supersedeOutcome,omitempty"`
   field Cell string
   field CellID string
   field CellRepo string
-  field GoalID string
   field JobKey JobKey
 type JobInfo struct
+  field RestartSource *JobKey `json:"restartSource,omitempty"`
   field Superseded string `json:"superseded,omitempty"`
   field ExtendedMetadata map[string]JobMetadataEntry `json:"extendedMetadata,omitempty"`
   field ExtendedMetadataComplete bool `json:"-"`
@@ -765,8 +768,6 @@ type JobInfo struct
   field CompletionDetail string
   field WaitFor []string
   field BlockingWait *DependencyWaitInfo
-  field GoalID string
-  field OtherGoalIDs []string
   field ClientPayload encoding/json.RawMessage
   field ClientPayloadRevision int64
   field ExecutionState ExecutionState
@@ -824,8 +825,6 @@ type JobRunSummary struct
   field CellRepo string
   field RecordKind JobRecordKind
   field TerminalFailure *GoalFailure
-  field GoalID string
-  field OtherGoalIDs []string
   field BlockingWait *DependencyWaitInfo
   field JobKey JobKey
   field JobType string
@@ -896,8 +895,6 @@ type JobSummary struct
   field CellRepo string
   field BlockingWaitSummary *DependencyWaitSummary
   field BlockingWait *DependencyWaitInfo
-  field GoalID string
-  field OtherGoalIDs []string
   field JobKey JobKey
   field Status JobStatus
   field CompletionStatus string
@@ -939,7 +936,6 @@ type LeaseEvent struct
   field Cell string `json:"cell"`
   field CellID string `json:"cellId"`
   field CellRepo string `json:"cellRepo"`
-  field GoalID string `json:"goalId"`
   field JobType string `json:"jobType"`
   field Route Route `json:"route"`
   field LeaseID string `json:"leaseId"`
@@ -962,7 +958,6 @@ type LeaseValidity struct
   field ExecutionState ExecutionState
   field ClientPayloadRevision int64
   field Cell ResolvedCell
-  field GoalID string
   field ExpiresAt time.Time
   field Route Route
 type ListCellsRequest struct
@@ -1116,8 +1111,6 @@ type PollWorkRequest struct
   field LeaseDuration time.Duration
   field MetadataEquals []MetadataPredicate
 type PrimaryGoalSelectionAuthorizer func(context.Context, GoalKey, ResolvedCell) error
-type PrimaryGoalSelectionCapability interface
-  method SupportsPrimaryGoalSelection func() bool
 type Project struct
   field ID string `json:"id"`
   field Name string `json:"name"`
@@ -1200,7 +1193,7 @@ type ResolvedCell struct
   field Cell string `json:"cell"`
   field CellID string `json:"cellId"`
   field CellRepo string `json:"cellRepo"`
-method ResolvedCell.Handle func(key JobKey, goal string) JobHandle
+method ResolvedCell.Handle func(key JobKey) JobHandle
 type ResourceBackoffCapability struct
   field ProtocolVersion int `json:"protocolVersion"`
   field DurabilityVersion int `json:"durabilityVersion"`
@@ -1619,17 +1612,13 @@ func RunCellRestoreConformance func(test *testing.T, fixture CellRestoreFixture)
 func RunClientPayloadConformance func(t *testing.T, harnesses ...Harness)
 func RunCompactListConformance func(t *testing.T, harnesses ...Harness)
 func RunConfigurationConformance func(t *testing.T, rt github.com/colony-2/jobdb/pkg/jobdb.ConsumerRuntime)
-func RunGoalAdmissionConformance func(t *testing.T, r github.com/colony-2/jobdb/pkg/jobdb.WorkflowRuntime)
 func RunLeaseEventConformance func(t *testing.T, harnesses ...Harness)
 func RunParentIdentityConformance func(t *testing.T, harnesses ...Harness)
-func RunPrimaryGoalSelectionBoundaries func(t *testing.T, r github.com/colony-2/jobdb/pkg/jobdb.ConsumerRuntime)
-func RunPrimaryGoalSelectionConformance func(t *testing.T, r github.com/colony-2/jobdb/pkg/jobdb.ConsumerRuntime)
 func RunResourceBackoffConformance func(t *testing.T, h ResourceBackoffHarness)
 func RunRouteConformance func(t *testing.T, harnesses ...Harness)
 func RunStartOrAppendConformance func(t *testing.T, harnesses ...Harness)
 func RunSubmissionAvailabilityConformance func(t *testing.T, harnesses ...Harness)
 func RunSubmissionAvailabilityWithSubmit func(t *testing.T, rt github.com/colony-2/jobdb/pkg/jobdb.ConsumerRuntime, submit func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.SubmitJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error), parentID string)
-func RunTerminalFailureConformance func(t *testing.T, r github.com/colony-2/jobdb/pkg/jobdb.WorkflowRuntime)
 func RunWorkflowRuntimeConformance func(t *testing.T, harnesses ...Harness)
 const SequenceJobName untyped string = "seq"
 func WaitForEngineStatus func(t testing.TB, ctx context.Context, engine github.com/colony-2/jobdb/pkg/workflow.Engine, jobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, want github.com/colony-2/jobdb/pkg/jobdb.JobStatus)
@@ -1739,10 +1728,7 @@ type Config struct
 type CreateJobRequest struct
   field AppendKey string
   field AppendGeneration int64
-  field SelectedGoalID string
   field Cell github.com/colony-2/jobdb/pkg/jobdb.ResolvedCell
-  field GoalID string
-  field ShareGoal bool
   field Dependencies []github.com/colony-2/jobdb/pkg/jobdb.Dependency
   field ClientPayload encoding/json.RawMessage
   field ClientPayloadRevision int64
@@ -1750,6 +1736,7 @@ type CreateJobRequest struct
   field JobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey
   field JobType string
   field ParentJobID string
+  field RestartSource *github.com/colony-2/jobdb/pkg/jobdb.JobKey `json:",omitempty"`
   field RunPolicy github.com/colony-2/jobdb/pkg/jobdb.RunPolicy
   field AppMetadata encoding/json.RawMessage
   field SchemaHash string
@@ -1777,10 +1764,6 @@ type EncodedChapter struct
   field ArtifactUploads []github.com/colony-2/jobdb/pkg/jobdb.ArtifactUpload
   field Artifacts []github.com/colony-2/jobdb/pkg/jobdb.StoredArtifact
 func ExecutionCompletion func(ctx context.Context, r executionHistoryReader, req github.com/colony-2/jobdb/pkg/jobdb.CompleteTaskIfWaitingRequest, inputOrdinal int64) (*github.com/colony-2/jobdb/pkg/jobdb.ExecutionRecord, error)
-type GoalScheduler interface
-  embedded github.com/colony-2/jobdb/pkg/jobdb.ConsumerGoalRuntime
-  method DiscardJobPreparation func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.JobKey) error
-  method PrepareJob func(context.Context, JobPreparation) (PreparedJob, error)
 type HandoffIntent = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffIntent
 type HandoffReceipt = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffReceipt
 func IsAppendWorker func(worker string) bool
@@ -1793,6 +1776,9 @@ type JobLeaseRequest struct
   field LeaseDuration time.Duration
   field Now time.Time
 type JobPreparation = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.Preparation
+type JobPreparationStore interface
+  method DiscardJobPreparation func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.JobKey) error
+  method PrepareJob func(context.Context, JobPreparation) (PreparedJob, error)
 type LeaseIdentity struct
   field JobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey
   field LeaseID string
@@ -1807,7 +1793,6 @@ type LeaseSnapshot struct
   field ResourceBackoff *github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffCapability
   field ResourceResume *github.com/colony-2/jobdb/pkg/jobdb.ResourceResume
   field Cell github.com/colony-2/jobdb/pkg/jobdb.ResolvedCell
-  field GoalID string
   field Identity LeaseIdentity
   field JobType string
   field RouteJobType string
@@ -1827,7 +1812,6 @@ type ListJobSchemasResponse struct
 type ListJobsRequest struct
   field AppendKeys []string
   field CellNames []string
-  field GoalIDs []string
   field IncludeHidden bool
   field TenantIds []string
   field Statuses []github.com/colony-2/jobdb/pkg/jobdb.JobStatus
@@ -1901,21 +1885,17 @@ method Runtime.CompleteTaskIfWaiting func(ctx context.Context, req github.com/co
 method Runtime.CreateCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CreateCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.CreateCellWithLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.CreateCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.DeleteJobs func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.DeleteJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.DeleteJobsResponse, error)
-method Runtime.FailGoal func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.FailGoalRequest) (github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, error)
 method Runtime.GetCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.GetChapter func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ChapterRef) (result github.com/colony-2/jobdb/pkg/jobdb.Chapter, failure error)
 method Runtime.GetConfiguration func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetConfigurationRequest) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetDependencyWait func(ctx context.Context, k github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitKey) (github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo, error)
-method Runtime.GetGoal func(ctx context.Context, k github.com/colony-2/jobdb/pkg/jobdb.GoalKey) (github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, error)
 method Runtime.GetJob func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey) (github.com/colony-2/jobdb/pkg/jobdb.JobInfo, error)
 method Runtime.GetJobLease func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetJobLeaseRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionLease, error)
-method Runtime.JobGoalCapabilities func() github.com/colony-2/jobdb/pkg/jobdb.JobGoalCapabilities
 method Runtime.KeepAliveLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, duration time.Duration) error
 method Runtime.KeepAliveLeaseByIDWithExpiry func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, duration time.Duration) (time.Time, error)
 method Runtime.ListCells func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ListCellsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListCellsResponse, error)
 method Runtime.ListChapters func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListChaptersRequest) (result []github.com/colony-2/jobdb/pkg/jobdb.Chapter, failure error)
 method Runtime.ListDependencyWaits func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsResponse, error)
-method Runtime.ListGoals func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListGoalsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListGoalsResponse, error)
 method Runtime.ListJobs func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobsResponse, error)
 method Runtime.ListLeaseEvents func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsResponse, error)
 method Runtime.LookupCellWithLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, name string) (github.com/colony-2/jobdb/pkg/jobdb.ResolvedCell, error)
@@ -1939,14 +1919,14 @@ method Runtime.SubmitJobWithLeaseByID func(ctx context.Context, parent github.co
 method Runtime.SubmitRestartJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitRestartJobWithLeaseByID func(ctx context.Context, parent github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SupportsJobSupersession func() bool
-method Runtime.SupportsPrimaryGoalSelection func() bool
 method Runtime.UpdateCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.UpdateCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.ValidateExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string) (github.com/colony-2/jobdb/pkg/jobdb.LeaseValidity, error)
 type Scheduler interface
   embedded AppendScheduler
   embedded github.com/colony-2/jobdb/pkg/jobdb.LeaseEventReader
   embedded github.com/colony-2/jobdb/pkg/jobdb.CellRuntime
-  embedded GoalScheduler
+  embedded github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitReader
+  embedded JobPreparationStore
   method AcquireJobLease func(ctx context.Context, req JobLeaseRequest) (*LeaseSnapshot, error)
   method AcquireWork func(ctx context.Context, req WorkRequest) ([]LeaseSnapshot, error)
   method CancelJob func(ctx context.Context, req CancelJobMutation) (StoredJob, error)
@@ -1986,11 +1966,10 @@ type StoredJob struct
   field AppendGeneration int64
   field RecordKind github.com/colony-2/jobdb/pkg/jobdb.JobRecordKind
   field TerminalFailure *github.com/colony-2/jobdb/pkg/jobdb.GoalFailure
+  field RestartSource *github.com/colony-2/jobdb/pkg/jobdb.JobKey
   field Cell github.com/colony-2/jobdb/pkg/jobdb.ResolvedCell
   field BlockingWaitSummary *github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitSummary
   field BlockingWait *github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo
-  field GoalID string
-  field OtherGoalIDs []string
   field JobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey
   field Store github.com/colony-2/jobdb/pkg/jobdb.JobStore
   field JobType string
@@ -2668,15 +2647,12 @@ method Runtime.CreateProject func(ctx context.Context, q github.com/colony-2/job
 method Runtime.DeleteJobs func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.DeleteJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.DeleteJobsResponse, error)
 method Runtime.DeleteProject func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.DeleteProjectRequest) error
 method Runtime.EditJobMetadata func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, edit github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEdit) (github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEntry, error)
-method Runtime.FailGoal func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.FailGoalRequest) (github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, error)
 method Runtime.GetCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.GetCellConfiguration func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetChapter func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ChapterRef) (github.com/colony-2/jobdb/pkg/jobdb.Chapter, error)
 method Runtime.GetConfiguration func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetConfigurationRequest) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetDependencyWait func(ctx context.Context, k github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitKey) (github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo, error)
-method Runtime.GetGoal func(ctx context.Context, k github.com/colony-2/jobdb/pkg/jobdb.GoalKey) (github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, error)
 method Runtime.GetJob func(ctx context.Context, jobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey) (github.com/colony-2/jobdb/pkg/jobdb.JobInfo, error)
-method Runtime.GetJobGoalCapabilities func(ctx context.Context) (github.com/colony-2/jobdb/pkg/jobdb.JobGoalCapabilities, error)
 method Runtime.GetJobLease func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetJobLeaseRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionLease, error)
 method Runtime.GetJobSchema func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobSchemaKey) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
 method Runtime.GetProject func(ctx context.Context, id string) (github.com/colony-2/jobdb/pkg/jobdb.Project, error)
@@ -2685,7 +2661,6 @@ method Runtime.ImportLease func(ctx context.Context, capability LeaseCapability)
 method Runtime.ListCells func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ListCellsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListCellsResponse, error)
 method Runtime.ListChapters func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListChaptersRequest) ([]github.com/colony-2/jobdb/pkg/jobdb.Chapter, error)
 method Runtime.ListDependencyWaits func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsResponse, error)
-method Runtime.ListGoals func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListGoalsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListGoalsResponse, error)
 method Runtime.ListJobSchemas func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobSchemasRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobSchemasResponse, error)
 method Runtime.ListJobs func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobsResponse, error)
 method Runtime.ListLeaseEvents func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsResponse, error)
@@ -2713,6 +2688,7 @@ func WithConfigurationLimits func(limits github.com/colony-2/jobdb/pkg/jobdb.Con
 
 package github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite
 func CheckGoalMigration func(ctx context.Context, path string) (report GoalMigrationReport, err error)
+func CheckGoalRetirement func(ctx context.Context, path string) (GoalMigrationReport, error)
 type Config struct
   field Projects github.com/colony-2/jobdb/pkg/jobdb.ProjectControl
   field MaxChapterApplicationPayloadBytes int64
@@ -2797,6 +2773,14 @@ type ProjectTableInventory struct
   field Schema string `json:"schema"`
   field Rows int `json:"rows"`
   field Digest string `json:"digest"`
+func RetireGoals func(ctx context.Context, path string, opts RetirementOptions) (RetirementReport, error)
+type RetirementOptions struct
+  field Backup string
+  field WritersStopped bool
+type RetirementReport struct
+  embedded GoalMigrationReport GoalMigrationReport
+  field CommittedFormat int `json:"committedFormat,omitempty"`
+  field PinnedStage *GoalMigrationReport `json:"pinnedStage,omitempty"`
 type Runtime struct
   embedded ProjectCatalog github.com/colony-2/jobdb/pkg/jobdb.ProjectCatalog
   embedded Service *github.com/colony-2/jobdb/pkg/jobdb/configuration.Service
@@ -2815,23 +2799,19 @@ method Runtime.DeleteJobs func(ctx context.Context, req github.com/colony-2/jobd
 method Runtime.DiscardJobPreparation func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey) error
 method Runtime.EditJobMetadata func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, edit github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEdit) (github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEntry, error)
 method Runtime.EditJobMetadataWithVerifiedLease func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, edit github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEdit) (github.com/colony-2/jobdb/pkg/jobdb.JobMetadataEntry, error)
-method Runtime.FailGoal func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.FailGoalRequest) (out github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, err error)
 method Runtime.GetCell func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
 method Runtime.GetCellConfiguration func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetChapter func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ChapterRef) (result github.com/colony-2/jobdb/pkg/jobdb.Chapter, failure error)
 method Runtime.GetConfiguration func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetConfigurationRequest) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetDependencyWait func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitKey) (github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo, error)
-method Runtime.GetGoal func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.GoalKey) (github.com/colony-2/jobdb/pkg/jobdb.GoalInfo, error)
 method Runtime.GetJob func(ctx context.Context, jobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey) (github.com/colony-2/jobdb/pkg/jobdb.JobInfo, error)
 method Runtime.GetJobLease func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetJobLeaseRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionLease, error)
 method Runtime.GetJobSchema func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobSchemaKey) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
-method Runtime.JobGoalCapabilities func() github.com/colony-2/jobdb/pkg/jobdb.JobGoalCapabilities
 method Runtime.KeepAliveLeaseByID func(ctx context.Context, jobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, leaseDuration time.Duration) error
 method Runtime.KeepAliveLeaseByIDWithExpiry func(ctx context.Context, jobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, leaseDuration time.Duration) (time.Time, error)
 method Runtime.ListCells func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListCellsRequest) (out github.com/colony-2/jobdb/pkg/jobdb.ListCellsResponse, err error)
 method Runtime.ListChapters func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListChaptersRequest) (result []github.com/colony-2/jobdb/pkg/jobdb.Chapter, failure error)
 method Runtime.ListDependencyWaits func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsResponse, error)
-method Runtime.ListGoals func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListGoalsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListGoalsResponse, error)
 method Runtime.ListJobSchemas func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobSchemasRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobSchemasResponse, error)
 method Runtime.ListJobs func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobsResponse, error)
 method Runtime.ListLeaseEvents func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsResponse, error)
@@ -2862,7 +2842,6 @@ method Runtime.SubmitJobWithLeaseByID func(ctx context.Context, parentJobKey git
 method Runtime.SubmitRestartJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SubmitRestartJobWithLeaseByID func(ctx context.Context, parentJobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SupportsJobSupersession func() bool
-method Runtime.SupportsPrimaryGoalSelection func() bool
 method Runtime.UpdateCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.UpdateCellRequest) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
 method Runtime.ValidateExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string) (github.com/colony-2/jobdb/pkg/jobdb.LeaseValidity, error)
 func StartEmbeddedRuntime func(ctx context.Context, opts ...Option) (*EmbeddedRuntime, error)

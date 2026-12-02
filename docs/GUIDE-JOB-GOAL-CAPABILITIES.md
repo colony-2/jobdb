@@ -1,5 +1,8 @@
 # Discover job-goal guarantees
 
+> Historical reference for pre-retirement runtimes. The capabilities and their
+> discovery endpoint have been removed. See [goal retirement](MIGRATION-Retire-Job-Goals.md).
+
 Clients that need immutable membership, one active attempt per goal, or an
 inspectable permanent failure must discover those guarantees separately from
 creation-time primary-goal selection. `SupportsPrimaryGoalSelection` describes

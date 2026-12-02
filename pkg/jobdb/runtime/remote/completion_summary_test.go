@@ -12,7 +12,7 @@ import (
 func TestCompletionSummaryWireCompatibility(t *testing.T) {
 	for _, status := range []string{"", "success", "failed_app", "failed_system", "failed_timeout", "cancelled", "future_category"} {
 		t.Run(status, func(t *testing.T) {
-			want := jobdb.JobSummary{GoalID: "goal", OtherGoalIDs: []string{}, JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "job", Status: jobdb.JobStatusCompleted, CompletionStatus: status}
+			want := jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "job", Status: jobdb.JobStatusCompleted, CompletionStatus: status}
 			if status != "" && status != "success" {
 				want.CompletionDetail = "exact detail\nwith unicode: \u2603"
 			}
@@ -44,13 +44,14 @@ func TestCompletionSummaryWireCompatibility(t *testing.T) {
 }
 
 func TestCompactListWireKeepsRequiredCompatibilityFields(t *testing.T) {
-	wire, err := jobSummaryToAPI(jobdb.JobSummary{GoalID: "goal", JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, Status: jobdb.JobStatusReady, JobType: "work", BlockingWaitSummary: &jobdb.DependencyWaitSummary{WaitID: "wait"}})
+	wire, err := jobSummaryToAPI(jobdb.JobSummary{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, Status: jobdb.JobStatusReady, JobType: "work", BlockingWaitSummary: &jobdb.DependencyWaitSummary{WaitID: "wait"}})
 	require.NoError(t, err)
 	raw, err := json.Marshal(wire)
 	require.NoError(t, err)
 	var properties map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &properties))
-	require.JSONEq(t, `[]`, string(properties["otherGoalIds"]))
+	require.NotContains(t, properties, "otherGoalIds")
+	require.NotContains(t, properties, "goalId")
 	require.JSONEq(t, `[]`, string(properties["waitFor"]))
 	require.JSONEq(t, `{}`, string(properties["executionState"]))
 	require.JSONEq(t, `{"waitId":"wait"}`, string(properties["blockingWaitSummary"]))

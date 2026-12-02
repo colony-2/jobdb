@@ -221,15 +221,8 @@ func newRuntimeServer(runtime jobdb.ConsumerRuntime, tokens *leaseTokenSigner) (
 			p, _ := runtime.(jobdb.ProjectExistence)
 			w = &projectExistenceWriter{ResponseWriter: w, ctx: r.Context(), projects: p, id: id}
 		}
-		if r.URL.EscapedPath() == "/v1/capabilities/job-goals" {
+		if r.URL.EscapedPath() == jobSupersessionCapabilityPath {
 			w.Header().Set("Cache-Control", "no-store")
-		}
-		if isPrimaryGoalSelectionPath(r.URL.EscapedPath()) {
-			w.Header().Set("Cache-Control", "no-store")
-			if r.Header.Get("X-JobDB-Lease-Token") != "" || isDelegationToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
-				writeGoalError(w, jobdb.ErrPrimaryGoalSelectionUnsupported)
-				return
-			}
 		}
 		if isLeaseEventsPath(r.URL.EscapedPath()) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -582,9 +575,6 @@ func (s *proxyServer) SubmitRestartJob(ctx context.Context, request runtimeapi.S
 	if err != nil {
 		return nil, badRequest(err.Error())
 	}
-	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
-		return nil, jobdb.ErrJobGoalSemanticsUnsupported
-	}
 	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
 		return nil, err
 	}
@@ -602,9 +592,6 @@ func (s *proxyServer) PutRestartJob(ctx context.Context, request runtimeapi.PutR
 	req, err := submitRestartJobRequestFromAPI(*request.Body, request.TenantId, request.JobId)
 	if err != nil {
 		return nil, badRequest(err.Error())
-	}
-	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
-		return nil, jobdb.ErrJobGoalSemanticsUnsupported
 	}
 	if err := requireSupersession(s.runtime, req.Job.Supersede); err != nil {
 		return nil, err
@@ -1055,9 +1042,6 @@ func (s *proxyServer) SubmitRestartJobWithLease(ctx context.Context, request run
 		return nil, jobdb.ErrLeasePermissionDenied
 	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
-	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
-		return nil, jobdb.ErrJobGoalSemanticsUnsupported
-	}
 	handle, err := ops.SubmitRestartJobWithLeaseByID(ctx, jobKey, request.LeaseId, claims.WorkerID, req)
 	if err != nil {
 		return nil, err
@@ -1086,9 +1070,6 @@ func (s *proxyServer) PutRestartJobWithLease(ctx context.Context, request runtim
 		return nil, jobdb.ErrLeasePermissionDenied
 	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
-	if req.Job.ShareGoal && !supportsGoalPublication(s.runtime, false) {
-		return nil, jobdb.ErrJobGoalSemanticsUnsupported
-	}
 	handle, err := ops.SubmitRestartJobWithLeaseByID(ctx, jobKey, request.LeaseId, claims.WorkerID, req)
 	if err != nil {
 		return nil, err

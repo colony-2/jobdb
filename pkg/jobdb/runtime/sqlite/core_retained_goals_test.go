@@ -13,17 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func (s *coreEventScheduler) JobGoalCapabilities() jobdb.JobGoalCapabilities {
-	return s.r.JobGoalCapabilities()
-}
-
-func TestRetainedCoreGoalScheduler(t *testing.T) {
+func TestCoreSchedulerExactReads(t *testing.T) {
 	ctx := celltest.Context(context.Background())
 	storage, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "goals.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, storage.Close(ctx)) })
-	scheduler := &coreEventScheduler{r: storage, CellRuntime: storage, GoalScheduler: storage}
-	for _, typ := range []reflect.Type{reflect.TypeFor[runtimecore.GoalScheduler](), reflect.TypeFor[runtimecore.Scheduler](), reflect.TypeOf(scheduler)} {
+	scheduler := &coreEventScheduler{r: storage, CellRuntime: storage, DependencyWaitReader: storage, JobPreparationStore: storage}
+	for _, typ := range []reflect.Type{reflect.TypeFor[jobdb.DependencyWaitReader](), reflect.TypeFor[runtimecore.Scheduler](), reflect.TypeOf(scheduler)} {
 		_, found := typ.MethodByName("AddGoalCandidate")
 		require.False(t, found, typ.String())
 	}
@@ -38,10 +34,7 @@ func TestRetainedCoreGoalScheduler(t *testing.T) {
 		require.NoError(t, err)
 		return h
 	}
-	a, b := submit("a"), submit("b")
-	goal := jobdb.GoalKey{TenantId: "tenant", GoalID: a.GoalID}
-	before, err := view.GetGoal(ctx, goal)
-	require.NoError(t, err)
+	b := submit("b")
 	// Retained scheduler operations still reach real storage and core leases.
 	lease, err := view.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: b.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "work"}}, LeaseDuration: time.Minute})
 	require.NoError(t, err)
@@ -51,13 +44,6 @@ func TestRetainedCoreGoalScheduler(t *testing.T) {
 	events, err := view.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant", JobIDs: []string{"b"}})
 	require.NoError(t, err)
 	require.Len(t, events.Events, 2)
-	matched, err := view.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant", GoalIDs: []string{a.GoalID}, JobIDs: []string{"b"}})
-	require.NoError(t, err)
-	require.Empty(t, matched.Events, "another goal cannot acquire this job's events")
-	after, err := view.GetGoal(ctx, goal)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	closed, err := view.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: goal, Message: " \tstop 雪\n"})
-	require.NoError(t, err)
-	require.Equal(t, jobdb.GoalFailed, closed.State)
+	_, err = view.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant", GoalIDs: []string{"retired"}, JobIDs: []string{"b"}})
+	require.ErrorIs(t, err, jobdb.ErrJobGoalSemanticsUnsupported)
 }

@@ -593,12 +593,13 @@ func TestDelegatedSubmissionAvailabilityRejection(t *testing.T) {
 	producer := goalSubmit(t, f.client, "producer")
 	bad := time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC)
 	req := jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "test", CellRepo: "example.test/test", JobID: "consumer", JobType: "child", AvailableAt: &bad, Data: jobdb.NewTaskDataOrPanic(nil), Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: producer.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}}}
-	before, err := f.client.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: "tenant"})
+	waits := jobdb.ListDependencyWaitsRequest{TenantId: "tenant", Target: &req.Job.Dependencies[0].Target}
+	before, err := f.client.ListDependencyWaits(ctx, waits)
 	require.NoError(t, err)
 	_, err = delegated.SubmitJob(ctx, req)
 	require.True(t, jobdb.IsExecutionInfrastructureError(err))
 	assertRemoteAvailabilityAbsent(t, f.client, req.Job.JobID)
-	after, err := f.client.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: "tenant"})
+	after, err := f.client.ListDependencyWaits(ctx, waits)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	req.Job.JobType = "forbidden"
@@ -611,7 +612,7 @@ func TestDelegatedSubmissionAvailabilityRejection(t *testing.T) {
 	assertRemoteAvailabilityAbsent(t, f.client, "forbidden")
 	// Selected-goal submission is deliberately unsupported on lease routes.
 	req.Job.JobID = "consumer"
-	req.Job.GoalID = producer.GoalID
+	req.Job.GoalID = "obsolete"
 	_, err = delegated.SubmitJob(ctx, req)
 	require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
 	assertRemoteAvailabilityAbsent(t, f.client, "consumer")

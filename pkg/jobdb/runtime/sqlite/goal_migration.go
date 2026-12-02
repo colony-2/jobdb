@@ -78,40 +78,7 @@ func migrateGoals(ctx context.Context, path string, hook func(string) error) (re
 	if report.Verdict == "CURRENT" {
 		return report, nil
 	}
-	switch report.SourceFormat {
-	case 11, 12:
-		input, loadErr := loadGoalMigrationInput(ctx, tx, &report)
-		if loadErr != nil {
-			return report, loadErr
-		}
-		if err = checkpoint("inspected"); err != nil {
-			return report, err
-		}
-		if err = convertRetainedJobs(ctx, tx, input, &report, checkpoint); err != nil {
-			return report, err
-		}
-		if err = checkpoint("verified"); err != nil {
-			return report, err
-		}
-	case 13, 14:
-	default:
-		return report, fmt.Errorf("SQLite migration requires a supported legacy format (11–14)")
-	}
-	if report.SourceFormat <= 13 {
-		if err = convertResourceSchema(ctx, tx); err != nil {
-			return report, err
-		}
-	}
-	if err = addLeaseUpdateSchema(ctx, tx); err != nil {
-		return report, err
-	}
-	if err = checkpoint("lease_update_added"); err != nil {
-		return report, err
-	}
-	if err = markCurrentFormat(ctx, tx); err != nil {
-		return report, err
-	}
-	if err = checkpoint("marked"); err != nil {
+	if err = convertToRetainedGoalFormat(ctx, tx, &report, checkpoint); err != nil {
 		return report, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -119,6 +86,43 @@ func migrateGoals(ctx context.Context, path string, hook func(string) error) (re
 	}
 	report.Verdict = "MIGRATED"
 	return report, nil
+}
+
+func convertToRetainedGoalFormat(ctx context.Context, tx *sql.Tx, report *GoalMigrationReport, checkpoint func(string) error) (err error) {
+	switch report.SourceFormat {
+	case 11, 12:
+		input, loadErr := loadGoalMigrationInput(ctx, tx, report)
+		if loadErr != nil {
+			return loadErr
+		}
+		if err = checkpoint("inspected"); err != nil {
+			return err
+		}
+		if err = convertRetainedJobs(ctx, tx, input, report, checkpoint); err != nil {
+			return err
+		}
+		if err = checkpoint("verified"); err != nil {
+			return err
+		}
+	case 13, 14:
+	default:
+		return fmt.Errorf("SQLite migration requires a supported legacy format (11–14)")
+	}
+	if report.SourceFormat <= 13 {
+		if err = convertResourceSchema(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err = addLeaseUpdateSchema(ctx, tx); err != nil {
+		return err
+	}
+	if err = checkpoint("lease_update_added"); err != nil {
+		return err
+	}
+	if err = markRetainedGoalFormat(ctx, tx); err != nil {
+		return err
+	}
+	return checkpoint("marked")
 }
 
 type retainedDefinition struct{ name, kind, ddl string }

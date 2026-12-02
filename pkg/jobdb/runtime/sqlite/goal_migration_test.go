@@ -16,7 +16,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,36 +103,15 @@ func TestGoalMigrationConvertsPreservingRetainedState(t *testing.T) {
 					require.Equal(t, marker.JobId, p.ClosureJobID)
 				}
 			}
-			// Reopen through the real runtime. Fixture executions have no chapters;
-			// protected inspection and exact replay must not need them.
+			// Serving this result now requires the separate retirement stage.
 			u := url.URL{Scheme: "file", Path: path}
-			rt, err := NewFromConfig(context.Background(), Config{Projects: celltest.UnrestrictedProjects{}, DSN: u.String(), BlobDir: filepath.Join(t.TempDir(), "blobs")})
-			require.NoError(t, err)
-			defer rt.Close(context.Background())
-			info, err := rt.GetJob(context.Background(), marker)
-			require.NoError(t, err)
-			require.Equal(t, jobdb.JobRecordMigratedGoalFailure, info.RecordKind)
-			data, err := info.Data.GetData()
-			require.Nil(t, data)
-			require.ErrorIs(t, err, jobdb.ErrGoalFailed)
-			_, err = rt.DeleteJobs(context.Background(), jobdb.DeleteJobsRequest{TenantID: "tenant", JobIDs: []string{marker.JobId}})
-			require.NoError(t, err)
-			replay, err := rt.FailGoal(context.Background(), jobdb.FailGoalRequest{GoalKey: failed.GoalKey, Message: failed.Failure.Message})
-			require.NoError(t, err)
-			require.Equal(t, failed, replay)
-			_, err = rt.FailGoal(context.Background(), jobdb.FailGoalRequest{GoalKey: failed.GoalKey, Message: "different"})
-			require.ErrorIs(t, err, jobdb.ErrGoalConflict)
-			// All inherited primary blockers, including hidden rows, must terminate.
+			_, err = NewFromConfig(context.Background(), Config{Projects: celltest.UnrestrictedProjects{}, DSN: u.String(), BlobDir: filepath.Join(t.TempDir(), "blobs")})
+			require.ErrorIs(t, err, ErrMigrationRequired)
 			require.ErrorIs(t, store.CheckAdmission(retainedKey("G")), jobdb.ErrGoalConflict)
-			require.NoError(t, rt.CancelJob(context.Background(), jobdb.CancelJobRequest{JobKey: retainedJob("active")}))
-			require.ErrorIs(t, store.CheckAdmission(retainedKey("G")), jobdb.ErrGoalConflict)
-			require.NoError(t, rt.CancelJob(context.Background(), jobdb.CancelJobRequest{JobKey: retainedJob("hidden-active")}))
-			require.NoError(t, store.CheckAdmission(retainedKey("G")))
 			// Frozen settled bindings and original pending target identities survive.
 			settled, err := store.Wait(jobdb.DependencyWaitKey{JobKey: retainedJob("settled"), WaitID: "saved"})
 			require.NoError(t, err)
 			require.Equal(t, "producer", settled.Dependencies[0].SatisfiedByJobID)
-			require.NoError(t, rt.Close(context.Background()))
 			stable := compatibilitySnapshot(t, db)
 			require.NoError(t, db.Close())
 			again, err := MigrateGoals(context.Background(), path)
@@ -244,6 +222,8 @@ func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "real-legacy.db")
 			db, err := sql.Open(sqliteDriverName, path)
 			require.NoError(t, err)
+			db.SetMaxIdleConns(0)
+			t.Cleanup(func() { _ = db.Close() })
 			fixture, err := os.ReadFile(filepath.Join("testdata", "goal-runtime-11.sql"))
 			require.NoError(t, err)
 			_, err = db.Exec(string(fixture))
@@ -253,10 +233,28 @@ func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T) {
 			before := compatibilitySnapshot(t, db)
 			var goalID string
 			require.NoError(t, db.QueryRow(`SELECT goal_id FROM jobdb_jobs WHERE tenant_id='tenant' AND job_id='source'`).Scan(&goalID))
-			require.NoError(t, db.Close())
-			report, err := MigrateGoals(context.Background(), path)
+			backup := retirementBackup(t, db)
+			stageStop := errors.New("inspect the committed format-15 checkpoint")
+			report, err := retireGoals(context.Background(), path, backup, func(stage string) error {
+				if stage == "format_15_committed" {
+					return stageStop
+				}
+				return nil
+			})
+			require.ErrorIs(t, err, stageStop, "%+v", report.Issues)
+			require.Equal(t, retainedGoalFormat, report.CommittedFormat)
+			require.NotNil(t, report.PinnedStage)
+			require.Equal(t, "MIGRATED", report.PinnedStage.Verdict)
+			staged := compatibilitySnapshot(t, db)
+			report, err = RetireGoals(context.Background(), path, retirementBackup(t, db))
 			require.NoError(t, err, "%+v", report.Issues)
-			ctx := runtimetest.PrimaryGoalContext(context.Background())
+			require.Equal(t, retiredGoalFormat, report.CommittedFormat)
+			require.Nil(t, report.PinnedStage)
+			converted := compatibilitySnapshot(t, db)
+			for table, values := range staged {
+				require.Equal(t, values, converted[table], table)
+			}
+			ctx := celltest.Context(context.Background())
 			r, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: path})
 			require.NoError(t, err)
 			defer r.Close(ctx)
@@ -276,10 +274,11 @@ func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T) {
 			require.Equal(t, "failed_app", info.CompletionStatus)
 			_, err = info.Data.GetData()
 			require.Error(t, err)
-			replay, err := r.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "selected", GoalID: goalID, Cell: "work", CellRepo: "example.test/work", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
-			require.NoError(t, err)
-			require.Equal(t, goalID, replay.GoalID)
-			goal, err := r.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: goalID})
+			unchanged := compatibilitySnapshot(t, r.db)
+			_, err = r.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "selected", GoalID: goalID, Cell: "work", CellRepo: "example.test/work", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
+			require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+			require.Equal(t, unchanged, compatibilitySnapshot(t, r.db))
+			goal, err := retainedQueryStore(ctx, r.db).Goal(jobdb.GoalKey{TenantId: "tenant", GoalID: goalID})
 			require.NoError(t, err)
 			require.NotEmpty(t, goal.FailureJobID)
 			marker, err := r.GetJob(ctx, jobdb.JobKey{TenantId: "tenant", JobId: goal.FailureJobID})
@@ -287,7 +286,8 @@ func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T) {
 			require.Equal(t, jobdb.JobRecordMigratedGoalFailure, marker.RecordKind)
 			wait, err := r.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "consumer"}, WaitID: "submission"})
 			require.NoError(t, err)
-			require.Equal(t, goal.Failure, wait.Failure)
+			require.Equal(t, jobdb.DependencyFailed, wait.State)
+			require.Empty(t, wait.Dependencies)
 			configuration, err := r.GetTenantConfiguration(ctx, "tenant")
 			require.NoError(t, err)
 			require.Equal(t, json.RawMessage(`{"exact":9007199254740993}`), configuration.Values["retained"])
@@ -297,11 +297,16 @@ func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T) {
 
 func TestGoalMigrationConvertedCellRetirement(t *testing.T) {
 	path, db := migrationFixture(t, 12, true, true, true)
-	report, err := MigrateGoals(context.Background(), path)
+	ctx := celltest.Context(context.Background())
+	_, err := db.Exec(`DELETE FROM jobdb_goal_preparations WHERE job_id IN ('never-published','pending-recovery');
+		DELETE FROM jobdb_dependency_targets WHERE job_id='consumer';
+		DELETE FROM jobdb_dependency_waits WHERE job_id='consumer';
+		UPDATE jobdb_jobs SET dependency_wait_id='' WHERE job_id='consumer'`)
 	require.NoError(t, err)
-	require.Equal(t, "MIGRATED", report.Verdict)
+	report, err := RetireGoals(ctx, path, retirementBackup(t, db))
+	require.NoError(t, err)
+	require.Equal(t, "RETIRED", report.Verdict)
 	require.NoError(t, db.Close())
-	ctx := runtimetest.PrimaryGoalContext(context.Background())
 	u := url.URL{Scheme: "file", Path: path}
 	r, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DSN: u.String(), BlobDir: filepath.Join(t.TempDir(), "blobs")})
 	require.NoError(t, err)
@@ -311,36 +316,19 @@ func TestGoalMigrationConvertedCellRetirement(t *testing.T) {
 	req := jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: "tenant", CellID: "cell"}, IfMatch: fmt.Sprintf("%q", cell.Revision)}
 	_, err = r.RetireCell(ctx, req)
 	require.ErrorIs(t, err, jobdb.ErrCellBusy)
-	// Drain actual inherited members through public cancellation, including hidden
-	// rows, then remove only unpublished reservations using their public cleanup.
+	// Drain actual inherited jobs, including hidden executable rows.
 	for _, id := range []string{"active", "hidden-active", "secondary", "consumer", "settled"} {
 		require.NoError(t, r.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: id}}))
 	}
-	for _, id := range []string{"never-published", "pending-recovery"} {
-		require.NoError(t, r.DiscardJobPreparation(ctx, jobdb.JobKey{TenantId: "tenant", JobId: id}))
-	}
-	for _, goal := range []string{"U", "W", "S"} {
-		_, err = r.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: "tenant", GoalID: goal}, Message: "closed"})
-		require.NoError(t, err)
-	}
-	// G has no active member, but its hidden retained origin keeps the recovery
-	// gap open. Retirement must still conflict until explicit closure.
-	gap, err := r.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: "G"})
+	// A retained open goal no longer prevents retirement after draining jobs.
+	gap, err := retainedGoalFixture(r, ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: "G"})
 	require.NoError(t, err)
 	require.Equal(t, jobdb.GoalOpen, gap.State)
-	page, err := r.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: "tenant", States: []jobdb.GoalState{jobdb.GoalOpen}})
-	require.NoError(t, err)
-	require.Len(t, page.Goals, 1)
-	require.Zero(t, page.Goals[0].NonTerminalCandidateCount)
-	_, err = r.RetireCell(ctx, req)
-	require.ErrorIs(t, err, jobdb.ErrCellBusy)
-	_, err = r.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: gap.GoalKey, Message: "close gap"})
-	require.NoError(t, err)
 	retired, err := r.RetireCell(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, jobdb.CellRetired, retired.State)
 	// Same opaque cell/goal strings in the other tenant do not prevent retirement.
-	other, err := r.GetGoal(ctx, jobdb.GoalKey{TenantId: "other", GoalID: "G"})
+	other, err := retainedGoalFixture(r, ctx, jobdb.GoalKey{TenantId: "other", GoalID: "G"})
 	require.NoError(t, err)
 	require.Equal(t, jobdb.GoalOpen, other.State)
 }

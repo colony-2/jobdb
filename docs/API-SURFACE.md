@@ -45,20 +45,14 @@ Supplied SQLite and toy runtimes record lease events automatically with existing
 constructors and CLI invocations. See [lease history](GUIDE-LEASE-EVENTS.md) for
 filters, cursor behavior, manual database upgrades and backend integration.
 
-Fresh submission can select an existing primary goal with `SubmitJob.GoalID`.
-The separate optional `JobGoalCapability` and HTTP job-goal discovery endpoint
-describe immutable membership, atomic admission and terminal failure support.
-Selection support alone does not imply those guarantees; see
-[job-goal capabilities](GUIDE-JOB-GOAL-CAPABILITIES.md).
+Goal selection, discovery, admission, and failure publication are retired.
+Non-neutral goal inputs are rejected before reservation or receipt lookup. Use
+the exact job key for reads, replay, and dependency waits. See the
+[retirement guide](MIGRATION-Retire-Job-Goals.md) for retry and upgrade rules.
 Protected job kinds, saved failure fields, chapter-free inspection and typed
 failed output are specified in the
 [terminal job read contract](GUIDE-TERMINAL-JOB-RECORDS.md). Reader support alone
 does not imply protected publication support.
-The optional `PrimaryGoalSelectionCapability`, trusted selection-authority hook,
-shared preparation/publication fields and retained complete receipts define
-backend support. Unknown support fails safely, and HTTP uses a dedicated
-operation. See [primary goal selection](GUIDE-PRIMARY-GOAL-SELECTION.md) for
-permissions, retries, compatibility and backend implementer requirements.
 
 Operator recovery uses `WorkflowRuntime.ClearCrashConcern` with
 `ClearCrashConcernRequest` to restore a job's default remaining crash budget.

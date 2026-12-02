@@ -50,7 +50,7 @@ func CloneGoalFailure(f *GoalFailure) *GoalFailure {
 	return &c
 }
 
-func validateJobRecord(kind JobRecordKind, goalID string, status JobStatus, completion, detail string, failure *GoalFailure) error {
+func validateJobRecord(kind JobRecordKind, status JobStatus, completion, detail string, failure *GoalFailure) error {
 	if err := kind.Validate(); err != nil {
 		return err
 	}
@@ -60,12 +60,12 @@ func validateJobRecord(kind JobRecordKind, goalID string, status JobStatus, comp
 		}
 		return nil
 	}
-	if goalID == "" || status != JobStatusCompleted || completion != "failed" || failure == nil {
+	if status != JobStatusCompleted || completion != "failed" || failure == nil {
 		return fmt.Errorf("%w: terminal failure requires goal, completed lifecycle, failed outcome and snapshot", ErrInvalidJobRecord)
 	}
 	// Migrated snapshots retain their historical contents. Do not normalize
 	// membership or reorder their arrays while validating the saved outcome.
-	if failure.Code != "goal_failed" || failure.GoalID != goalID || failure.FailedAt.IsZero() || failure.Message != detail {
+	if failure.Code != "goal_failed" || failure.GoalID == "" || failure.FailedAt.IsZero() || failure.Message != detail {
 		return fmt.Errorf("%w: terminal failure snapshot disagrees with job", ErrInvalidJobRecord)
 	}
 	if err := validateGoalFailureMessage(failure.Message); err != nil {
@@ -77,7 +77,7 @@ func validateJobRecord(kind JobRecordKind, goalID string, status JobStatus, comp
 // ValidateRecord checks the discriminator and protected terminal outcome.
 // It does not establish storage protection or grant lifecycle authority.
 func (i JobInfo) ValidateRecord() error {
-	if err := validateJobRecord(i.RecordKind, i.GoalID, i.Status, i.CompletionStatus, i.CompletionDetail, i.TerminalFailure); err != nil {
+	if err := validateJobRecord(i.RecordKind, i.Status, i.CompletionStatus, i.CompletionDetail, i.TerminalFailure); err != nil {
 		return err
 	}
 	if i.RecordKind.IsTerminalRecord() && (i.Cell == "" || i.CellID == "" || i.CellRepo == "" || i.NextRoute != nil ||
@@ -88,7 +88,7 @@ func (i JobInfo) ValidateRecord() error {
 }
 
 func (s JobSummary) ValidateRecord() error {
-	if err := validateJobRecord(s.RecordKind, s.GoalID, s.Status, s.CompletionStatus, s.CompletionDetail, s.TerminalFailure); err != nil {
+	if err := validateJobRecord(s.RecordKind, s.Status, s.CompletionStatus, s.CompletionDetail, s.TerminalFailure); err != nil {
 		return err
 	}
 	if s.RecordKind.IsTerminalRecord() && (s.Cell == "" || s.CellID == "" || s.CellRepo == "" || s.ArchivedAt == nil ||
@@ -100,7 +100,7 @@ func (s JobSummary) ValidateRecord() error {
 }
 
 func (s JobRunSummary) ValidateRecord() error {
-	if err := validateJobRecord(s.RecordKind, s.GoalID, s.Status, s.CompletionStatus, s.CompletionDetail, s.TerminalFailure); err != nil {
+	if err := validateJobRecord(s.RecordKind, s.Status, s.CompletionStatus, s.CompletionDetail, s.TerminalFailure); err != nil {
 		return err
 	}
 	if s.RecordKind.IsTerminalRecord() && (s.Cell == "" || s.CellID == "" || s.CellRepo == "" || s.ArchivedAt == nil ||

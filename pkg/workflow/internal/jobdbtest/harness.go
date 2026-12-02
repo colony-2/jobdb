@@ -695,20 +695,6 @@ func (l *tenantNamespacedLease) GetConfiguration(ctx context.Context) (jobdb.Con
 	return l.lease.GetConfiguration(ctx)
 }
 
-func (r *tenantNamespacedRuntime) GetGoal(ctx context.Context, key jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	original := key
-	key.TenantId = r.prefixTenant(key.TenantId)
-	out, err := r.runtime.GetGoal(ctx, key)
-	out.GoalKey = original
-	return out, err
-}
-func (r *tenantNamespacedRuntime) FailGoal(ctx context.Context, req jobdb.FailGoalRequest) (jobdb.GoalInfo, error) {
-	original := req.GoalKey
-	req.GoalKey.TenantId = r.prefixTenant(req.GoalKey.TenantId)
-	out, err := r.runtime.FailGoal(ctx, req)
-	out.GoalKey = original
-	return out, err
-}
 func (r *tenantNamespacedRuntime) GetDependencyWait(ctx context.Context, key jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error) {
 	original := key.JobKey
 	key.JobKey = r.prefixJobKey(key.JobKey)
@@ -717,15 +703,6 @@ func (r *tenantNamespacedRuntime) GetDependencyWait(ctx context.Context, key job
 	return out, err
 }
 
-func (r *tenantNamespacedRuntime) ListGoals(ctx context.Context, req jobdb.ListGoalsRequest) (jobdb.ListGoalsResponse, error) {
-	tenant := req.TenantId
-	req.TenantId = r.prefixTenant(tenant)
-	out, err := r.runtime.ListGoals(ctx, req)
-	for i := range out.Goals {
-		out.Goals[i].GoalKey.TenantId = tenant
-	}
-	return out, err
-}
 func (r *tenantNamespacedRuntime) ListDependencyWaits(ctx context.Context, req jobdb.ListDependencyWaitsRequest) (jobdb.ListDependencyWaitsResponse, error) {
 	tenant := req.TenantId
 	req.TenantId = r.prefixTenant(tenant)

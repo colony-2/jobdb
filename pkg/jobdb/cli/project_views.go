@@ -15,7 +15,7 @@ func encodeProjectCLI(w io.Writer, value any) error {
 		for _, j := range page.Jobs {
 			rows = append(rows, map[string]any{
 				"jobKey":    map[string]string{"projectId": j.JobKey.TenantId, "jobId": j.JobKey.JobId},
-				"appendKey": j.AppendKey, "cell": j.Cell, "cellId": j.CellID, "cellRepo": j.CellRepo, "goalId": j.GoalID,
+				"appendKey": j.AppendKey, "cell": j.Cell, "cellId": j.CellID, "cellRepo": j.CellRepo,
 				"recordKind": j.RecordKind, "terminalFailure": j.TerminalFailure,
 				"status": j.Status, "completionStatus": j.CompletionStatus, "completionDetail": j.CompletionDetail, "jobType": j.JobType,
 				"nextRoute": j.NextRoute, "waitFor": j.WaitFor, "availableAt": j.AvailableAt, "expiresAt": j.ExpiresAt, "leaseExpiresAt": j.LeaseExpiresAt,

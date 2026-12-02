@@ -41,7 +41,7 @@ func runCoreSQLiteConformance(t *testing.T, run func(*testing.T, ...runtimetest.
 			storage, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(tb.TempDir(), "core.db")})
 			require.NoError(tb, err)
 			tb.Cleanup(func() { require.NoError(tb, storage.Close(ctx)) })
-			core, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Scheduler: &coreEventScheduler{r: storage, CellRuntime: storage, GoalScheduler: storage}, Chapters: coreEventChapters{r: storage},
+			core, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Scheduler: &coreEventScheduler{r: storage, CellRuntime: storage, DependencyWaitReader: storage, JobPreparationStore: storage}, Chapters: coreEventChapters{r: storage},
 				Schemas: sqliteSchemaStore{runtime: storage}, Configurations: storage.Service.Store,
 			})
 			require.NoError(tb, err)
@@ -79,7 +79,8 @@ type unusedCoreEventScheduler struct{ runtimecore.Scheduler }
 type coreEventScheduler struct {
 	r *Runtime
 	jobdb.CellRuntime
-	runtimecore.GoalScheduler
+	jobdb.DependencyWaitReader
+	runtimecore.JobPreparationStore
 	unusedCoreEventScheduler
 }
 
@@ -103,7 +104,7 @@ func (s *coreEventScheduler) ListJobs(ctx context.Context, req runtimecore.ListJ
 	if len(req.MetadataEquals) != 0 {
 		return runtimecore.ListJobsResponse{}, fmt.Errorf("unsupported metadata predicates in core fixture")
 	}
-	list, err := s.r.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: req.TenantIds, CellNames: req.CellNames, GoalIDs: req.GoalIDs, IncludeHidden: req.IncludeHidden, Statuses: req.Statuses, Stores: req.Stores, JobTypes: req.JobTypes, JobTasks: req.JobTasks, AvailableRoutes: req.AvailableRoutes, JobKeys: req.JobKeys, ParentJobIDs: req.ParentJobIDs, RootOnly: req.RootOnly, CreatedAfter: req.CreatedAfter, CreatedBefore: req.CreatedBefore, PageSize: req.PageSize, PageToken: req.PageToken})
+	list, err := s.r.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: req.TenantIds, CellNames: req.CellNames, IncludeHidden: req.IncludeHidden, Statuses: req.Statuses, Stores: req.Stores, JobTypes: req.JobTypes, JobTasks: req.JobTasks, AvailableRoutes: req.AvailableRoutes, JobKeys: req.JobKeys, ParentJobIDs: req.ParentJobIDs, RootOnly: req.RootOnly, CreatedAfter: req.CreatedAfter, CreatedBefore: req.CreatedBefore, PageSize: req.PageSize, PageToken: req.PageToken})
 	if err != nil {
 		return runtimecore.ListJobsResponse{}, err
 	}
@@ -127,7 +128,7 @@ func (s *coreEventScheduler) GetJob(ctx context.Context, key jobdb.JobKey) (runt
 	if err != nil {
 		return runtimecore.StoredJob{}, err
 	}
-	out := runtimecore.StoredJob{JobKey: key, Cell: row.cell, GoalID: row.goalID, JobType: row.jobType,
+	out := runtimecore.StoredJob{JobKey: key, Cell: row.cell, JobType: row.jobType,
 		RouteJobType: row.nextRoute.JobType, WorkKind: runtimecore.WorkKindJob, RunPolicy: payload.RunPolicy,
 		ClientPayload: row.clientPayload, ClientPayloadRevision: row.clientPayloadRevision,
 		AppMetadata: jobdb.AppMetadataFromStoredMetadata(row.metadata), ParentJobID: row.parentJobID.String,
@@ -161,7 +162,7 @@ func (s *coreEventScheduler) snapshot(ctx context.Context, key jobdb.JobKey, dur
 	if row.Lease == nil {
 		return runtimecore.LeaseSnapshot{}, jobdb.ErrExecutionLeaseLost
 	}
-	return runtimecore.LeaseSnapshot{Identity: *row.Lease, Cell: row.Cell, GoalID: row.GoalID, JobType: row.JobType,
+	return runtimecore.LeaseSnapshot{Identity: *row.Lease, Cell: row.Cell, JobType: row.JobType,
 		RouteJobType: row.RouteJobType, WorkKind: row.WorkKind, TaskWork: row.TaskWork, RunPolicy: row.RunPolicy,
 		ClientPayload: row.ClientPayload, ClientPayloadRevision: row.ClientPayloadRevision, SchemaHash: row.SchemaHash,
 		InitialPayloadDigest: row.InitialPayloadDigest, Duration: leaseDurationOrDefault(duration)}, nil

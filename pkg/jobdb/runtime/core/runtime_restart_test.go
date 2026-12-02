@@ -18,15 +18,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type restartTestScheduler struct{ runtimecore.Scheduler }
+type restartTestScheduler struct {
+	runtimecore.Scheduler
+	publication *runtimecore.CreateJobRequest
+}
 
 func (restartTestScheduler) PrepareJob(_ context.Context, p runtimecore.JobPreparation) (runtimecore.PreparedJob, error) {
-	return runtimecore.PreparedJob{Key: p.Key, GoalID: "goal"}, nil
+	return runtimecore.PreparedJob{Key: p.Key}, nil
 }
 func (restartTestScheduler) GetJob(_ context.Context, key jobdb.JobKey) (runtimecore.StoredJob, error) {
 	return runtimecore.StoredJob{JobKey: key, AppMetadata: json.RawMessage(`{}`)}, nil
 }
-func (restartTestScheduler) CreateJob(_ context.Context, req runtimecore.CreateJobRequest) (runtimecore.StoredJob, error) {
+func (scheduler restartTestScheduler) CreateJob(_ context.Context, req runtimecore.CreateJobRequest) (runtimecore.StoredJob, error) {
+	if scheduler.publication != nil {
+		*scheduler.publication = req
+	}
 	return runtimecore.StoredJob{JobKey: req.JobKey, JobType: req.JobType, SchemaHash: req.SchemaHash, ParentJobID: req.ParentJobID, AppMetadata: req.AppMetadata, RunPolicy: req.RunPolicy, InitialPayloadDigest: req.InitialPayloadDigest}, nil
 }
 
@@ -54,7 +60,8 @@ func TestRestartValidatesOnlyNewChapters(t *testing.T) {
 	for _, mode := range []string{"retained", "valid-extra", "invalid-extra-schema", "oversized-extra"} {
 		t.Run(mode, func(t *testing.T) {
 			history := &restartBoundaryHistory{}
-			rt, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Configurations: &configuration.MemoryStore{Projects: celltest.UnrestrictedProjects{}}, Scheduler: restartTestScheduler{}, Chapters: history, Schemas: newMemorySchemaStore()})
+			var publication runtimecore.CreateJobRequest
+			rt, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Configurations: &configuration.MemoryStore{Projects: celltest.UnrestrictedProjects{}}, Scheduler: restartTestScheduler{publication: &publication}, Chapters: history, Schemas: newMemorySchemaStore()})
 			require.NoError(t, err)
 			req := jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: jobdb.JobKey{TenantId: "tenant", JobId: "source"}, JobID: "restart", LastStepToKeep: 42, Schema: &jobdb.JobSchemaSelector{Schema: json.RawMessage(`{"chapterShape":false}`)}}}
 			switch mode {
@@ -77,6 +84,7 @@ func TestRestartValidatesOnlyNewChapters(t *testing.T) {
 				require.Empty(t, history.clones)
 			default:
 				require.NoError(t, err)
+				require.Equal(t, &req.Job.PriorJobKey, publication.RestartSource)
 				require.Equal(t, []int64{0, 43}, history.reads)
 				require.Len(t, history.clones, 1)
 				require.Equal(t, req.Job.PriorJobKey, history.clones[0].SourceKey.JobKey)

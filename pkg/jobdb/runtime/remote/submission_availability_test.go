@@ -33,13 +33,13 @@ func assertRemoteAvailabilityAbsent(t *testing.T, rt jobdb.WorkflowRuntime, id s
 }
 
 func TestHTTPSubmissionAvailabilityRangeAndRetries(t *testing.T) {
-	ctx := runtimetest.PrimaryGoalContext(context.Background())
+	ctx := celltest.Context(context.Background())
 	backend, err := sqlite.NewFromConfig(ctx, sqlite.Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, backend.Close(ctx)) })
 	application := NewServer(backend)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		application.ServeHTTP(w, r.WithContext(runtimetest.PrimaryGoalContext(r.Context())))
+		application.ServeHTTP(w, r.WithContext(celltest.Context(r.Context())))
 	}))
 	t.Cleanup(server.Close)
 	rt, err := New(server.URL, server.Client())
@@ -55,13 +55,16 @@ func TestHTTPSubmissionAvailabilityRangeAndRetries(t *testing.T) {
 			t.Run(fmt.Sprintf("selected=%v/case=%d", selected, i), func(t *testing.T) {
 				req := jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "test", CellRepo: "example.test/test", JobID: fmt.Sprintf("consumer-%v-%d", selected, i), JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil), AvailableAt: &at, Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: p.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}}}
 				if selected {
-					// Keep a genuinely pending dependency, but give each selected
-					// publication its own open goal with no nonterminal member.
-					origin := goalSubmit(t, rt, fmt.Sprintf("selected-origin-%d", i))
-					require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: origin.JobKey}))
-					req.Job.GoalID = origin.GoalID
+					req.Job.GoalID = "obsolete"
+					_, err := rt.SubmitJob(ctx, req)
+					require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+					_, err = parent.SubmitJob(ctx, req)
+					require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+					assertRemoteAvailabilityAbsent(t, rt, req.Job.JobID)
+					return
 				}
-				before, err := rt.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: "tenant"})
+				waits := jobdb.ListDependencyWaitsRequest{TenantId: "tenant", Target: &req.Job.Dependencies[0].Target}
+				before, err := rt.ListDependencyWaits(ctx, waits)
 				require.NoError(t, err)
 				h, err := rt.SubmitJob(ctx, req)
 				if i >= 3 {
@@ -69,16 +72,12 @@ func TestHTTPSubmissionAvailabilityRangeAndRetries(t *testing.T) {
 					// status and classify it without reflecting backend text.
 					require.True(t, jobdb.IsExecutionInfrastructureError(err))
 					assertRemoteAvailabilityAbsent(t, rt, req.Job.JobID)
-					after, err := rt.ListGoals(ctx, jobdb.ListGoalsRequest{TenantId: "tenant"})
+					after, err := rt.ListDependencyWaits(ctx, waits)
 					require.NoError(t, err)
 					require.Equal(t, before, after)
 					req.Job.JobID += "-lease"
 					_, err = parent.SubmitJob(ctx, req)
-					if selected {
-						require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
-					} else {
-						require.True(t, jobdb.IsExecutionInfrastructureError(err))
-					}
+					require.True(t, jobdb.IsExecutionInfrastructureError(err))
 					assertRemoteAvailabilityAbsent(t, rt, req.Job.JobID)
 					return
 				}

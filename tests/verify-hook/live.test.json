@@ -1039,7 +1039,10 @@
               "pkg/jobdb/runtimetest/fixture_test.go": "package fixture\nimport \"testing\"\nfunc TestRetainedConformanceFixture(t *testing.T) {}\n",
               "pkg/workflow/input_recovery_test.go": "package fixture\nimport (\"flag\"; \"testing\")\nfunc TestExecutionRecoveryInputSnapshots(t *testing.T) { t.Logf(\"input recovery repetitions=%s\", flag.Lookup(\"test.count\").Value.String()) }\n",
               "pkg/jobdb/example_execution_infrastructure_test.go": "package fixture\n\nfunc Example_receiptFixture() {}\n",
-              "pkg/jobdb/runtime/sqlite/goal_gate_test.go": "package fixture\nimport (\"flag\"; \"testing\")\nfunc TestGoalPublicCommitOrders(t *testing.T) { if flag.Lookup(\"test.count\").Value.String() == \"3\" { t.Fatal(\"injected repeated goal race failure\") } }\n",
+              "pkg/jobdb/runtime/sqlite/goal_gate_test.go": "package fixture\nimport (\"flag\"; \"testing\")\nfunc TestExactPublicationRejectsObsoleteInputDuringCommit(t *testing.T) { if flag.Lookup(\"test.count\").Value.String() == \"3\" { t.Fatal(\"injected repeated exact publication race failure\") } }\nfunc TestSQLiteExactDependencyFailureRollbackAndReopen(t *testing.T) {}\nfunc TestSQLiteHiddenHistoricalTerminalFailureReopen(t *testing.T) {}\n",
+              "scripts/verify-owning-cell.sh": "#!/bin/bash\nset -eu\ntest \"$#\" -eq 2\ncase \"$1\" in integration|race) ;; *) exit 1 ;; esac\nprintf 'Synthetic owning-cell prerequisite: %s\\n' \"$1\"\n",
+              "scripts/verify-test-exec.py": "import os, sys\nos.execv(sys.argv[1], sys.argv[1:])\n",
+              "pkg/jobdb/chapterstore/postgres/fixture_test.go": "package postgres\nimport \"testing\"\nfunc TestChapterLogInitialCreate(t *testing.T) {}\n",
               "scripts/testdata/published-append-consumer/main_test.go": "package main\nimport \"testing\"\nfunc TestPublishedCancelledReads(t *testing.T) {}\nfunc TestPublishedSemanticAppend(t *testing.T) {}\n",
               "pkg/jobdb/projectcatalog/fixture_test.go": "package fixture\nimport \"testing\"\nfunc TestProjectCatalogFixture(t *testing.T) {}\n",
               "pkg/jobdb/internal/projectwire/fixture_test.go": "package projectwire\nimport \"testing\"\nfunc TestIdentityEnvelopeFixture(t *testing.T) {}\n",
@@ -1093,7 +1096,7 @@
         },
         {
           "type": "cel_true",
-          "expr": "calls.exists(c, has(c.artifacts) && 'races.log' in c.artifacts && c.artifacts['races.log'].contains('injected repeated goal race failure'))"
+          "expr": "calls.exists(c, has(c.artifacts) && 'races.log' in c.artifacts && c.artifacts['races.log'].contains('injected repeated exact publication race failure'))"
         }
       ],
       "inputs": {

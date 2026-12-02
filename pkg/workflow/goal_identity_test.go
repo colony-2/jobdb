@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestExecutionGoalIdentityAndBlockingWait(t *testing.T) {
+func TestExecutionJobIdentityAndBlockingWait(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite", "remote"} {
 		t.Run(backend, func(t *testing.T) {
 			rt := alternateRuntime(t, backend)
@@ -22,8 +22,8 @@ func TestExecutionGoalIdentityAndBlockingWait(t *testing.T) {
 				require.Equal(t, want, tc.Job())
 				child, err := tc.SubmitJob(ctx, jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", JobID: "child", JobType: "child", Data: jobdb.NewTaskDataOrPanic(nil)})
 				require.NoError(t, err)
-				require.NotEmpty(t, child.GoalID)
-				require.NotEqual(t, want.GoalID, child.GoalID)
+				require.Equal(t, "child", child.JobKey.JobId)
+				require.NotEqual(t, want.JobKey, child.JobKey)
 				require.Equal(t, want.JobKey.TenantId, child.JobKey.TenantId)
 				return in, nil
 			}}
@@ -44,16 +44,15 @@ func TestExecutionGoalIdentityAndBlockingWait(t *testing.T) {
 			require.Equal(t, []jobdb.JobHandle{want, want}, identities)
 			detail, err := wf.GetJobRun(ctx, rt, jobdb.GetJobRunRequest{JobKey: want.JobKey})
 			require.NoError(t, err)
-			require.Equal(t, want.GoalID, detail.Job.GoalID)
-			require.Empty(t, detail.Job.OtherGoalIDs)
-			otherGoal, err := rt.GetGoal(ctx, jobdb.GoalKey{TenantId: other.JobKey.TenantId, GoalID: other.GoalID})
+			require.Equal(t, want.JobKey, detail.Job.JobKey)
+			otherJob, err := rt.GetJob(ctx, other.JobKey)
 			require.NoError(t, err)
-			require.Equal(t, jobdb.GoalOpen, otherGoal.State)
+			require.Equal(t, jobdb.JobStatusReady, otherJob.Status)
 
 			upstream, err := celltest.Submit(rt, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobType: "upstream", Data: jobdb.NewTaskDataOrPanic(nil)}})
 			require.NoError(t, err)
 			waiter := wf.ExecutionWorker{JobType: "waiter", Execute: func(c wf.ExecutionContext, in jobdb.JobData) (jobdb.JobData, error) {
-				_, err := c.AwaitGoals(upstream.GoalID)
+				_, err := c.AwaitDependencies(jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: upstream.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess})
 				return in, err
 			}}
 			key := submitExecutionTest(t, rt, waiter)
@@ -62,7 +61,7 @@ func TestExecutionGoalIdentityAndBlockingWait(t *testing.T) {
 			require.Equal(t, wf.JobRunSuspended, out.Status)
 			require.NotNil(t, out.BlockingWait)
 			require.NotEmpty(t, out.BlockingWait.WaitID)
-			require.Equal(t, upstream.GoalID, out.BlockingWait.Dependencies[0].Target.GoalID)
+			require.Equal(t, upstream.JobKey.JobId, out.BlockingWait.Dependencies[0].Target.JobID)
 			waits, err := rt.ListDependencyWaits(ctx, jobdb.ListDependencyWaitsRequest{TenantId: "tenant", ConsumerJobID: key.JobId})
 			require.NoError(t, err)
 			require.Len(t, waits.Waits, 1)

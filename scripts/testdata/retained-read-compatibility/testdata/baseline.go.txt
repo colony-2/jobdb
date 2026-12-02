@@ -20,6 +20,7 @@ type request struct {
 	Mode, URL, Path, Operation string
 	Key                        jobdb.JobKey
 	Denied                     bool
+	ExpectMissingGoalFields    bool
 	Expected                   []byte
 }
 
@@ -82,6 +83,13 @@ func main() {
 		readErr = err
 		if err != nil && info.Data != nil {
 			panic("denied job returned data")
+		}
+		if q.ExpectMissingGoalFields {
+			if q.Denied || err == nil || err.Error() != "server response missing required goal fields" {
+				panic(fmt.Sprintf("expected retired job response decode error, got %v", err))
+			}
+			fmt.Println(err)
+			return
 		}
 		if err == nil {
 			if info.Status != jobdb.JobStatusCompleted || info.CompletionStatus != "success" {

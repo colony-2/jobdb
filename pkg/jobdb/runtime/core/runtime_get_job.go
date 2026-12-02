@@ -30,7 +30,7 @@ func (r *Runtime) GetJob(ctx context.Context, key jobdb.JobKey) (jobdb.JobInfo, 
 	if stored.WorkKind == WorkKindTask && stored.TaskWork != nil {
 		route.TaskType = stored.TaskWork.TaskType
 	}
-	info := jobdb.JobInfo{AppendKey: stored.AppendKey, RecordKind: stored.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(stored.TerminalFailure), Cell: stored.Cell.Cell, CellID: stored.Cell.CellID, CellRepo: stored.Cell.CellRepo, NextRoute: &route, WaitFor: append([]string(nil), stored.WaitForJobIDs...), BlockingWait: stored.BlockingWait, GoalID: stored.GoalID, OtherGoalIDs: stored.OtherGoalIDs,
+	info := jobdb.JobInfo{AppendKey: stored.AppendKey, RecordKind: stored.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(stored.TerminalFailure), Cell: stored.Cell.Cell, CellID: stored.Cell.CellID, CellRepo: stored.Cell.CellRepo, NextRoute: &route, WaitFor: append([]string(nil), stored.WaitForJobIDs...), BlockingWait: stored.BlockingWait,
 		Status: stored.Status, SchemaHash: stored.SchemaHash,
 		ClientPayload: append([]byte(nil), stored.ClientPayload...), ClientPayloadRevision: stored.ClientPayloadRevision, ExecutionState: resourceExecutionState(stored.RunPolicy, stored.TaskWork, stored.CrashBudgetRemaining, stored.ResourceBackoff, stored.ResourceResume),
 		Data: &runtimeJobData{err: jobdb.ErrJobNotComplete},
@@ -40,6 +40,13 @@ func (r *Runtime) GetJob(ctx context.Context, key jobdb.JobKey) (jobdb.JobInfo, 
 		info.CompletionDetail = stored.Completion.Detail
 	}
 	info.Superseded = r.projectSuperseded(ctx, key, stored.Superseded)
+	if source := stored.RestartSource; source != nil && *source != key && source.TenantId == key.TenantId && source.Validate() == nil &&
+		jobdb.AuthorizeJobRead(ctx, key) == nil && jobdb.AuthorizeJobRead(ctx, *source) == nil {
+		prior, readErr := r.scheduler.GetJob(ctx, *source)
+		if readErr == nil && prior.JobKey == *source && !prior.RecordKind.IsTerminalRecord() {
+			info.RestartSource = &prior.JobKey
+		}
+	}
 	if stored.RecordKind.IsTerminalRecord() {
 		if err := validateProtectedStoredJob(stored); err != nil {
 			return jobdb.JobInfo{}, err
@@ -121,6 +128,9 @@ func (r *Runtime) GetJob(ctx context.Context, key jobdb.JobKey) (jobdb.JobInfo, 
 	case runtimecodec.PayloadKindAppError:
 		var value jobdb.AppErrorPayload
 		dataErr = decodeOutcome(&value, func() error {
+			if err, ok := jobdb.DependencyFailureFromAppError(value); ok {
+				return err
+			}
 			if err, ok := jobdb.GoalFailureFromAppError(value); ok {
 				return err
 			}

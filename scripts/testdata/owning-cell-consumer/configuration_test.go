@@ -60,7 +60,7 @@ func (store *fixtureScheduler) AcquireJobLease(_ context.Context, req runtimecor
 	}
 	store.live = runtimecore.LeaseIdentity{JobKey: req.JobKey, LeaseID: "issued-lease", WorkerID: req.WorkerID, ExpiresAt: req.Now.Add(req.LeaseDuration)}
 	lease := &runtimecore.LeaseSnapshot{
-		Identity: store.live, GoalID: "goal", RouteJobType: "route-type", JobType: "route-type", WorkKind: runtimecore.WorkKindJob,
+		Identity: store.live, RouteJobType: "route-type", JobType: "route-type", WorkKind: runtimecore.WorkKindJob,
 		Cell:     jobdb.ResolvedCell{CellID: sibling.CellID, Cell: "old-name", CellRepo: "github.com/example/sibling"},
 		Duration: req.LeaseDuration,
 	}

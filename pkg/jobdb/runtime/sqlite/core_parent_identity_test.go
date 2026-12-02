@@ -83,7 +83,7 @@ func TestParentIdentityCoreStagingAndExistingShortcuts(t *testing.T) {
 						reachedStage = true
 					}
 				}}
-				scheduler := &parentGateScheduler{coreEventScheduler: &coreEventScheduler{r: storage, CellRuntime: storage, GoalScheduler: storage}}
+				scheduler := &parentGateScheduler{coreEventScheduler: &coreEventScheduler{r: storage, CellRuntime: storage, DependencyWaitReader: storage, JobPreparationStore: storage}}
 				r, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Scheduler: scheduler, Chapters: chapters, Schemas: sqliteSchemaStore{runtime: storage}, Configurations: storage.Service.Store})
 				require.NoError(t, err)
 				submit := func(id string) jobdb.JobHandle {
@@ -122,7 +122,7 @@ func TestParentIdentityCoreStagingAndExistingShortcuts(t *testing.T) {
 					require.NoError(t, err)
 					// Earlier accepted work can outlive its preparation. Rebuild the actual
 					// reservation so core must reconcile its existing history and scheduler row.
-					_, err = storage.db.Exec("DELETE FROM jobdb_goal_preparations WHERE tenant_id='tenant' AND job_id='child'")
+					_, err = storage.db.Exec("DELETE FROM jobdb_job_preparations WHERE tenant_id='tenant' AND job_id='child'")
 					require.NoError(t, err)
 				}
 				if !existing {
@@ -136,7 +136,7 @@ func TestParentIdentityCoreStagingAndExistingShortcuts(t *testing.T) {
 				require.True(t, reachedStage, "chapter staging barrier was not reached")
 				require.Equal(t, publications, scheduler.publications, "shared core must reject before dispatching publication")
 				var reservations int
-				require.NoError(t, storage.db.QueryRow("SELECT count(*) FROM jobdb_goal_preparations WHERE tenant_id='tenant' AND job_id='child'").Scan(&reservations))
+				require.NoError(t, storage.db.QueryRow("SELECT count(*) FROM jobdb_job_preparations WHERE tenant_id='tenant' AND job_id='child'").Scan(&reservations))
 				require.Equal(t, 1, reservations, "lost authority must preserve stable retry identity")
 				_, err = storage.GetJob(ctx, p.Key)
 				if existing {
@@ -152,7 +152,7 @@ func TestParentIdentityCoreStagingAndExistingShortcuts(t *testing.T) {
 func TestParentIdentityCorePublishedRetryRechecksLease(t *testing.T) {
 	storage := parentSQLite(t)
 	ctx := celltest.Context(context.Background())
-	scheduler := &parentGateScheduler{coreEventScheduler: &coreEventScheduler{r: storage, CellRuntime: storage, GoalScheduler: storage}}
+	scheduler := &parentGateScheduler{coreEventScheduler: &coreEventScheduler{r: storage, CellRuntime: storage, DependencyWaitReader: storage, JobPreparationStore: storage}}
 	r, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Scheduler: scheduler, Chapters: coreEventChapters{r: storage}, Schemas: sqliteSchemaStore{runtime: storage}, Configurations: storage.Service.Store})
 	require.NoError(t, err)
 	parent, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "A", Cell: "test", CellRepo: "example.test/test", JobType: "work", Data: jobdb.NewTaskDataOrPanic(1)}})
@@ -171,15 +171,14 @@ func TestParentIdentityCorePublishedRetryRechecksLease(t *testing.T) {
 	_, err = l.SubmitJob(ctx, request)
 	require.ErrorIs(t, err, jobdb.ErrExecutionLeaseLost)
 	require.True(t, recovered, "test must reach the published shortcut")
-	info, err := storage.GetJob(ctx, child.JobKey)
+	_, err = storage.GetJob(ctx, child.JobKey)
 	require.NoError(t, err)
-	require.Equal(t, child.GoalID, info.GoalID)
 }
 
 func TestParentIdentityCoreRejectsUntrustedLeaseContext(t *testing.T) {
 	storage := parentSQLite(t)
 	ctx := celltest.Context(context.Background())
-	scheduler := &parentGateScheduler{coreEventScheduler: &coreEventScheduler{r: storage, CellRuntime: storage, GoalScheduler: storage}}
+	scheduler := &parentGateScheduler{coreEventScheduler: &coreEventScheduler{r: storage, CellRuntime: storage, DependencyWaitReader: storage, JobPreparationStore: storage}}
 	r, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Scheduler: scheduler, Chapters: coreEventChapters{r: storage}, Schemas: sqliteSchemaStore{runtime: storage}, Configurations: storage.Service.Store})
 	require.NoError(t, err)
 	parent, err := celltest.Submit(r, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "A", Cell: "test", CellRepo: "example.test/test", JobType: "work", Data: jobdb.NewTaskDataOrPanic(1)}})

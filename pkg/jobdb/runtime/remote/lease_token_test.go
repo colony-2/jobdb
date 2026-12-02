@@ -172,7 +172,7 @@ type testExecutionLease struct {
 
 func (l *testExecutionLease) LeaseID() string { return l.leaseID }
 func (l *testExecutionLease) Job() jobdb.JobHandle {
-	return jobdb.JobHandle{JobKey: l.jobKey, GoalID: "goal", Cell: "test", CellID: "cell", CellRepo: "example.test/test"}
+	return jobdb.JobHandle{JobKey: l.jobKey, Cell: "test", CellID: "cell", CellRepo: "example.test/test"}
 }
 func (l *testExecutionLease) Route() jobdb.Route { return l.route }
 func (l *testExecutionLease) ClientPayload() json.RawMessage {

@@ -12,6 +12,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
 	"github.com/segmentio/ksuid"
@@ -26,11 +27,8 @@ func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJ
 }
 
 func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.SubmitRestartJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
-	if req.Job.ShareGoal {
-		caps := r.JobGoalCapabilities()
-		if !caps.ImmutableMembership || !caps.AtomicAdmission {
-			return jobdb.JobHandle{}, jobdb.ErrJobGoalSemanticsUnsupported
-		}
+	if err := exactinput.Restart(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
 	}
 	if err := r.validate(); err != nil {
 		return jobdb.JobHandle{}, err
@@ -85,7 +83,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		if _, err := r.submissionParent(ctx, reserved.Key.TenantId, parentJobID); err != nil {
 			return jobdb.JobHandle{}, err
 		}
-		return reserved.Target.Handle(reserved.Key, reserved.GoalID), nil
+		return reserved.Target.Handle(reserved.Key), nil
 	}
 	prior, err := r.scheduler.GetJob(ctx, req.Job.PriorJobKey)
 	err = jobdb.ClassifyRuntimeIO(err, "get_restart_source", &req.Job.PriorJobKey, nil)
@@ -318,7 +316,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 			if _, err := r.submissionParent(ctx, key.TenantId, parentJobID); err != nil {
 				return jobdb.JobHandle{}, err
 			}
-			return stored.Cell.Handle(key, stored.GoalID), nil
+			return stored.Cell.Handle(key), nil
 		}
 		if !errors.Is(err, jobdb.ErrJobNotFound) {
 			return jobdb.JobHandle{}, err
@@ -327,9 +325,9 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 	if _, err := r.submissionParent(ctx, key.TenantId, parentJobID); err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	stored, err := r.scheduler.CreateJob(ctx, CreateJobRequest{Cell: reserved.Target, GoalID: reserved.GoalID, ShareGoal: preparation.ShareGoal, Dependencies: preparation.Dependencies,
+	stored, err := r.scheduler.CreateJob(ctx, CreateJobRequest{Cell: reserved.Target, Dependencies: preparation.Dependencies,
 		ClientPayload: initial, ClientPayloadRevision: revision, InitialPayloadDigest: digest,
-		JobKey: key, JobType: jobType, ParentJobID: parentJobID, RunPolicy: policy,
+		JobKey: key, JobType: jobType, ParentJobID: parentJobID, RestartSource: &req.Job.PriorJobKey, RunPolicy: policy,
 		AppMetadata: metadata, SchemaHash: schemaHash,
 		WaitForJobIDs: waits, CreatedAt: createdAt.UTC(), WorkerID: workerID,
 	})
@@ -343,7 +341,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 	if err := validateStoredJobFacts(stored, key, jobType, schemaHash, parentJobID, metadata, policy); err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	return stored.Cell.Handle(key, stored.GoalID), nil
+	return stored.Cell.Handle(key), nil
 }
 
 func (r *Runtime) validateExistingRestart(ctx context.Context, source, target ChapterLogKey,

@@ -45,6 +45,7 @@ type baselineRequest struct {
 	Mode, URL, Path, Operation string
 	Key                        jobdb.JobKey
 	Denied                     bool
+	ExpectMissingGoalFields    bool
 	Expected                   []byte
 }
 
@@ -196,6 +197,83 @@ func (r compatReader) Open() (io.ReadCloser, error) {
 	}
 	return r.ArtifactReader.Open()
 }
+
+func checkCompatibleRead(test *testing.T, ctx context.Context, client jobdb.ConsumerRuntime, req baselineRequest) {
+	test.Helper()
+	checkChapter := func(chapter jobdb.Chapter) {
+		test.Helper()
+		body, ok := chapter.Body.(jobdb.JobStartChapter)
+		if !ok || chapter.Ordinal != 0 || len(chapter.Artifacts) != 1 || string(body.Input.Data) != `"input"` {
+			test.Fatalf("unexpected start chapter: %+v", chapter)
+		}
+	}
+	var readErr error
+	switch req.Operation {
+	case "job":
+		info, err := client.GetJob(ctx, req.Key)
+		readErr = err
+		if !req.Denied && err == nil {
+			if info.Status != jobdb.JobStatusCompleted || info.CompletionStatus != "success" || info.Data == nil {
+				test.Fatalf("unexpected terminal metadata: %+v", info)
+			}
+			data, err := info.Data.GetData()
+			compatCheck(test, err)
+			body, err := json.Marshal(data)
+			compatCheck(test, err)
+			if string(body) != `"retained-result"` {
+				test.Fatalf("unexpected exact-job payload: %s", body)
+			}
+		} else if req.Denied && !reflect.DeepEqual(info, jobdb.JobInfo{}) {
+			test.Fatal("denied job returned metadata or data")
+		}
+	case "list":
+		chapters, err := client.ListChapters(ctx, jobdb.ListChaptersRequest{JobKey: req.Key})
+		readErr = err
+		if !req.Denied && err == nil {
+			if len(chapters) != 2 || chapters[1].Ordinal != 1 {
+				test.Fatalf("unexpected chapter list: %+v", chapters)
+			}
+			checkChapter(chapters[0])
+		} else if req.Denied && len(chapters) != 0 {
+			test.Fatal("denied list returned chapters")
+		}
+	case "chapter":
+		chapter, err := client.GetChapter(ctx, jobdb.ChapterRef{JobKey: req.Key, Ordinal: 0})
+		readErr = err
+		if !req.Denied && err == nil {
+			checkChapter(chapter)
+		} else if req.Denied && !reflect.DeepEqual(chapter, jobdb.Chapter{}) {
+			test.Fatal("denied chapter returned data")
+		}
+	case "artifact", "open":
+		reader, err := client.OpenArtifact(ctx, jobdb.ArtifactRef{JobKey: req.Key, Ordinal: 0, Name: "same.bin"})
+		readErr = err
+		if !req.Denied && err == nil {
+			if reader == nil || reader.Name() != "same.bin" || reader.Size() != int64(len(req.Expected)) {
+				test.Fatal("unexpected producer artifact descriptor")
+			}
+			stream, err := reader.Open()
+			compatCheck(test, err)
+			body, err := io.ReadAll(stream)
+			closeErr := stream.Close()
+			compatCheck(test, err)
+			compatCheck(test, closeErr)
+			if !bytes.Equal(body, req.Expected) {
+				test.Fatal("wrong exact-producer artifact bytes")
+			}
+		} else if req.Denied && reader != nil {
+			test.Fatal("denied artifact returned a reader")
+		}
+	default:
+		test.Fatalf("unknown operation: %s", req.Operation)
+	}
+	if !req.Denied {
+		compatCheck(test, readErr)
+	} else if !errors.Is(readErr, jobdb.ErrLeasePermissionDenied) || errors.Is(readErr, jobdb.ErrExecutionLeaseLost) || jobdb.IsExecutionInfrastructureError(readErr) {
+		test.Fatalf("wrong retained-read denial: %v", readErr)
+	}
+}
+
 func storageInventory(t *testing.T, root string) map[string][32]byte {
 	t.Helper()
 	out := map[string][32]byte{}
@@ -252,15 +330,29 @@ func TestRetainedReadBaselineCompatibility(t *testing.T) {
 		gate := &compatGate{ConsumerRuntime: r, ConfigurationAdmin: r, JobSchemaRegistry: r}
 		server := httptest.NewServer(celltest.Handler(remote.NewConsumerServer(gate)))
 		defer server.Close()
+		client, err := remote.New(server.URL, server.Client())
+		compatCheck(t, err)
 		for _, wrapped := range []bool{false, true} {
 			for _, op := range []string{"job", "list", "chapter", "artifact", "open"} {
 				t.Run(fmt.Sprintf("%s/wrapped=%t", op, wrapped), func(t *testing.T) {
+					resetGate := func() { gate.set("", jobdb.JobKey{}, nil) }
+					t.Cleanup(resetGate)
 					key := keys[0]
 					if op == "artifact" || op == "open" {
 						key = keys[1]
 					}
-					q := baselineRequest{URL: server.URL, Operation: op, Key: key, Expected: payload}
-					runBaseline(t, binary, q)
+					req := baselineRequest{URL: server.URL, Operation: op, Key: key, Expected: payload}
+					checkBothClients := func(denied bool) {
+						read := req
+						read.Denied = denied
+						checkCompatibleRead(t, ctx, client, read)
+						read.ExpectMissingGoalFields = op == "job" && !denied
+						out := runBaseline(t, binary, read)
+						if read.ExpectMissingGoalFields {
+							t.Logf("baseline job response incompatibility: %s", bytes.TrimSpace(out))
+						}
+					}
+					checkBothClients(false)
 					// Selected metadata remains accessible when only the producer is revoked.
 					failure := error(jobdb.ErrLeasePermissionDenied)
 					if wrapped {
@@ -268,13 +360,11 @@ func TestRetainedReadBaselineCompatibility(t *testing.T) {
 					}
 					gate.set(op, key, failure)
 					if key == keys[1] {
-						runBaseline(t, binary, baselineRequest{URL: server.URL, Operation: "job", Key: keys[0]})
+						checkCompatibleRead(t, ctx, client, baselineRequest{Operation: "job", Key: keys[0]})
 					}
-					q.Denied = true
-					runBaseline(t, binary, q)
-					gate.set("", jobdb.JobKey{}, nil)
-					q.Denied = false
-					runBaseline(t, binary, q)
+					checkBothClients(true)
+					resetGate()
+					checkBothClients(false)
 				})
 			}
 		}

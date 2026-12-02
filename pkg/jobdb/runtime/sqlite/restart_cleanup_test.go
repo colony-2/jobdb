@@ -48,7 +48,7 @@ func TestRestartStagesDatabaseBackedOutputBeforeWriter(t *testing.T) {
 
 func TestRestartPublicationFailureRollsBackHistory(t *testing.T) {
 	for _, transport := range []string{"native", "http"} {
-		for _, failure := range []string{"scheduler", "goal", "append", "commit"} {
+		for _, failure := range []string{"scheduler", "provenance", "append", "commit"} {
 			for _, extra := range []bool{false, true} {
 				if failure == "append" && !extra {
 					continue
@@ -87,8 +87,8 @@ func TestRestartPublicationFailureRollsBackHistory(t *testing.T) {
 					switch failure {
 					case "scheduler":
 						trigger = `CREATE TRIGGER fail_restart BEFORE INSERT ON jobdb_jobs WHEN NEW.job_id='destination' BEGIN SELECT RAISE(ABORT, 'injected publication failure'); END`
-					case "goal":
-						trigger = `CREATE TRIGGER fail_restart BEFORE UPDATE OF goal_origin ON jobdb_jobs WHEN NEW.job_id='destination' AND NEW.goal_origin=1 BEGIN SELECT RAISE(ABORT, 'injected goal failure'); END`
+					case "provenance":
+						trigger = `CREATE TRIGGER fail_restart BEFORE INSERT ON jobdb_restart_sources WHEN NEW.job_id='destination' BEGIN SELECT RAISE(ABORT, 'injected provenance failure'); END`
 					case "append":
 						trigger = `CREATE TRIGGER fail_restart BEFORE INSERT ON jobdb_chapter_artifacts WHEN NEW.story_id='destination' BEGIN SELECT RAISE(ABORT, 'injected append failure'); END`
 					case "commit":
@@ -116,7 +116,7 @@ func TestRestartPublicationFailureRollsBackHistory(t *testing.T) {
 						}
 						// Public access is guarded even when private history leaks;
 						// inspect all destination storage as well as public reads.
-						for table, key := range map[string]string{"jobdb_jobs": "job_id", "jobdb_goal_preparations": "job_id", "jobdb_submission_receipts": "job_id", "jobdb_chapter_stories": "story_id", "jobdb_chapter_chapters": "story_id", "jobdb_chapter_artifacts": "story_id"} {
+						for table, key := range map[string]string{"jobdb_jobs": "job_id", "jobdb_job_preparations": "job_id", "jobdb_restart_sources": "job_id", "jobdb_submission_receipts": "job_id", "jobdb_chapter_stories": "story_id", "jobdb_chapter_chapters": "story_id", "jobdb_chapter_artifacts": "story_id"} {
 							var count int
 							require.NoError(t, local.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE "+key+"='destination'").Scan(&count))
 							require.Zero(t, count, table)

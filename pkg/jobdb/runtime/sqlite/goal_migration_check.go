@@ -87,6 +87,10 @@ type GoalMigrationReport struct {
 // A blocked report accompanies ErrGoalMigrationBlocked. Other errors accompany
 // an ERROR verdict and must not be interpreted as a convertible source.
 func CheckGoalMigration(ctx context.Context, path string) (report GoalMigrationReport, err error) {
+	return checkMigrationPath(ctx, path, inspectGoalMigration)
+}
+
+func checkMigrationPath(ctx context.Context, path string, inspect func(context.Context, *sql.Tx, *GoalMigrationReport) error) (report GoalMigrationReport, err error) {
 	report = newGoalMigrationReport()
 	defer func() {
 		if err != nil && !errors.Is(err, ErrGoalMigrationBlocked) {
@@ -124,14 +128,12 @@ func CheckGoalMigration(ctx context.Context, path string) (report GoalMigrationR
 		return report, err
 	}
 	defer tx.Rollback()
-	// The manual converter must call this same inspector after acquiring its
-	// own conversion lock. A previously returned report is never that decision.
-	err = inspectGoalMigration(ctx, tx, &report)
+	err = inspect(ctx, tx, &report)
 	return report, err
 }
 
 func newGoalMigrationReport() GoalMigrationReport {
-	return GoalMigrationReport{TargetFormat: currentFormat, Verdict: "BLOCKED", Tenants: []GoalMigrationTenant{}, Goals: []GoalMigrationPlan{}, DroppedMemberships: []GoalMigrationMembership{}, Issues: []GoalMigrationIssue{}}
+	return GoalMigrationReport{TargetFormat: retainedGoalFormat, Verdict: "BLOCKED", Tenants: []GoalMigrationTenant{}, Goals: []GoalMigrationPlan{}, DroppedMemberships: []GoalMigrationMembership{}, Issues: []GoalMigrationIssue{}}
 }
 
 func (r *GoalMigrationReport) issue(code, tenant, goal, job, wait, message string) {
@@ -170,7 +172,7 @@ func inspectGoalMigration(ctx context.Context, tx *sql.Tx, report *GoalMigration
 		report.Verdict = "EMPTY"
 		return nil
 	}
-	if report.SourceFormat >= 13 && report.SourceFormat <= currentFormat {
+	if report.SourceFormat >= 13 && report.SourceFormat <= retainedGoalFormat {
 		if err := validateRetainedSchemaForFormat(ctx, tx, report.SourceFormat); err != nil {
 			report.issue("inconsistent_schema", "", "", "", "", err.Error())
 			return report.finish()
@@ -190,7 +192,7 @@ func inspectGoalMigration(ctx context.Context, tx *sql.Tx, report *GoalMigration
 				return report.finish()
 			}
 		}
-		if report.SourceFormat == currentFormat {
+		if report.SourceFormat == retainedGoalFormat {
 			report.Verdict = "CURRENT"
 		} else {
 			report.Verdict = "READY"

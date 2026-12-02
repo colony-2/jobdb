@@ -78,8 +78,8 @@ type ResolvedCell struct {
 func (c Cell) Resolved() ResolvedCell {
 	return ResolvedCell{Cell: c.Name, CellID: c.ID, CellRepo: c.Repo}
 }
-func (c ResolvedCell) Handle(key JobKey, goal string) JobHandle {
-	return JobHandle{JobKey: key, GoalID: goal, Cell: c.Cell, CellID: c.CellID, CellRepo: c.CellRepo}
+func (c ResolvedCell) Handle(key JobKey) JobHandle {
+	return JobHandle{JobKey: key, Cell: c.Cell, CellID: c.CellID, CellRepo: c.CellRepo}
 }
 
 type CellRuntime interface {

@@ -285,9 +285,13 @@ restored access. The initial remote race sweep also exercises this fixture.
 The hook separately runs `scripts/testdata/retained-read-compatibility`, which Go
 excludes from `./...`. It compiles an isolated helper at exact baseline commit
 `f885723cc03ce9c8b52365390dca9601109d2c7e` (canonical tag `v0.0.94`), checks its
-resolution/download origins and linked dependency, and tests the old HTTP client
-against the candidate ConsumerServer. It also creates real baseline storage:
-current format-14 constructors refuse its format 11 without conversion. That
+resolution/download origins and linked dependency, and tests both clients
+against the candidate ConsumerServer. Authorized job detail explicitly fails to
+decode in the pinned client because it requires retired goal fields; the current
+client must read it successfully. Both clients must preserve typed denials and
+authorized chapter and artifact reads, including artifact stream authorization.
+The fixture also creates real baseline storage: format-16 constructors refuse its
+format 11 without explicit conversion. That
 reopening compatibility is reported as failed; the assessment checks unchanged
 files and successful reopening by the baseline reader. HTTP behavior and the
 assessment itself are required gates. This does not certify whole-module API or

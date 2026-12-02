@@ -58,7 +58,7 @@ func newRootCmd() *cobra.Command {
 		newSecretsCmd(),
 		newConfigurationCmd(),
 		newJobsCmd(),
-		newGoalsCmd(),
+		newDependencyWaitsCmd(),
 		newToyCmd(&listenAddr, &secretProvidersFile),
 		newHealthcheckCmd(),
 	)
@@ -85,6 +85,7 @@ func newSQLiteCmd(listenAddr *string, dbPath *string, sqliteDSN *string, blobDir
 		},
 	}
 	cmd.AddCommand(newSQLiteCheckMigrateCmd(), newSQLiteMigrateCmd())
+	cmd.AddCommand(newSQLiteRetirementCmd(false), newSQLiteRetirementCmd(true))
 	return cmd
 }
 

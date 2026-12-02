@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 )
 
@@ -84,5 +85,5 @@ func submissionDescriptorsEqual(a, b string) bool {
 		return false
 	}
 	right, err := normalizeSubmissionAvailability(goalstate.Preparation{Descriptor: b})
-	return err == nil && left.Descriptor == right.Descriptor
+	return err == nil && (left.Descriptor == right.Descriptor || exactinput.EquivalentDescriptors(left.Descriptor, right.Descriptor))
 }

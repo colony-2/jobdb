@@ -56,7 +56,7 @@ func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, 
 		if _, err = tx.ExecContext(ctx, `UPDATE jobdb_jobs SET archived_at_ns=?,completion_status='failed_app',completion_detail=?,payload=?,route_task_type='',lease_id=NULL,lease_worker_id=NULL,lease_expires_at_ns=NULL,alternate_job_type=NULL,alternate_task_type=NULL,alternate_at_ns=NULL,wait_deadline_ns=NULL,updated_at_ns=? WHERE tenant_id=? AND job_id=?`, now, outcome.Error.Message, raw, now, key.TenantId, key.JobId); err != nil {
 			return err
 		}
-		return goalEngine(ctx, tx).Complete(key)
+		return waitEngine(ctx, tx, timeFromNS(now)).Complete(key)
 	})
 }
 func (r *Runtime) failWaitingPayload(ctx context.Context, old jobRow, ch jobdb.Chapter, size *jobdb.ChapterApplicationPayloadError) error {

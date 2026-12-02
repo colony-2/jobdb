@@ -385,7 +385,7 @@ func (l *fakeExecutionLease) SubmitJob(_ context.Context, req SubmitJobRequest) 
 	}
 	l.submitJobCalls = append(l.submitJobCalls, req)
 	l.mu.Unlock()
-	return JobHandle{GoalID: "child-goal", JobKey: JobKey{TenantId: req.Job.TenantId, JobId: req.Job.JobID}}, nil
+	return JobHandle{JobKey: JobKey{TenantId: req.Job.TenantId, JobId: req.Job.JobID}}, nil
 }
 
 func (l *fakeExecutionLease) SubmitRestartJob(_ context.Context, req SubmitRestartJobRequest) (JobHandle, error) {
@@ -398,7 +398,7 @@ func (l *fakeExecutionLease) SubmitRestartJob(_ context.Context, req SubmitResta
 	}
 	l.submitRestartCalls = append(l.submitRestartCalls, req)
 	l.mu.Unlock()
-	return JobHandle{GoalID: "restart-goal", JobKey: JobKey{TenantId: req.Job.PriorJobKey.TenantId, JobId: req.Job.JobID}}, nil
+	return JobHandle{JobKey: JobKey{TenantId: req.Job.PriorJobKey.TenantId, JobId: req.Job.JobID}}, nil
 }
 
 func (l *fakeExecutionLease) snapshot() (int, int, []CompleteExecutionRequest, []RescheduleExecutionRequest) {
@@ -451,9 +451,6 @@ func TestWorkerRunnerContextSubmitJobUsesLease(t *testing.T) {
 		t.Fatalf("restart key = %+v", restartKey)
 	}
 
-	if childKeyHandle.GoalID != "child-goal" || restartKeyHandle.GoalID != "restart-goal" {
-		t.Fatal("submission lost goal identity")
-	}
 	if lease.submitRestartCalls[0].RequestID != "stable-restart" {
 		t.Fatal("restart lost request ID")
 	}

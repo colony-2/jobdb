@@ -85,7 +85,7 @@ func TestConsumerRuntimeExecutionWorkerAndReplay(t *testing.T) {
 			require.Equal(t, before, after)
 			detail, err := wf.GetJobRun(replayCtx, struct{ jobdb.JobRunReader }{rt}, jobdb.GetJobRunRequest{JobKey: handle.JobKey})
 			require.NoError(t, err)
-			require.Equal(t, handle.GoalID, detail.Job.GoalID)
+			require.Equal(t, handle.JobKey, detail.Job.JobKey)
 		})
 	}
 }

@@ -239,7 +239,7 @@ func TestExecutionRepeatedRestartStillTimesOut(t *testing.T) {
 // must neither leak into a gate-free restart nor satisfy a different dependency.
 func TestExecutionRepeatedRestartAdmission(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite", "remote"} {
-		for _, mode := range []string{"prerequisite", "goal"} {
+		for _, mode := range []string{"prerequisite"} {
 			t.Run(backend+"/"+mode, func(t *testing.T) {
 				rt := alternateRuntime(t, backend)
 				ctx := celltest.Context(context.Background())
@@ -255,13 +255,9 @@ func TestExecutionRepeatedRestartAdmission(t *testing.T) {
 				out, err := runExecutionTest(t, rt, success, producer)
 				require.NoError(t, err)
 				require.Equal(t, wf.JobRunCompleted, out.Status)
-				successInfo, err := rt.GetJob(ctx, success)
-				require.NoError(t, err)
 				failure := submitExecutionTest(t, rt, producer)
-				failureInfo, err := rt.GetJob(ctx, failure)
-				require.NoError(t, err)
 				if mode == "goal" {
-					_, err = rt.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: "tenant", GoalID: failureInfo.GoalID}, Message: "replacement dependency failed"})
+					err = rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: failure})
 					require.NoError(t, err)
 				} else {
 					producer.Execute = func(wf.ExecutionContext, jobdb.JobData) (jobdb.JobData, error) {
@@ -279,15 +275,11 @@ func TestExecutionRepeatedRestartAdmission(t *testing.T) {
 				for generation := 1; generation <= 3; generation++ {
 					request := jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: source, ExecutionRestart: &jobdb.ExecutionRestart{ScopeID: target}}
 					if generation != 2 {
-						dependency, goal := success, successInfo.GoalID
+						dependency := success
 						if generation == 3 {
-							dependency, goal = failure, failureInfo.GoalID
+							dependency = failure
 						}
-						if mode == "goal" {
-							request.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: goal}, Condition: jobdb.JobPrereqSuccess}}
-						} else {
-							request.Prerequisites = []jobdb.JobPrerequisite{{JobID: dependency.JobId, Condition: jobdb.JobPrereqSuccess}}
-						}
+						request.Prerequisites = []jobdb.JobPrerequisite{{JobID: dependency.JobId, Condition: jobdb.JobPrereqSuccess}}
 					}
 					h, err := rt.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: request})
 					require.NoError(t, err)
@@ -307,11 +299,7 @@ func TestExecutionRepeatedRestartAdmission(t *testing.T) {
 						// Also fork directly from the successful gated restart
 						// with a failing replacement gate, before advancing source.
 						replacement := jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: source, ExecutionRestart: &jobdb.ExecutionRestart{ScopeID: target}}
-						if mode == "goal" {
-							replacement.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: failureInfo.GoalID}, Condition: jobdb.JobPrereqSuccess}}
-						} else {
-							replacement.Prerequisites = []jobdb.JobPrerequisite{{JobID: failure.JobId, Condition: jobdb.JobPrereqSuccess}}
-						}
+						replacement.Prerequisites = []jobdb.JobPrerequisite{{JobID: failure.JobId, Condition: jobdb.JobPrereqSuccess}}
 						rejected, err := rt.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: replacement})
 						require.NoError(t, err)
 						outcome, err := runExecutionTest(t, rt, rejected.JobKey, w, task)

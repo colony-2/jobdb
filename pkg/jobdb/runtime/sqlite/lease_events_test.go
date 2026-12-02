@@ -85,9 +85,9 @@ func TestLeaseEventRetainedReopen(t *testing.T) {
 	require.NoError(t, e)
 	require.Len(t, page.Events, 1)
 	require.NotEmpty(t, page.NextPageToken)
-	// Origin retention rejects physical removal without disturbing events.
+	// Removing an ordinary job must not disturb its historical events.
 	_, e = reopened.db.Exec(`DELETE FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId)
-	require.Error(t, e)
+	require.NoError(t, e)
 	page, e = reopened.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant"})
 	require.NoError(t, e)
 	require.Len(t, page.Events, 4)
@@ -138,13 +138,11 @@ func TestLeaseEventQueriesAndPlans(t *testing.T) {
 			}
 		}
 	}
-	page, e := r.ListLeaseEvents(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant"})
-	require.NoError(t, e)
 	scope, e := loadLeaseEventScope(ctx, db, "tenant")
 	require.NoError(t, e)
 	ids, e := scope.LeaseEventScope(ctx, jobdb.ListLeaseEventsRequest{TenantID: "tenant"})
 	require.NoError(t, e)
-	for _, q := range []jobdb.ListLeaseEventsRequest{{TenantID: "tenant", PageSize: 100}, {TenantID: "tenant", JobIDs: []string{"job"}, PageSize: 1}, {TenantID: "tenant", GoalIDs: []string{page.Events[0].GoalID}, PageSize: 200}} {
+	for _, q := range []jobdb.ListLeaseEventsRequest{{TenantID: "tenant", PageSize: 100}, {TenantID: "tenant", JobIDs: []string{"job"}, PageSize: 1}, {TenantID: "tenant", EventTypes: []jobdb.LeaseEventType{jobdb.LeaseEventRenewed}, PageSize: 200}} {
 		query, args := leaseEventQuery(q, ids, nil)
 		rows, e := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 		require.NoError(t, e)

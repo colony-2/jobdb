@@ -52,7 +52,7 @@ func (l *executionLease) checkExpiry() error {
 func (l *executionLease) LeaseSchemaHash() string { return l.schemaHash }
 
 func (l *executionLease) Job() jobdb.JobHandle {
-	return l.cell.Handle(l.jobKey, l.goalID)
+	return l.cell.Handle(l.jobKey)
 }
 
 func (l *executionLease) Route() jobdb.Route { return l.route }
@@ -225,7 +225,7 @@ WHERE tenant_id = ? AND job_id = ?`,
 		if err != nil {
 			return err
 		}
-		return goalEngine(ctx, tx).Complete(jobKey)
+		return waitEngine(ctx, tx, now).Complete(jobKey)
 	})
 }
 
@@ -291,12 +291,12 @@ func (r *Runtime) RescheduleJobWithLeaseByID(ctx context.Context, jobKey jobdb.J
 		}
 		waitID := ""
 		if row.dependencyWaitID != "" && (req.DependencyWait == nil || req.DependencyWait.WaitID != row.dependencyWaitID) {
-			if err := goalEngine(ctx, tx).CloseConsumer(jobKey); err != nil {
+			if err := waitEngine(ctx, tx, now).CloseConsumer(jobKey); err != nil {
 				return err
 			}
 		}
 		if req.DependencyWait != nil {
-			if _, err := goalEngine(ctx, tx).Register(jobKey, *req.DependencyWait, false); err != nil {
+			if _, err := waitEngine(ctx, tx, now).Register(jobKey, *req.DependencyWait, false); err != nil {
 				return err
 			}
 			waitID = req.DependencyWait.WaitID
@@ -379,7 +379,7 @@ func (r *Runtime) ValidateExecutionLeaseByID(ctx context.Context, key jobdb.JobK
 	if err != nil {
 		return jobdb.LeaseValidity{}, err
 	}
-	return jobdb.LeaseValidity{ExecutionState: rowExecutionState(row), ClientPayloadRevision: row.clientPayloadRevision, Cell: row.cell, GoalID: row.goalID, ExpiresAt: timeFromNS(row.leaseExpiresAtNS.Int64), Route: row.nextRoute}, nil
+	return jobdb.LeaseValidity{ExecutionState: rowExecutionState(row), ClientPayloadRevision: row.clientPayloadRevision, Cell: row.cell, ExpiresAt: timeFromNS(row.leaseExpiresAtNS.Int64), Route: row.nextRoute}, nil
 }
 
 func (r *Runtime) validateLease(ctx context.Context, jobKey jobdb.JobKey, leaseID string, workerID string) (jobRow, error) {

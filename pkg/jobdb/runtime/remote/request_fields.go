@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
 )
 
@@ -41,9 +42,36 @@ func strictRequestFields(next runtimeapi.StrictHandlerFunc, _ string) runtimeapi
 					return nil, badRequest(err.Error())
 				}
 			}
+			if body.IsValid() {
+				if err := validateExactRequest(body.Interface()); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return next(ctx, w, r, request)
 	}
+}
+
+func validateExactRequest(body any) error {
+	switch body := body.(type) {
+	case *runtimeapi.SubmitJobRequest:
+		if body != nil {
+			return exactinput.Submit(jobdb.SubmitJob{GoalID: stringValue(body.Job.GoalId), Dependencies: dependenciesFromAPI(body.Job.Dependencies)})
+		}
+	case *runtimeapi.SubmitRestartJobRequest:
+		if body != nil {
+			return exactinput.Restart(jobdb.SubmitRestartJob{ShareGoal: boolValue(body.Job.ShareGoal), Dependencies: dependenciesFromAPI(body.Job.Dependencies)})
+		}
+	case *runtimeapi.ListJobsRequest:
+		if body != nil && len(cloneStringSlice(body.GoalIds)) != 0 {
+			return jobdb.ErrJobGoalSemanticsUnsupported
+		}
+	case *runtimeapi.RescheduleExecutionRequest:
+		if body != nil && body.DependencyWait != nil {
+			return jobdb.ValidateDependencies(body.DependencyWait.Dependencies)
+		}
+	}
+	return nil
 }
 
 func validateRequestFields(raw []byte, t reflect.Type, path string) error {

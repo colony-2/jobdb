@@ -23,7 +23,7 @@ func (terminalReplayContractRuntime) GetChapter(context.Context, ChapterRef) (Ch
 
 func TestReplayRejectsTerminalRecordBeforeHistoryOrCallbacks(t *testing.T) {
 	for _, kind := range []jobdb.JobRecordKind{jobdb.JobRecordGoalFailure, jobdb.JobRecordMigratedGoalFailure} {
-		info := JobInfo{RecordKind: kind, Cell: "work", CellID: "cell", CellRepo: "example.test/work", GoalID: "goal",
+		info := JobInfo{RecordKind: kind, Cell: "work", CellID: "cell", CellRepo: "example.test/work",
 			Status: JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: "reason",
 			TerminalFailure: &jobdb.GoalFailure{Code: "goal_failed", GoalID: "goal", Message: "reason", FailedAt: time.Now().UTC()}}
 		value, err := replayRuntimeJob(context.Background(), terminalReplayContractRuntime{info: info}, &replayWorkSet{engine: &workerEngine{}, jobKey: JobKey{TenantId: "tenant", JobId: "failure"}})

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 )
 
 type Job struct {
@@ -28,10 +29,10 @@ type Store interface {
 	SaveGoal(jobdb.GoalInfo) error
 	Candidates(jobdb.GoalKey) ([]Job, error)
 	Goals(jobdb.JobKey) ([]jobdb.GoalKey, error)
-	Wait(jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error)
-	SaveWait(jobdb.DependencyWaitInfo) error
-	ConsumerWaits(jobdb.JobKey) ([]jobdb.DependencyWaitInfo, error)
-	TargetWaits(string, jobdb.DependencyTarget) ([]jobdb.DependencyWaitInfo, error)
+	Wait(jobdb.DependencyWaitKey) (waitstate.Record, error)
+	SaveWait(waitstate.Record) error
+	ConsumerWaits(jobdb.JobKey) ([]waitstate.Record, error)
+	TargetWaits(string, jobdb.DependencyTarget) ([]waitstate.Record, error)
 }
 
 type Engine struct {
@@ -191,12 +192,12 @@ func (e Engine) CloseConsumer(key jobdb.JobKey) error {
 	}
 	return nil
 }
-func (e Engine) Register(key jobdb.JobKey, req jobdb.DependencyWait, submission bool) (jobdb.DependencyWaitInfo, error) {
+func (e Engine) Register(key jobdb.JobKey, req jobdb.DependencyWait, submission bool) (waitstate.Record, error) {
 	if err := jobdb.ValidateDependencyWait(&req, submission); err != nil {
-		return jobdb.DependencyWaitInfo{}, err
+		return waitstate.Record{}, err
 	}
 	if _, err := e.Store.Job(key); err != nil {
-		return jobdb.DependencyWaitInfo{}, err
+		return waitstate.Record{}, err
 	}
 	wk := jobdb.DependencyWaitKey{JobKey: key, WaitID: req.WaitID}
 	old, err := e.Store.Wait(wk)
@@ -213,7 +214,7 @@ func (e Engine) Register(key jobdb.JobKey, req jobdb.DependencyWait, submission 
 	if !errors.Is(err, jobdb.ErrDependencyWaitNotFound) {
 		return old, err
 	}
-	w := jobdb.DependencyWaitInfo{JobKey: key, WaitID: req.WaitID, Deadline: req.Deadline, State: jobdb.DependencyPending, Dependencies: make([]jobdb.DependencyResolution, len(req.Dependencies))}
+	w := waitstate.Record{JobKey: key, WaitID: req.WaitID, Deadline: req.Deadline, State: jobdb.DependencyPending, Dependencies: make([]waitstate.Resolution, len(req.Dependencies))}
 	for i, d := range req.Dependencies {
 		if d.Target.JobID == key.JobId {
 			return w, jobdb.ErrDependencyCycle
@@ -227,7 +228,7 @@ func (e Engine) Register(key jobdb.JobKey, req jobdb.DependencyWait, submission 
 				return w, err
 			}
 		}
-		w.Dependencies[i] = jobdb.DependencyResolution{Target: d.Target, Condition: d.Condition, State: jobdb.DependencyPending}
+		w.Dependencies[i] = waitstate.Resolution{Target: d.Target, Condition: d.Condition, State: jobdb.DependencyPending}
 	}
 	w, err = e.Evaluate(w)
 	if err != nil {
@@ -241,7 +242,7 @@ func (e Engine) Register(key jobdb.JobKey, req jobdb.DependencyWait, submission 
 	}
 	return w, nil
 }
-func sameDescriptor(w jobdb.DependencyWaitInfo, r jobdb.DependencyWait) bool {
+func sameDescriptor(w waitstate.Record, r jobdb.DependencyWait) bool {
 	if !reflect.DeepEqual(w.Deadline, r.Deadline) || len(w.Dependencies) != len(r.Dependencies) {
 		return false
 	}
@@ -252,7 +253,7 @@ func sameDescriptor(w jobdb.DependencyWaitInfo, r jobdb.DependencyWait) bool {
 	}
 	return true
 }
-func closePending(w *jobdb.DependencyWaitInfo) {
+func closePending(w *waitstate.Record) {
 	for i := range w.Dependencies {
 		if w.Dependencies[i].State == jobdb.DependencyPending {
 			w.Dependencies[i].State = jobdb.DependencyCancelled
@@ -263,7 +264,7 @@ func closePending(w *jobdb.DependencyWaitInfo) {
 
 // Evaluate projects timeouts without requiring a write on inspection. Every
 // mutation uses this same rule before persisting a new resolution.
-func (e Engine) Evaluate(w jobdb.DependencyWaitInfo) (jobdb.DependencyWaitInfo, error) {
+func (e Engine) Evaluate(w waitstate.Record) (waitstate.Record, error) {
 	if w.State != jobdb.DependencyPending {
 		return w, nil
 	}

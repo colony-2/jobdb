@@ -174,9 +174,8 @@ func TestParentIdentityHTTPAuthority(t *testing.T) {
 			require.Less(t, status, 500)
 			_, err = allowed.SubmitJob(ctx, req)
 			require.Error(t, err)
-			info, err := f.backend.GetJob(ctx, child.JobKey)
+			_, err = f.backend.GetJob(ctx, child.JobKey)
 			require.NoError(t, err)
-			require.Equal(t, child.GoalID, info.GoalID)
 		})
 	}
 }

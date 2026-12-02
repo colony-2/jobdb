@@ -34,9 +34,6 @@ type JobSummary struct {
 	BlockingWaitSummary      *DependencyWaitSummary
 	// Deprecated: use GetJob or GetDependencyWait. Not populated by compact lists.
 	BlockingWait *DependencyWaitInfo
-	GoalID       string
-	// Deprecated: always empty; membership is the immutable primary GoalID.
-	OtherGoalIDs []string
 	JobKey       JobKey
 	Status       JobStatus
 	// CompletionStatus is the persisted terminal outcome, independent of Status.

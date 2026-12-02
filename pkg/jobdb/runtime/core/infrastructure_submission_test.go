@@ -16,7 +16,7 @@ type submissionFaultScheduler struct {
 }
 
 func (s submissionFaultScheduler) PrepareJob(_ context.Context, q JobPreparation) (PreparedJob, error) {
-	return PreparedJob{Key: q.Key, Target: jobdb.ResolvedCell{Cell: "test", CellID: "cell", CellRepo: "example.test/test"}, GoalID: "goal"}, s.failure
+	return PreparedJob{Key: q.Key, Target: jobdb.ResolvedCell{Cell: "test", CellID: "cell", CellRepo: "example.test/test"}}, s.failure
 }
 func (s submissionFaultScheduler) DiscardJobPreparation(context.Context, jobdb.JobKey) error {
 	return nil

@@ -73,20 +73,4 @@ func Run(test *testing.T, runtime jobdb.ConsumerRuntime, fullRuntime bool) {
 	again, err = runtime.SubmitRestartJob(ctx, restartReq)
 	require.NoError(test, err)
 	require.Equal(test, restarted, again)
-	if !fullRuntime {
-		return
-	}
-
-	failReq := jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: tenant, GoalID: generated.GoalID}, Message: "test failure allocation"}
-	failed, err := runtime.FailGoal(ctx, failReq)
-	require.NoError(test, err)
-	require.Regexp(test, `^C2[0-9A-Za-z]{27}$`, failed.FailureJobID)
-	closure := jobdb.JobKey{TenantId: tenant, JobId: failed.FailureJobID}
-	lookup(closure)
-	info, err := runtime.GetJob(ctx, closure)
-	require.NoError(test, err)
-	require.Equal(test, jobdb.JobRecordGoalFailure, info.RecordKind)
-	replay, err := runtime.FailGoal(ctx, failReq)
-	require.NoError(test, err)
-	require.Equal(test, failed, replay)
 }

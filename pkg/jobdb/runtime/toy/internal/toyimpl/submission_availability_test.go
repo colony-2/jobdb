@@ -24,10 +24,16 @@ func TestSubmissionAvailabilityBoundary(t *testing.T) {
 					dep.Condition = jobdb.JobPrereqComplete
 				}
 				if kind == "goal-success" {
-					dep.Target = jobdb.DependencyTarget{GoalID: p.GoalID}
+					dep.Target = jobdb.DependencyTarget{GoalID: "retired-goal"}
 				}
 				at := time.Now().UTC().Add(time.Hour)
 				h, err := celltest.Submit(rt, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", Cell: "test", CellRepo: "example.test/test", JobID: "consumer", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil), AvailableAt: &at, Dependencies: []jobdb.Dependency{dep}}})
+				if kind == "goal-success" {
+					require.ErrorIs(t, err, jobdb.ErrInvalidDependency)
+					require.Empty(t, h)
+					require.Len(t, rt.engine.jobRecords, 1)
+					return
+				}
 				require.NoError(t, err)
 				if resolved {
 					l, err := rt.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: p.JobKey, WorkerID: "producer", Routes: []jobdb.Route{{JobType: "work"}}})

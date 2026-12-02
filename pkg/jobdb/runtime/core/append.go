@@ -192,7 +192,7 @@ func (s AppendService) StartOrAppendJob(ctx context.Context, req jobdb.StartOrAp
 						return jobdb.JobHandle{}, errors.Join(err, releaseErr)
 					}
 					if err == nil && open {
-						return tail.Cell.Handle(tail.JobKey, tail.GoalID), nil
+						return tail.Cell.Handle(tail.JobKey), nil
 					}
 					if err != nil && !errors.Is(err, jobdb.ErrConflict) {
 						return jobdb.JobHandle{}, err
@@ -496,18 +496,17 @@ func (s AppendService) publish(ctx context.Context, key jobdb.JobKey, chain Appe
 		return jobdb.JobHandle{}, false, fmt.Errorf("%w: append start does not match generation %d at %q", jobdb.ErrConflict, generation, key.JobId)
 	}
 	// A stable descriptor intentionally excludes the caller's template and parent.
-	prepared, err := s.Scheduler.PrepareJob(ctx, JobPreparation{Key: key, Cell: facts.Cell.Cell, CellRepo: facts.Cell.CellRepo, Target: facts.Cell, Descriptor: fmt.Sprintf(`{"kind":"start-or-append","id":%q}`, key.JobId)})
+	_, err = s.Scheduler.PrepareJob(ctx, JobPreparation{Key: key, Cell: facts.Cell.Cell, CellRepo: facts.Cell.CellRepo, Target: facts.Cell, Descriptor: fmt.Sprintf(`{"kind":"start-or-append","id":%q}`, key.JobId)})
 	err = jobdb.ClassifyRuntimeIO(err, "prepare_append_job", &key, nil)
 	if err != nil {
 		return jobdb.JobHandle{}, false, err
 	}
-	facts.GoalID = prepared.GoalID
 	stored, err := s.Scheduler.CreateJob(ctx, facts)
 	err = jobdb.ClassifyRuntimeIO(err, "publish_append_job", &key, nil)
 	if err != nil {
 		return jobdb.JobHandle{}, false, err
 	}
-	return stored.Cell.Handle(key, stored.GoalID), created, nil
+	return stored.Cell.Handle(key), created, nil
 }
 
 func (l *executionLease) StartOrAppendJob(ctx context.Context, q jobdb.StartOrAppendJobRequest) (jobdb.JobHandle, error) {

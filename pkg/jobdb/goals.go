@@ -119,13 +119,17 @@ const (
 	DependencyCancelled DependencyState = "CANCELLED"
 )
 
+type ExactDependencyTarget struct {
+	JobID string `json:"jobId"`
+}
+
 type DependencyResolution struct {
-	Target           DependencyTarget   `json:"target"`
-	Condition        JobPrereqCondition `json:"condition"`
-	State            DependencyState    `json:"state"`
-	SatisfiedByJobID string             `json:"satisfiedByJobId,omitempty"`
-	BlockedReason    string             `json:"blockedReason,omitempty"`
-	Failure          *GoalFailure       `json:"failure,omitempty"`
+	Target           ExactDependencyTarget `json:"target"`
+	Condition        JobPrereqCondition    `json:"condition"`
+	State            DependencyState       `json:"state"`
+	SatisfiedByJobID string                `json:"satisfiedByJobId,omitempty"`
+	BlockedReason    string                `json:"blockedReason,omitempty"`
+	Failure          *DependencyFailure    `json:"failure,omitempty"`
 }
 type DependencyWaitInfo struct {
 	JobKey                JobKey                 `json:"jobKey"`
@@ -134,7 +138,7 @@ type DependencyWaitInfo struct {
 	Deadline              *time.Time             `json:"deadline,omitempty"`
 	Dependencies          []DependencyResolution `json:"dependencies"`
 	FailedDependencyIndex *int                   `json:"failedDependencyIndex,omitempty"`
-	Failure               *GoalFailure           `json:"failure,omitempty"`
+	Failure               *DependencyFailure     `json:"failure,omitempty"`
 }
 
 func (w DependencyWaitInfo) Err() error {
@@ -146,31 +150,20 @@ func (w DependencyWaitInfo) Err() error {
 	case DependencyCancelled:
 		return context.Canceled
 	case DependencyFailed:
-		if w.Failure != nil && w.Failure.Code == "goal_failed" {
-			return &GoalFailedError{Failure: *w.Failure}
-		}
-		if w.Failure != nil {
-			return &dependencyFailedError{failure: *w.Failure}
+		if w.Failure != nil && w.Failure.Code == dependencyFailureCode && w.Failure.JobID != "" {
+			return &DependencyFailedError{Failure: *w.Failure}
 		}
 	}
 	return fmt.Errorf("invalid dependency outcome %s", w.State)
 }
 
-type dependencyFailedError struct{ failure GoalFailure }
-
-func (e *dependencyFailedError) Error() string      { return e.failure.Message }
-func (e *dependencyFailedError) NonRetryable() bool { return true }
-func (e *dependencyFailedError) Unwrap() error {
-	return &AppError{Payload: AppErrorPayload{Message: e.Error(), Level: "error", Attrs: map[string]interface{}{"_jobdb_dependency_failure": e.failure}}}
-}
-
 func ValidateDependencies(deps []Dependency) error {
 	seen := map[DependencyTarget]bool{}
 	for _, d := range deps {
-		if (strings.TrimSpace(d.Target.JobID) == "") == (strings.TrimSpace(d.Target.GoalID) == "") {
-			return fmt.Errorf("%w: exactly one jobId or goalId required", ErrInvalidDependency)
+		if d.Target.GoalID != "" || strings.TrimSpace(d.Target.JobID) == "" {
+			return fmt.Errorf("%w: an exact job target is required", ErrInvalidDependency)
 		}
-		if d.Condition != JobPrereqSuccess && (d.Condition != JobPrereqComplete || d.Target.GoalID != "") {
+		if d.Condition != JobPrereqSuccess && d.Condition != JobPrereqComplete {
 			return fmt.Errorf("%w: invalid target condition", ErrInvalidDependency)
 		}
 		if seen[d.Target] {
@@ -199,16 +192,9 @@ func ValidateDependencyReschedule(r RescheduleExecutionRequest) error {
 	return ValidateDependencyWait(r.DependencyWait, false)
 }
 
-// GoalRuntime is the retained goal and dependency contract.
-type GoalRuntime = ConsumerGoalRuntime
-
-// ConsumerGoalRuntime is the retained tenant-scoped goal and dependency API.
-// FailGoal with a message publishes a protected terminal failure record.
-type ConsumerGoalRuntime interface {
-	ListGoals(context.Context, ListGoalsRequest) (ListGoalsResponse, error)
+// DependencyWaitReader reads exact waits and retained consumer history.
+type DependencyWaitReader interface {
 	ListDependencyWaits(context.Context, ListDependencyWaitsRequest) (ListDependencyWaitsResponse, error)
-	GetGoal(context.Context, GoalKey) (GoalInfo, error)
-	FailGoal(context.Context, FailGoalRequest) (GoalInfo, error)
 	GetDependencyWait(context.Context, DependencyWaitKey) (DependencyWaitInfo, error)
 }
 
@@ -220,19 +206,6 @@ func (e *GoalFailedError) Unwrap() error {
 // GoalFailureFromAppError restores a goal failure from a persisted application error.
 func GoalFailureFromAppError(payload AppErrorPayload) (error, bool) {
 	value, ok := payload.Attrs["_jobdb_goal_failure"]
-	if !ok {
-		value, ok = payload.Attrs["_jobdb_dependency_failure"]
-		if ok {
-			raw, err := json.Marshal(value)
-			if err != nil {
-				return nil, false
-			}
-			var failure GoalFailure
-			if json.Unmarshal(raw, &failure) == nil && failure.Code == "job_dependency_failed" && failure.JobID != "" {
-				return &dependencyFailedError{failure: failure}, true
-			}
-		}
-	}
 	if !ok {
 		return nil, false
 	}

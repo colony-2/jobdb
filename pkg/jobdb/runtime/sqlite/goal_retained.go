@@ -135,7 +135,10 @@ func (s retainedGoalStore) Goal(key jobdb.GoalKey) (jobdb.GoalInfo, error) {
 		if err = json.Unmarshal(failure, &f); err != nil {
 			return g, fmt.Errorf("%w: invalid saved failure: %v", jobdb.ErrInvalidJobRecord, err)
 		}
-		info := jobdb.JobInfo{CellID: g.CellID, Cell: g.Cell, CellRepo: g.CellRepo, GoalID: key.GoalID, RecordKind: jobdb.JobRecordKind(kind.String), Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: detail.String, TerminalFailure: &f}
+		if f.GoalID != key.GoalID {
+			return g, invalidRetainedGoal("failure snapshot differs from retained goal")
+		}
+		info := jobdb.JobInfo{CellID: g.CellID, Cell: g.Cell, CellRepo: g.CellRepo, RecordKind: jobdb.JobRecordKind(kind.String), Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: detail.String, TerminalFailure: &f}
 		if err = info.ValidateRecord(); err != nil {
 			return g, err
 		}
@@ -337,7 +340,10 @@ func (s retainedGoalStore) insertFailure(g jobdb.GoalInfo, f jobdb.GoalFailure, 
 	if actual.CellID != g.CellID || actual.Cell != g.Cell || actual.CellRepo != g.CellRepo {
 		return jobdb.JobKey{}, invalidRetainedGoal("failure changes retained ownership")
 	}
-	info := jobdb.JobInfo{Cell: g.Cell, CellID: g.CellID, CellRepo: g.CellRepo, GoalID: g.GoalKey.GoalID, RecordKind: kind, Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: f.Message, TerminalFailure: &f}
+	if f.GoalID != g.GoalKey.GoalID {
+		return jobdb.JobKey{}, invalidRetainedGoal("failure snapshot differs from retained goal")
+	}
+	info := jobdb.JobInfo{Cell: g.Cell, CellID: g.CellID, CellRepo: g.CellRepo, RecordKind: kind, Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: f.Message, TerminalFailure: &f}
 	if err = info.ValidateRecord(); err != nil {
 		return jobdb.JobKey{}, err
 	}

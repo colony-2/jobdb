@@ -22,6 +22,7 @@ import (
 	sqliterowstore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/sqlite"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
@@ -36,10 +37,8 @@ func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jo
 }
 
 func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
-	var normalizeErr error
-	req.Job, normalizeErr = goalstate.CanonicalSelectedJob(req.Job)
-	if normalizeErr != nil {
-		return jobdb.JobHandle{}, normalizeErr
+	if err := exactinput.Submit(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
 	}
 	if err := jobdb.ValidateIdentifier(req.Job.JobType); err != nil {
 		return jobdb.JobHandle{}, err
@@ -91,7 +90,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		defer func() { handle, retErr = goalstate.FinishHandoff(ctx, store, prep, reserved.Published, handle, retErr) }()
 	}
 	if reserved.Published {
-		return reserved.AcceptedHandle(req.Job.GoalID != "")
+		return reserved.Target.Handle(reserved.Key), nil
 	}
 	jobID := req.Job.JobID
 	if jobID == "" {
@@ -172,14 +171,6 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	if err := r.ensureSubmittedJobRecord(ctx, jobKey, req.Job.JobType, storedMetadata, waitFor, jobPayload{RunPolicy: jobPolicy}, req.WorkerID, req.Job.AvailableAt, req.Job.ClientPayloadUpdate); err != nil {
 		return jobdb.JobHandle{}, submissionStorageError(err, "publish_job", jobKey, nil)
 	}
-	if req.Job.GoalID != "" {
-		published, err := r.PrepareJob(ctx, prep)
-		err = submissionStorageError(err, "publish_job", jobKey, nil)
-		if err != nil {
-			return jobdb.JobHandle{}, err
-		}
-		return published.AcceptedHandle(true)
-	}
 	return r.goalHandle(ctx, jobKey)
 }
 
@@ -188,6 +179,9 @@ func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJ
 }
 
 func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.SubmitRestartJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
+	if err := exactinput.Restart(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -231,7 +225,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		defer func() { handle, retErr = goalstate.FinishHandoff(ctx, store, prep, reserved.Published, handle, retErr) }()
 	}
 	if reserved.Published {
-		return reserved.Target.Handle(reserved.Key, reserved.GoalID), nil
+		return reserved.Target.Handle(reserved.Key), nil
 	}
 	job, executionRestart, err := runtimecore.ResolveExecutionRestart(ctx, r, req.Job)
 	if err != nil {
@@ -487,7 +481,7 @@ WHERE tenant_id = ? AND job_id = ? AND archived_at_ns IS NULL`,
 			return "", err
 		}
 	}
-	return jobdb.SupersedeCancelled, goalEngine(ctx, tx).Complete(req.JobKey)
+	return jobdb.SupersedeCancelled, waitEngine(ctx, tx, now).Complete(req.JobKey)
 }
 
 func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jobdb.ExecutionLease, error) {
@@ -849,7 +843,7 @@ func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (jobdb.JobInf
 		return jobdb.JobInfo{}, err
 	}
 	job := jobdb.JobInfo{AppendKey: row.appendKey.String, Cell: currentCellName, CellID: row.cell.CellID, CellRepo: row.cell.CellRepo, NextRoute: jobdb.CloneRoute(&row.nextRoute), WaitFor: waitFor, CompletionStatus: row.completionStatus.String, CompletionDetail: row.completionDetail.String, BlockingWait: blocking,
-		GoalID: row.goalID, OtherGoalIDs: nil, RecordKind: row.recordKind, TerminalFailure: jobdb.CloneGoalFailure(row.terminalFailure),
+		RecordKind: row.recordKind, TerminalFailure: jobdb.CloneGoalFailure(row.terminalFailure),
 		ClientPayload: cloneJSON(row.clientPayload), ClientPayloadRevision: row.clientPayloadRevision, ExecutionState: rowExecutionState(row),
 		Status:     status,
 		Data:       &jobInfoTaskData{err: jobdb.ErrJobNotComplete},
@@ -860,6 +854,10 @@ func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (jobdb.JobInf
 		if r.db.QueryRowContext(ctx, `SELECT `+supersededProjectionSQL+` FROM jobdb_jobs p WHERE p.tenant_id=? AND p.job_id=?`, jobKey.TenantId, jobKey.JobId).Scan(&replacement) == nil {
 			job.Superseded = goalstate.ProjectSuperseded(ctx, jobKey, replacement, (handoffStore{r}).VisibleJob)
 		}
+	}
+	job.RestartSource, err = r.readableRestartSource(ctx, jobKey)
+	if err != nil {
+		return jobdb.JobInfo{}, err
 	}
 	if !row.recordKind.IsTerminalRecord() && jobdb.AuthorizeCell(ctx, jobKey.TenantId, row.cell.CellID, "jobs.list") == nil {
 		var raw []byte

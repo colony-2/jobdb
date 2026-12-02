@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
-	"net/http"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 )
 
 func nonNilStrings(s []string) []string {
@@ -29,32 +31,6 @@ func dependenciesFromAPI(d *[]runtimeapi.Dependency) []jobdb.Dependency {
 	return *d
 }
 
-func (r *Runtime) GetGoal(ctx context.Context, k jobdb.GoalKey) (jobdb.GoalInfo, error) {
-	resp, err := r.client.GetGoalWithResponse(ctx, k.TenantId, k.GoalID)
-	if err != nil {
-		return jobdb.GoalInfo{}, err
-	}
-	if resp.StatusCode() != 200 || resp.JSON200 == nil {
-		return jobdb.GoalInfo{}, responseError("get goal", resp.StatusCode(), resp.Body, jobdb.ErrGoalNotFound)
-	}
-	return *resp.JSON200, nil
-}
-func (r *Runtime) FailGoal(ctx context.Context, req jobdb.FailGoalRequest) (jobdb.GoalInfo, error) {
-	if err := req.Validate(); err != nil {
-		return jobdb.GoalInfo{}, err
-	}
-	if err := r.requireGoalPublication(ctx, true); err != nil {
-		return jobdb.GoalInfo{}, err
-	}
-	resp, err := r.client.FailGoalWithResponse(ctx, req.GoalKey.TenantId, req.GoalKey.GoalID, req)
-	if err != nil {
-		return jobdb.GoalInfo{}, err
-	}
-	if resp.StatusCode() != 200 || resp.JSON200 == nil {
-		return jobdb.GoalInfo{}, responseError("fail goal", resp.StatusCode(), resp.Body, nil)
-	}
-	return *resp.JSON200, nil
-}
 func (r *Runtime) GetDependencyWait(ctx context.Context, k jobdb.DependencyWaitKey) (jobdb.DependencyWaitInfo, error) {
 	resp, err := r.client.GetDependencyWaitWithResponse(ctx, k.JobKey.TenantId, k.JobKey.JobId, k.WaitID)
 	if err != nil {
@@ -64,7 +40,7 @@ func (r *Runtime) GetDependencyWait(ctx context.Context, k jobdb.DependencyWaitK
 		return jobdb.DependencyWaitInfo{}, responseErrorAt("get dependency wait", resp.StatusCode(), resp.Body, nil, &k.JobKey, nil)
 	}
 	out := *resp.JSON200
-	if out.JobKey != k.JobKey || out.WaitID != k.WaitID || len(out.Dependencies) == 0 {
+	if out.JobKey != k.JobKey || out.WaitID != k.WaitID || out.Dependencies == nil {
 		return out, fmt.Errorf("server response missing required dependency wait fields")
 	}
 	switch out.State {
@@ -74,28 +50,16 @@ func (r *Runtime) GetDependencyWait(ctx context.Context, k jobdb.DependencyWaitK
 	}
 	return out, nil
 }
-func (s *proxyServer) GetGoal(ctx context.Context, req runtimeapi.GetGoalRequestObject) (runtimeapi.GetGoalResponseObject, error) {
-	out, err := s.runtime.GetGoal(ctx, jobdb.GoalKey{TenantId: req.TenantId, GoalID: req.GoalId})
-	return runtimeapi.GetGoal200JSONResponse(out), err
-}
-func (s *proxyServer) FailGoal(ctx context.Context, req runtimeapi.FailGoalRequestObject) (runtimeapi.FailGoalResponseObject, error) {
-	if req.Body == nil {
-		return nil, badRequest("body is required")
-	}
-	request := *req.Body
-	request.GoalKey = jobdb.GoalKey{TenantId: req.TenantId, GoalID: req.GoalId}
-	if err := request.Validate(); err != nil {
-		return nil, badRequest(err.Error())
-	}
-	if !supportsGoalPublication(s.runtime, true) {
-		return nil, jobdb.ErrJobGoalSemanticsUnsupported
-	}
-	out, err := s.runtime.FailGoal(ctx, request)
-	return runtimeapi.FailGoal200JSONResponse(out), err
-}
 func (s *proxyServer) GetDependencyWait(ctx context.Context, req runtimeapi.GetDependencyWaitRequestObject) (runtimeapi.GetDependencyWaitResponseObject, error) {
-	out, err := s.runtime.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: jobdb.JobKey{TenantId: req.TenantId, JobId: req.JobId}, WaitID: req.WaitId})
-	return runtimeapi.GetDependencyWait200JSONResponse(out), err
+	key := jobdb.DependencyWaitKey{JobKey: jobdb.JobKey{TenantId: req.TenantId, JobId: req.JobId}, WaitID: req.WaitId}
+	if err := jobdb.AuthorizeDependencyRead(ctx, key.JobKey); err != nil {
+		return nil, err
+	}
+	out, err := s.runtime.GetDependencyWait(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return runtimeapi.GetDependencyWait200JSONResponse(waitstate.Redact(ctx, out)), nil
 }
 
 var goalErrors = []struct {
@@ -164,19 +128,6 @@ func goalResponseError(body []byte) error {
 	return nil
 }
 
-func (r *Runtime) ListGoals(ctx context.Context, req jobdb.ListGoalsRequest) (jobdb.ListGoalsResponse, error) {
-	if err := req.Validate(); err != nil {
-		return jobdb.ListGoalsResponse{}, err
-	}
-	resp, err := r.client.ListGoalsWithResponse(ctx, req.TenantId, req)
-	if err != nil {
-		return jobdb.ListGoalsResponse{}, err
-	}
-	if resp.StatusCode() != 200 || resp.JSON200 == nil {
-		return jobdb.ListGoalsResponse{}, responseError("list goals", resp.StatusCode(), resp.Body, nil)
-	}
-	return *resp.JSON200, nil
-}
 func (r *Runtime) ListDependencyWaits(ctx context.Context, req jobdb.ListDependencyWaitsRequest) (jobdb.ListDependencyWaitsResponse, error) {
 	if err := req.Validate(); err != nil {
 		return jobdb.ListDependencyWaitsResponse{}, err
@@ -190,7 +141,7 @@ func (r *Runtime) ListDependencyWaits(ctx context.Context, req jobdb.ListDepende
 	}
 	return *resp.JSON200, nil
 }
-func (s *proxyServer) ListGoals(ctx context.Context, req runtimeapi.ListGoalsRequestObject) (runtimeapi.ListGoalsResponseObject, error) {
+func (s *proxyServer) ListDependencyWaits(ctx context.Context, req runtimeapi.ListDependencyWaitsRequestObject) (runtimeapi.ListDependencyWaitsResponseObject, error) {
 	if req.Body == nil {
 		return nil, badRequest("body is required")
 	}
@@ -199,16 +150,7 @@ func (s *proxyServer) ListGoals(ctx context.Context, req runtimeapi.ListGoalsReq
 	if err := request.Validate(); err != nil {
 		return nil, err
 	}
-	out, err := s.runtime.ListGoals(ctx, request)
-	return runtimeapi.ListGoals200JSONResponse(out), err
-}
-func (s *proxyServer) ListDependencyWaits(ctx context.Context, req runtimeapi.ListDependencyWaitsRequestObject) (runtimeapi.ListDependencyWaitsResponseObject, error) {
-	if req.Body == nil {
-		return nil, badRequest("body is required")
-	}
-	request := *req.Body
-	request.TenantId = req.TenantId
-	if err := request.Validate(); err != nil {
+	if err := waitstate.AuthorizeQuery(ctx, request); err != nil {
 		return nil, err
 	}
 	out, err := s.runtime.ListDependencyWaits(ctx, request)

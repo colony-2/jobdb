@@ -1,5 +1,9 @@
 # Submit fresh work under an existing goal
 
+> Historical reference for pre-retirement runtimes. Current JobDB rejects
+> `SubmitJob.GoalID` and `SubmitRestartJob.ShareGoal`. See
+> [goal retirement](MIGRATION-Retire-Job-Goals.md).
+
 Set `SubmitJob.GoalID` to submit new instructions under an existing primary goal.
 Supply an explicit destination `JobID` and retain it across retries. The returned
 handle contains the requested goal, tenant/job key, cell name, stable cell ID and

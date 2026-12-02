@@ -153,7 +153,7 @@ func newRetainedFixture(t *testing.T) retainedFixture {
 		return v
 	}
 	originalFormat := format()
-	if originalFormat != 15 {
+	if originalFormat != 16 {
 		t.Fatalf("unexpected supported storage format: %d", originalFormat)
 	}
 	// Reopen the retained database before any authorization test. No conversion.
@@ -190,9 +190,6 @@ func retainedJob(t *testing.T, info jobdb.JobInfo, want string) []byte {
 	// public meaning. Compare normalized logical metadata across both adapters.
 	if len(info.WaitFor) == 0 {
 		info.WaitFor = nil
-	}
-	if len(info.OtherGoalIDs) == 0 {
-		info.OtherGoalIDs = nil
 	}
 	out, err := json.Marshal(struct {
 		Info jobdb.JobInfo

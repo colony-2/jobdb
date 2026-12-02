@@ -23,7 +23,7 @@ func TestCellColumnsAndCreationReplaySurviveReopen(t *testing.T) {
 	h, err := r.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "t", Cell: "root", JobID: "job", JobType: "work", Data: jobdb.NewTaskDataOrPanic(1)}})
 	require.NoError(t, err)
 	for _, q := range []string{
-		`SELECT cell_id,cell_name,cell_repo,x'7b7d' FROM jobdb_jobs WHERE goal_origin=1 AND tenant_id='t'`,
+		`SELECT cell_id,cell_name,cell_repo,x'7b7d' FROM jobdb_jobs WHERE tenant_id='t' AND job_id='job'`,
 	} {
 		var id, name, repo string
 		var raw []byte
@@ -38,10 +38,10 @@ func TestCellColumnsAndCreationReplaySurviveReopen(t *testing.T) {
 		}
 	}
 	var targetID, requested string
-	require.NoError(t, r.db.QueryRowContext(ctx, `SELECT cell_id,requested_cell FROM jobdb_goal_preparations WHERE tenant_id='t' AND job_id=?`, h.JobKey.JobId).Scan(&targetID, &requested))
+	require.NoError(t, r.db.QueryRowContext(ctx, `SELECT cell_id,requested_cell FROM jobdb_job_preparations WHERE tenant_id='t' AND job_id=?`, h.JobKey.JobId).Scan(&targetID, &requested))
 	require.Equal(t, original.ID, targetID)
 	require.Equal(t, "root", requested)
-	for table, oldColumn := range map[string]string{"jobdb_cells": "payload", "jobdb_cell_requests": "payload", "jobdb_goal_preparations": "cell_target"} {
+	for table, oldColumn := range map[string]string{"jobdb_cells": "payload", "jobdb_cell_requests": "payload", "jobdb_job_preparations": "cell_target"} {
 		var count int
 		require.NoError(t, r.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, table, oldColumn).Scan(&count))
 		require.Zero(t, count)

@@ -12,9 +12,8 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,22 +100,31 @@ func populateMigrationFixture(t *testing.T, db *sql.DB) {
 	for _, c := range []struct{ goal, job string }{{"G", "secondary"}, {"C", "producer"}, {"F", "producer"}} {
 		exec(`INSERT INTO jobdb_goal_candidates VALUES('tenant',?,?,?)`, c.goal, c.job, at.UnixNano())
 	}
-	wait := func(w jobdb.DependencyWaitInfo) {
+	wait := func(w waitstate.Record) {
 		raw, err := json.Marshal(w)
 		require.NoError(t, err)
 		exec(`INSERT INTO jobdb_dependency_waits VALUES(?,?,?,?,?)`, w.JobKey.TenantId, w.JobKey.JobId, w.WaitID, w.State, raw)
 	}
-	wait(jobdb.DependencyWaitInfo{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "consumer"}, WaitID: "submission", State: jobdb.DependencyPending, Dependencies: []jobdb.DependencyResolution{{Target: jobdb.DependencyTarget{GoalID: "G"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencyPending}, {Target: jobdb.DependencyTarget{JobID: "producer"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencySatisfied, SatisfiedByJobID: "producer"}}})
+	wait(waitstate.Record{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "consumer"}, WaitID: "submission", State: jobdb.DependencyPending, Dependencies: []waitstate.Resolution{{Target: jobdb.DependencyTarget{GoalID: "G"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencyPending}, {Target: jobdb.DependencyTarget{JobID: "producer"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencySatisfied, SatisfiedByJobID: "producer"}}})
 	exec(`INSERT INTO jobdb_dependency_targets VALUES('tenant','consumer','submission','goal','G')`)
 	exec(`UPDATE jobdb_jobs SET dependency_wait_id='submission' WHERE tenant_id='tenant' AND job_id='consumer'`)
-	wait(jobdb.DependencyWaitInfo{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "settled"}, WaitID: "saved", State: jobdb.DependencySatisfied, Dependencies: []jobdb.DependencyResolution{{Target: jobdb.DependencyTarget{GoalID: "C"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencySatisfied, SatisfiedByJobID: "producer"}}})
+	wait(waitstate.Record{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "settled"}, WaitID: "saved", State: jobdb.DependencySatisfied, Dependencies: []waitstate.Resolution{{Target: jobdb.DependencyTarget{GoalID: "C"}, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencySatisfied, SatisfiedByJobID: "producer"}}})
 	prep := func(id, goal, selected string, shared bool, deps []jobdb.Dependency) string {
-		p, err := goalstate.SubmitPreparation(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: id, GoalID: selected, JobType: "work", Dependencies: deps}}, "")
+		p, err := goalstate.SubmitPreparation(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: id, JobType: "work"}}, "")
+		require.NoError(t, err)
+		var envelope struct {
+			Kind, Parent, Data string
+			Job                jobdb.SubmitJob
+		}
+		require.NoError(t, json.Unmarshal([]byte(p.Descriptor), &envelope))
+		envelope.Job.GoalID = selected
+		envelope.Job.Dependencies = deps
+		descriptor, err := json.Marshal(envelope)
 		require.NoError(t, err)
 		raw, err := json.Marshal(deps)
 		require.NoError(t, err)
-		exec(`INSERT INTO jobdb_goal_preparations VALUES('tenant',?,NULL,?,?,?,'original','example.test/original','cell','original','example.test/original','','',?)`, id, goal, shared, p.Descriptor, raw)
-		return p.Descriptor
+		exec(`INSERT INTO jobdb_goal_preparations VALUES('tenant',?,NULL,?,?,?,'original','example.test/original','cell','original','example.test/original','','',?)`, id, goal, shared, string(descriptor), raw)
+		return string(descriptor)
 	}
 	prep("never-published", "unborn", "", false, []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: "G"}, Condition: jobdb.JobPrereqSuccess}})
 	prep("pending-recovery", "G", "G", true, nil)
@@ -266,36 +274,22 @@ func TestGoalMigrationCheckBlocksInconsistentInputs(t *testing.T) {
 }
 
 func TestGoalMigrationCheckRuntimeProducedDatabase(t *testing.T) {
-	ctx := runtimetest.PrimaryGoalContext(context.Background())
+	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "actual.db")
-	rt, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: path})
+	database, err := sql.Open(sqliteDriverName, path)
 	require.NoError(t, err)
-	defer rt.Close(ctx)
-	source, err := celltest.Submit(rt, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "source", Cell: "work", CellRepo: "example.test/work", JobType: "work", Data: jobdb.NewTaskDataOrPanic("input")}})
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	fixture, err := os.ReadFile("testdata/retirement-format-15-restarts.sql")
 	require.NoError(t, err)
-	lease, err := rt.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: source.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "work"}}, LeaseDuration: time.Minute})
+	_, err = database.Exec(string(fixture))
 	require.NoError(t, err)
-	require.NotNil(t, lease)
-	chapter := jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.AppErrorOutcome{Error: jobdb.AppErrorPayload{Message: "ordinary failure"}}}}
-	require.NoError(t, lease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "failed_app", Chapter: &chapter}))
-	restarted, err := rt.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{RequestID: "recover", Job: jobdb.SubmitRestartJob{PriorJobKey: source.JobKey, ShareGoal: true, Cell: source.Cell, CellRepo: source.CellRepo, JobID: "restart"}})
-	require.NoError(t, err)
-	// Use a terminal source before selected recovery, matching the target model.
-	require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: restarted.JobKey}))
-	selected, err := rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "selected", GoalID: source.GoalID, Cell: source.Cell, CellRepo: source.CellRepo, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
-	require.NoError(t, err)
-	_, err = celltest.Submit(rt, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "consumer", Cell: source.Cell, CellRepo: source.CellRepo, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil), Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: source.GoalID}, Condition: jobdb.JobPrereqSuccess}}}})
-	require.NoError(t, err)
-	_, err = rt.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: jobdb.GoalKey{TenantId: "tenant", GoalID: source.GoalID}, Message: "  original failure\n保存  "})
-	require.NoError(t, err)
-	_, err = rt.DeleteJobs(ctx, jobdb.DeleteJobsRequest{TenantID: "tenant", JobIDs: []string{selected.JobKey.JobId}})
-	require.NoError(t, err)
-	before := compatibilitySnapshot(t, rt.db)
+	before := compatibilitySnapshot(t, database)
+	require.Len(t, before["jobdb_goal_preparations"], 4)
 	report, err := CheckGoalMigration(ctx, path)
 	require.NoError(t, err, "issues: %+v", report.Issues)
-	require.Equal(t, 15, report.SourceFormat)
+	require.Equal(t, retainedGoalFormat, report.SourceFormat)
 	require.Equal(t, "CURRENT", report.Verdict)
-	require.Equal(t, before, compatibilitySnapshot(t, rt.db))
+	require.Equal(t, before, compatibilitySnapshot(t, database))
 }
 
 func TestGoalMigrationCheckMissingCorruptAndEmptyFiles(t *testing.T) {

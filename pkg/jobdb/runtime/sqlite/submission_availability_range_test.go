@@ -31,15 +31,13 @@ func TestSubmissionAvailabilityRange(t *testing.T) {
 	require.True(t, time.Unix(0, 0).Equal(availabilityFromNS(0)))
 }
 
-// Consumer-scoped assertions avoid mistaking preserved producers/selected goals
-// for a partially published consumer.
-func assertAvailabilityPublication(t *testing.T, rt *Runtime, id string, count int, selected bool) {
+func assertAvailabilityPublication(t *testing.T, rt *Runtime, id string, count int) {
 	t.Helper()
-	for _, table := range []string{"jobdb_jobs", "jobdb_goal_preparations", "jobdb_dependency_waits", "jobdb_dependency_targets", "jobdb_submission_receipts"} {
+	for _, table := range []string{"jobdb_jobs", "jobdb_job_preparations", "jobdb_dependency_waits", "jobdb_dependency_targets", "jobdb_goal_preparations", "jobdb_submission_receipts"} {
 		var n int
 		require.NoError(t, rt.db.QueryRow("SELECT count(*) FROM "+table+" WHERE tenant_id='tenant' AND job_id=?", id).Scan(&n))
 		want := count
-		if table == "jobdb_submission_receipts" && !selected {
+		if table == "jobdb_submission_receipts" || table == "jobdb_goal_preparations" {
 			want = 0
 		}
 		require.Equal(t, want, n, table)
@@ -47,21 +45,13 @@ func assertAvailabilityPublication(t *testing.T, rt *Runtime, id string, count i
 
 	var goals int
 	require.NoError(t, rt.db.QueryRow(`SELECT count(*) FROM jobdb_jobs WHERE tenant_id='tenant' AND goal_origin=1`).Scan(&goals))
-	wantGoals := 1
-	if selected {
-		wantGoals++ // independent active dependency
-	} else {
-		wantGoals += count
-	}
-	require.Equal(t, wantGoals, goals, "fresh goals must publish atomically with their consumer")
+	require.Zero(t, goals, "fresh publications never allocate goals")
 	var legacy int
 	require.NoError(t, rt.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('jobdb_goals','jobdb_goal_candidates')`).Scan(&legacy))
 	require.Zero(t, legacy, "membership has no secondary storage")
 
 }
 
-// Keep selected-goal admission idle while retaining a genuinely pending, exact-job
-// dependency. Cancellation releases the producer's slot without closing its goal.
 func availabilityRangeProducer(t *testing.T, rt *Runtime, ctx context.Context, selected bool) (jobdb.JobHandle, jobdb.JobHandle) {
 	t.Helper()
 	p, err := celltest.Submit(rt, ctx, availabilityRangeRequest("producer", nil))
@@ -84,24 +74,30 @@ func TestSubmissionAvailabilityInvalidPublicationAndRetry(t *testing.T) {
 				rt, err := NewFromConfig(ctx, cfg)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, rt.Close(ctx)) }()
-				p, dependency := availabilityRangeProducer(t, rt, ctx, selected)
+				_, dependency := availabilityRangeProducer(t, rt, ctx, selected)
 				req := availabilityRangeRequest("consumer", &bad)
 				req.Job.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: dependency.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}
 				if selected {
-					req.Job.GoalID = p.GoalID
+					req.Job.GoalID = "retired"
+					before := compatibilitySnapshot(t, rt.db)
+					handle, err := rt.SubmitJob(ctx, req)
+					require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+					require.Empty(t, handle)
+					require.Equal(t, before, compatibilitySnapshot(t, rt.db))
+					req.Job.GoalID = ""
 				}
 				_, err = rt.SubmitJob(ctx, req)
 				require.ErrorContains(t, err, "availableAt")
-				assertAvailabilityPublication(t, rt, "consumer", 0, selected)
+				assertAvailabilityPublication(t, rt, "consumer", 0)
 				prep, err := goalstate.SubmitPreparation(ctx, req, "")
 				require.NoError(t, err)
 				_, err = rt.PrepareJob(ctx, prep)
 				require.ErrorContains(t, err, "availableAt")
-				assertAvailabilityPublication(t, rt, "consumer", 0, selected)
+				assertAvailabilityPublication(t, rt, "consumer", 0)
 				require.NoError(t, rt.Close(ctx))
 				rt, err = NewFromConfig(ctx, cfg)
 				require.NoError(t, err)
-				assertAvailabilityPublication(t, rt, "consumer", 0, selected)
+				assertAvailabilityPublication(t, rt, "consumer", 0)
 				// Corrected retries publish once with the same normal identities.
 				epoch := time.Unix(0, 0).UTC()
 				req.Job.AvailableAt = &epoch
@@ -110,7 +106,7 @@ func TestSubmissionAvailabilityInvalidPublicationAndRetry(t *testing.T) {
 				again, err := rt.SubmitJob(ctx, req)
 				require.NoError(t, err)
 				require.Equal(t, h, again)
-				assertAvailabilityPublication(t, rt, "consumer", 1, selected)
+				assertAvailabilityPublication(t, rt, "consumer", 1)
 				// Invalid retries must fail even against published rows/accepted receipts.
 				req.Job.AvailableAt = &bad
 				_, err = rt.SubmitJob(ctx, req)
@@ -122,7 +118,7 @@ func TestSubmissionAvailabilityInvalidPublicationAndRetry(t *testing.T) {
 				row, err := rt.loadJobRow(ctx, h.JobKey)
 				require.NoError(t, err)
 				require.Zero(t, row.availableAtNS)
-				assertAvailabilityPublication(t, rt, "consumer", 1, selected)
+				assertAvailabilityPublication(t, rt, "consumer", 1)
 				// Insertion recovery cannot turn a representation error into success.
 				err = rt.ensureSubmittedJobRecord(ctx, h.JobKey, req.Job.JobType, row.metadata, nil, jobPayload{}, "", &bad, nil)
 				require.ErrorContains(t, err, "availableAt")
@@ -140,13 +136,19 @@ func TestSubmissionAvailabilityEquivalentRetriesAndReopen(t *testing.T) {
 				rt, err := NewFromConfig(ctx, cfg)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, rt.Close(ctx)) }()
-				p, dependency := availabilityRangeProducer(t, rt, ctx, selected)
+				_, dependency := availabilityRangeProducer(t, rt, ctx, selected)
 				req := availabilityRangeRequest("consumer", &at)
 				req.Job.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: dependency.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}
 				if selected {
-					req.Job.GoalID = p.GoalID
+					req.Job.GoalID = "retired"
 				}
 				h, err := rt.SubmitJob(ctx, req)
+				if selected {
+					require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+					require.True(t, h.JobKey.IsZero())
+					assertAvailabilityPublication(t, rt, "consumer", 0)
+					return
+				}
 				require.NoError(t, err)
 				for _, reopen := range []bool{false, true} {
 					if reopen {
@@ -171,7 +173,7 @@ func TestSubmissionAvailabilityEquivalentRetriesAndReopen(t *testing.T) {
 						require.NoError(t, err)
 						require.Equal(t, jobdb.JobStatusPendingJobs, status)
 					}
-					assertAvailabilityPublication(t, rt, "consumer", 1, selected)
+					assertAvailabilityPublication(t, rt, "consumer", 1)
 				}
 			})
 		}
@@ -185,33 +187,30 @@ func TestSubmissionAvailabilityStagedReconciliation(t *testing.T) {
 			rt, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db")})
 			require.NoError(t, err)
 			defer rt.Close(ctx)
-			p, dependency := availabilityRangeProducer(t, rt, ctx, selected)
+			_, dependency := availabilityRangeProducer(t, rt, ctx, selected)
 			at := time.Unix(0, 0).UTC()
 			req := availabilityRangeRequest("consumer", &at)
 			req.Job.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: dependency.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}
-			if selected {
-				req.Job.GoalID = p.GoalID
-			}
 			// Keep actual chapter-zero history while removing executable publication to
 			// simulate interruption after history, before the scheduler transaction.
 			h, err := rt.SubmitJob(ctx, req)
 			require.NoError(t, err)
-			// Fault-inject the pre-publication state, including a new-goal origin.
-			// Production deletion must retain origins; restore that protection in
-			// this same transaction before exercising recovery.
-			var retainDDL string
-			require.NoError(t, rt.db.QueryRow(`SELECT sql FROM sqlite_master WHERE name='jobdb_jobs_goal_facts_retained'`).Scan(&retainDDL))
 			tx, err := rt.db.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			_, err = tx.Exec(`DROP TRIGGER jobdb_jobs_goal_facts_retained`)
 			require.NoError(t, err)
 			for _, table := range []string{"jobdb_jobs", "jobdb_dependency_waits", "jobdb_dependency_targets", "jobdb_submission_receipts"} {
 				_, err = tx.Exec("DELETE FROM " + table + " WHERE tenant_id='tenant' AND job_id='consumer'")
 				require.NoError(t, err)
 			}
-			_, err = tx.Exec(retainDDL)
-			require.NoError(t, err)
 			require.NoError(t, tx.Commit())
+			if selected {
+				obsolete := req
+				obsolete.Job.GoalID = "retired"
+				before := compatibilitySnapshot(t, rt.db)
+				handle, err := rt.SubmitJob(ctx, obsolete)
+				require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
+				require.Empty(t, handle)
+				require.Equal(t, before, compatibilitySnapshot(t, rt.db))
+			}
 			bad := time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC)
 			req.Job.AvailableAt = &bad
 			inputHash, err := computeInputHash(ctx, req.Job.Data)
@@ -228,7 +227,7 @@ func TestSubmissionAvailabilityStagedReconciliation(t *testing.T) {
 			again, err := rt.SubmitJob(ctx, req)
 			require.NoError(t, err)
 			require.Equal(t, h, again)
-			assertAvailabilityPublication(t, rt, "consumer", 1, selected)
+			assertAvailabilityPublication(t, rt, "consumer", 1)
 		})
 	}
 }
@@ -248,7 +247,7 @@ func TestSubmissionAvailabilityParentLeaseRejectsInvalid(t *testing.T) {
 	req.Job.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: p.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}
 	_, err = l.SubmitJob(ctx, req)
 	require.ErrorContains(t, err, "availableAt")
-	assertAvailabilityPublication(t, rt, "consumer", 0, false)
+	assertAvailabilityPublication(t, rt, "consumer", 0)
 }
 
 func TestSubmissionAvailabilityEpochEligibility(t *testing.T) {
@@ -282,21 +281,16 @@ func TestSubmissionAvailabilityOldTimezoneReceipt(t *testing.T) {
 	rt, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db")})
 	require.NoError(t, err)
 	defer rt.Close(ctx)
-	p, err := celltest.Submit(rt, ctx, availabilityRangeRequest("producer", nil))
+	_, err = celltest.Submit(rt, ctx, availabilityRangeRequest("producer", nil))
 	require.NoError(t, err)
-	require.NoError(t, rt.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: p.JobKey}))
 	at := time.Unix(0, 123456789).In(time.FixedZone("offset", 3600))
 	req := availabilityRangeRequest("consumer", &at)
-	req.Job.GoalID = p.GoalID
 	h, err := rt.SubmitJob(ctx, req)
 	require.NoError(t, err)
 	old, err := goalstate.SubmitPreparation(ctx, req, "")
 	require.NoError(t, err)
-	// Model a receipt and preparation written before SQLite normalized zones.
-	for _, table := range []string{"jobdb_goal_preparations", "jobdb_submission_receipts"} {
-		_, err = rt.db.Exec("UPDATE "+table+" SET descriptor=? WHERE tenant_id='tenant' AND job_id='consumer'", old.Descriptor)
-		require.NoError(t, err)
-	}
+	_, err = rt.db.Exec("UPDATE jobdb_goal_preparations SET descriptor=? WHERE tenant_id='tenant' AND job_id='consumer'", old.Descriptor)
+	require.NoError(t, err)
 	utc := at.UTC()
 	req.Job.AvailableAt = &utc
 	again, err := rt.SubmitJob(ctx, req)

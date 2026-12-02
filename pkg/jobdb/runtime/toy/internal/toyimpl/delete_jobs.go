@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 )
 
 var _ jobdb.JobDeletionRuntime = (*Runtime)(nil)
@@ -87,7 +87,7 @@ func (r *Runtime) DeleteJobs(ctx context.Context, req jobdb.DeleteJobsRequest) (
 		record.leaseExpiresAt = time.Time{}
 		record.mu.Unlock()
 		r.engine.initGoalsLocked()
-		if err := (goalstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(record.key); err != nil {
+		if err := (waitstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(record.key); err != nil {
 			return jobdb.DeleteJobsResponse{}, err
 		}
 	}

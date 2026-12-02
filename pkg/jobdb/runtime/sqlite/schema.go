@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const currentFormat = 15
+const (
+	retainedGoalFormat = 15
+	currentFormat      = retiredGoalFormat
+)
 
 const leaseUpdateSchemaSQL = `ALTER TABLE jobdb_jobs ADD COLUMN last_lease_updated_at_ns INTEGER;`
 
@@ -24,7 +27,7 @@ type MigrationRequiredError struct {
 }
 
 func (e *MigrationRequiredError) Error() string {
-	return fmt.Sprintf("sqlite runtime: database %q format %d requires manual upgrade to %d; stop every writer, back up the database, run jobdb sqlite check-migrate --db PATH, then jobdb sqlite migrate --db PATH", e.Path, e.SourceFormat, currentFormat)
+	return fmt.Sprintf("sqlite runtime: database %q format %d requires manual upgrade to %d; stop every writer, back up the database, run jobdb sqlite check-retire-goals --db PATH, then jobdb sqlite retire-goals --db PATH --backup BACKUP --writers-stopped", e.Path, e.SourceFormat, currentFormat)
 }
 
 func (e *MigrationRequiredError) Unwrap() error { return ErrMigrationRequired }
@@ -62,7 +65,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	switch version {
-	case 11, 12, 13, 14:
+	case 11, 12, 13, 14, 15:
 		return legacyMigrationRequired(ctx, tx, version)
 	case 0:
 		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
@@ -80,7 +83,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if err = addLeaseUpdateSchema(ctx, tx); err != nil {
 			return err
 		}
-		if err = markCurrentFormat(ctx, tx); err != nil {
+		if err = installRetirementSchema(ctx, tx); err != nil {
+			return err
+		}
+		if err = markRetiredFormat(ctx, tx); err != nil {
 			return err
 		}
 	case currentFormat:
@@ -107,11 +113,11 @@ func addLeaseUpdateSchema(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func markCurrentFormat(ctx context.Context, tx *sql.Tx) error {
-	if err := validateRetainedSchemaForFormat(ctx, tx, currentFormat); err != nil {
+func markRetainedGoalFormat(ctx context.Context, tx *sql.Tx) error {
+	if err := validateRetainedSchemaForFormat(ctx, tx, retainedGoalFormat); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", currentFormat))
+	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", retainedGoalFormat))
 	return err
 }
 

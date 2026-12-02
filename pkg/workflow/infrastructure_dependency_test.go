@@ -22,7 +22,7 @@ func (r reviewDependencyRuntime) GetDependencyWait(_ context.Context, key jobdb.
 func TestInfrastructureIgnoredDependencyInfrastructureFailure(t *testing.T) {
 	cause := jobdb.ClassifyExecutionInfrastructure(errors.New("storage unavailable"), jobdb.ExecutionInfrastructureRuntimeIO, "get_dependency_wait", nil, nil)
 	runner, lease, _ := infrastructureRunner(t, func(c ExecutionContext, in JobData) (JobData, error) {
-		_, err := c.AwaitGoals("goal")
+		_, err := c.AwaitDependencies(jobdb.Dependency{Target: jobdb.DependencyTarget{JobID: "producer"}, Condition: jobdb.JobPrereqSuccess})
 		if !errors.Is(err, cause) {
 			t.Fatalf("expected injected error: %v", err)
 		}

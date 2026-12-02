@@ -18,9 +18,11 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/segmentio/ksuid"
@@ -64,10 +66,8 @@ func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jo
 }
 
 func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
-	var normalizeErr error
-	req.Job, normalizeErr = goalstate.CanonicalSelectedJob(req.Job)
-	if normalizeErr != nil {
-		return jobdb.JobHandle{}, normalizeErr
+	if err := exactinput.Submit(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
 	}
 	if err := jobdb.ValidateIdentifier(req.Job.JobType); err != nil {
 		return jobdb.JobHandle{}, err
@@ -118,7 +118,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		}()
 	}
 	if reserved.Published {
-		return reserved.AcceptedHandle(req.Job.GoalID != "")
+		return reserved.Target.Handle(reserved.Key), nil
 	}
 	var jobKey jobdb.JobKey
 	if req.Job.JobID != "" {
@@ -230,16 +230,6 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 
 	r.engine.mu.Lock()
 	if existing := r.engine.jobRecords[jobKey]; existing != nil {
-		if req.Job.GoalID != "" {
-			p := r.engine.preparedGoals[jobKey]
-			err := jobdb.AuthorizePrimaryGoalSelection(ctx, jobdb.GoalKey{TenantId: jobKey.TenantId, GoalID: p.GoalID}, p.Request.Target)
-			h, herr := (goalstate.Prepared{Key: jobKey, GoalID: p.GoalID, Receipt: p.Receipt}).AcceptedHandle(true)
-			r.engine.mu.Unlock()
-			if err != nil {
-				return jobdb.JobHandle{}, err
-			}
-			return h, herr
-		}
 		h := r.engine.cellHandleLocked(jobKey, existing)
 		r.engine.mu.Unlock()
 		return h, nil
@@ -257,14 +247,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	r.engine.recordProvenanceLocked(jobKey, stored)
 	r.engine.mu.Unlock()
 
-	if req.Job.GoalID != "" {
-		published, err := r.PrepareJob(ctx, prep)
-		if err != nil {
-			return jobdb.JobHandle{}, err
-		}
-		return published.AcceptedHandle(true)
-	}
-	return record.cell.Handle(jobKey, record.goalID), nil
+	return record.cell.Handle(jobKey), nil
 }
 
 func (r *Runtime) existingEquivalentJob(jobKey jobdb.JobKey, job jobdb.SubmitJob, inputHash string, schemaHash string, parentJobID string) (jobdb.JobHandle, bool, error) {
@@ -317,7 +300,7 @@ func (r *Runtime) existingEquivalentJob(jobKey jobdb.JobKey, job jobdb.SubmitJob
 	if !reflect.DeepEqual(prereqs, job.Prerequisites) {
 		return jobdb.JobHandle{}, false, jobdb.NewExistingJobMismatchError(fmt.Sprintf("job %s already exists with different prerequisites", jobKey))
 	}
-	return record.cell.Handle(jobKey, record.goalID), true, nil
+	return record.cell.Handle(jobKey), true, nil
 }
 
 func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJobRequest) (jobdb.JobHandle, error) {
@@ -325,6 +308,9 @@ func (r *Runtime) SubmitRestartJob(ctx context.Context, req jobdb.SubmitRestartJ
 }
 
 func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.SubmitRestartJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
+	if err := exactinput.Restart(req.Job); err != nil {
+		return jobdb.JobHandle{}, err
+	}
 	if err := runtimecore.ValidateRestartApplicationPayload(ctx, req.Job, r.ChapterApplicationPayloadLimit()); err != nil {
 		return jobdb.JobHandle{}, err
 	}
@@ -357,7 +343,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		}()
 	}
 	if reserved.Published {
-		return reserved.Target.Handle(reserved.Key, reserved.GoalID), nil
+		return reserved.Target.Handle(reserved.Key), nil
 	}
 
 	sourceInfo, err := r.GetJob(ctx, req.Job.PriorJobKey)
@@ -537,7 +523,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 	for key, data := range targetArtifacts {
 		r.engine.runtimeArtifacts[key] = data
 	}
-	return record.cell.Handle(jobKey, record.goalID), nil
+	return record.cell.Handle(jobKey), nil
 }
 
 func (r *Runtime) existingEquivalentRestartJob(jobKey jobdb.JobKey, job jobdb.SubmitRestartJob, expected map[int64]jobdb.Chapter, expectedMetadata json.RawMessage) (jobdb.JobHandle, bool, error) {
@@ -590,7 +576,7 @@ func (r *Runtime) existingEquivalentRestartJob(jobKey jobdb.JobKey, job jobdb.Su
 	if next, ok := existing[job.LastStepToKeep+1]; ok && runtimecodec.ChapterIs(next, runtimecodec.ChapterTypeRestartExtra) && job.ExtraTaskOutput == nil {
 		return jobdb.JobHandle{}, false, jobdb.NewExistingJobMismatchError(fmt.Sprintf("job %s already exists with restart extra output that was not requested", jobKey))
 	}
-	return record.cell.Handle(jobKey, record.goalID), true, nil
+	return record.cell.Handle(jobKey), true, nil
 }
 
 func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) error {
@@ -857,16 +843,20 @@ func (r *Runtime) GetJob(ctx context.Context, jobKey jobdb.JobKey) (out jobdb.Jo
 	defer r.engine.mu.Unlock()
 	record.mu.Lock()
 	defer record.mu.Unlock()
-	blocking, err := r.engine.blockingWaitLocked(jobKey, record, r.now())
+	blocking, err := r.engine.blockingWaitLocked(ctx, jobKey, record, r.now())
 	if err != nil {
 		return jobdb.JobInfo{}, err
 	}
-	job := jobdb.JobInfo{AppendKey: record.appendKey, RecordKind: record.recordKind, TerminalFailure: jobdb.CloneGoalFailure(record.terminalFailure), Cell: r.engine.cellsLocked(jobKey.TenantId).Cells[record.cell.CellID].Name, CellID: record.cell.CellID, CellRepo: record.cell.CellRepo, NextRoute: jobdb.CloneRoute(&record.route), WaitFor: append([]string(nil), record.waitFor...), CompletionStatus: record.completionStatus, CompletionDetail: record.completionDetail, BlockingWait: blocking, GoalID: record.goalID, OtherGoalIDs: r.engine.otherGoalsLocked(jobKey),
+	job := jobdb.JobInfo{AppendKey: record.appendKey, RecordKind: record.recordKind, TerminalFailure: jobdb.CloneGoalFailure(record.terminalFailure), Cell: r.engine.cellsLocked(jobKey.TenantId).Cells[record.cell.CellID].Name, CellID: record.cell.CellID, CellRepo: record.cell.CellRepo, NextRoute: jobdb.CloneRoute(&record.route), WaitFor: append([]string(nil), record.waitFor...), CompletionStatus: record.completionStatus, CompletionDetail: record.completionDetail, BlockingWait: blocking,
 		Superseded:    record.superseded,
 		ClientPayload: cloneJSON(record.clientPayload), ClientPayloadRevision: record.clientPayloadRevision, ExecutionState: recordExecutionState(record),
 		Status:     r.engine.availableStatusLocked(jobKey.TenantId, r.now(), record),
 		Data:       &jobInfoTaskData{err: jobdb.ErrJobNotComplete},
 		SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(record.metadata),
+	}
+	if source := record.restartSource; source.JobId != "" && r.engine.jobRecords[source] != nil &&
+		jobdb.AuthorizeJobRead(ctx, jobKey) == nil && jobdb.AuthorizeJobRead(ctx, source) == nil {
+		job.RestartSource = &source
 	}
 	if jobdb.AuthorizeCell(ctx, jobKey.TenantId, record.cell.CellID, "jobs.list") == nil {
 		job.ExtendedMetadata = record.currentJobMetadata()
@@ -1415,7 +1405,7 @@ func (r *Runtime) completeLease(ctx context.Context, jobKey jobdb.JobKey, leaseI
 		record.status = jobdb.JobStatusCompleted
 	}
 	r.engine.initGoalsLocked()
-	return (goalstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(jobKey)
+	return (waitstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(jobKey)
 }
 
 func (r *Runtime) ensureCompletionChapter(ctx context.Context, jobKey jobdb.JobKey, leaseID string, schemaHash string, req jobdb.CompleteExecutionRequest) (jobdb.Chapter, error) {
@@ -1517,12 +1507,12 @@ func (r *Runtime) rescheduleLease(jobKey jobdb.JobKey, leaseID string, workerID 
 	nextGoals := r.engine.goalStoreLocked().Clone()
 	waitID := ""
 	if record.dependencyWaitID != "" && (req.DependencyWait == nil || req.DependencyWait.WaitID != record.dependencyWaitID) {
-		if err := (goalstate.Engine{Store: nextGoals, Now: r.now()}).CloseConsumer(jobKey); err != nil {
+		if err := (waitstate.Engine{Store: nextGoals, Now: r.now()}).CloseConsumer(jobKey); err != nil {
 			return err
 		}
 	}
 	if req.DependencyWait != nil {
-		if _, err := (goalstate.Engine{Store: nextGoals, Now: r.now()}).Register(jobKey, *req.DependencyWait, false); err != nil {
+		if _, err := (waitstate.Engine{Store: nextGoals, Now: r.now()}).Register(jobKey, *req.DependencyWait, false); err != nil {
 			return err
 		}
 		waitID = req.DependencyWait.WaitID
@@ -1874,7 +1864,7 @@ func (r *Runtime) CompleteTaskIfWaiting(ctx context.Context, req jobdb.CompleteT
 		record.payload = mustMarshalWorkerPayload(workerJobPayload{RunPolicy: payloadInfo.RunPolicy})
 		record.step = wait.OutputStep
 		r.engine.initGoalsLocked()
-		if err := (goalstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(req.JobKey); err != nil {
+		if err := (waitstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(req.JobKey); err != nil {
 			return err
 		}
 		return sizeFailure
@@ -2025,6 +2015,9 @@ func cloneJSON(raw json.RawMessage) json.RawMessage {
 }
 
 func decodeToyJobFailedAppError(payload jobdb.AppErrorPayload) (error, bool) {
+	if err, ok := jobdb.DependencyFailureFromAppError(payload); ok {
+		return err, true
+	}
 	if err, ok := jobdb.GoalFailureFromAppError(payload); ok {
 		return err, true
 	}
@@ -2186,7 +2179,7 @@ func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, 
 	payload.TaskWait = nil
 	record.payload = mustMarshalWorkerPayload(payload)
 	r.engine.initGoalsLocked()
-	return (goalstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(key)
+	return (waitstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(key)
 }
 
 func (r *Runtime) requirePublishedJob(ctx context.Context, key jobdb.JobKey) error {

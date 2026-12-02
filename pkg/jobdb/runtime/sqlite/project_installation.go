@@ -40,6 +40,8 @@ var projectInventoryTables = map[string]string{
 	cellConfigurationTable:     "tenant_id",
 	"jobdb_resource_sequences": "tenant_id",
 	"jobdb_resource_receipts":  "tenant_id",
+	"jobdb_job_preparations":   "tenant_id",
+	"jobdb_restart_sources":    "tenant_id",
 	"jobdb_jobs":               "tenant_id", "jobdb_schemas": "tenant_id", "jobdb_cells": "tenant_id", "jobdb_cell_names": "tenant_id", "jobdb_cell_catalog": "tenant_id", "jobdb_cell_requests": "tenant_id",
 	"jobdb_dependency_waits": "tenant_id", "jobdb_dependency_targets": "tenant_id", "jobdb_goal_preparations": "tenant_id", "jobdb_submission_receipts": "tenant_id", "jobdb_lease_events": "tenant_id", "jobdb_configuration": "tenant_id",
 	"jobdb_chapter_stories": "anthology_id", "jobdb_chapter_chapters": "anthology_id", "jobdb_chapter_artifacts": "anthology_id",

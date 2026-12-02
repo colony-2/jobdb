@@ -40,6 +40,11 @@ const (
 	CellStateRETIRED CellState = "RETIRED"
 )
 
+// Defines values for DependencyFailureCode.
+const (
+	JobDependencyFailed DependencyFailureCode = "job_dependency_failed"
+)
+
 // Defines values for ErrorCode.
 const (
 	ErrorCodeAppendBusy                        ErrorCode = "append_busy"
@@ -92,11 +97,6 @@ const (
 // Defines values for JobAttemptOutcomeChapterKind.
 const (
 	JobAttemptOutcome JobAttemptOutcomeChapterKind = "jobAttemptOutcome"
-)
-
-// Defines values for JobDependencyFailureCode.
-const (
-	JobDependencyFailed JobDependencyFailureCode = "job_dependency_failed"
 )
 
 // Defines values for JobPrerequisiteCondition.
@@ -543,7 +543,14 @@ type DeleteJobsResponse struct {
 type Dependency = jobdb.Dependency
 
 // DependencyFailure defines model for DependencyFailure.
-type DependencyFailure = jobdb.GoalFailure
+type DependencyFailure struct {
+	Code    DependencyFailureCode `json:"code"`
+	JobId   string                `json:"jobId"`
+	Message string                `json:"message"`
+}
+
+// DependencyFailureCode defines model for DependencyFailure.Code.
+type DependencyFailureCode string
 
 // DependencyResolution defines model for DependencyResolution.
 type DependencyResolution = jobdb.DependencyResolution
@@ -570,6 +577,11 @@ type ErrorResponse struct {
 	// Details Bounded application-payload size diagnostics for chapter_application_payload_too_large (HTTP 413). Counts application bytes only, excluding metadata, protobuf framing, and artifacts.
 	Details *jobdb.ChapterApplicationPayloadError `json:"details,omitempty"`
 	Message string                                `json:"message"`
+}
+
+// ExactDependencyTarget defines model for ExactDependencyTarget.
+type ExactDependencyTarget struct {
+	JobId string `json:"jobId"`
 }
 
 // ExecutionChapter defines model for ExecutionChapter.
@@ -625,9 +637,6 @@ type ExecutionState struct {
 // ExtendedMetadataComplete True only when the backend attests that the accompanying extendedMetadata object contains all current entries, including tombstones, for this job and read scope. Only true together with a present object allows an absent key to use expectedVersion "0". An omitted or null object, or a false or omitted attestation, does not confirm absence.
 type ExtendedMetadataComplete = bool
 
-// FailGoalRequest defines model for FailGoalRequest.
-type FailGoalRequest = jobdb.FailGoalRequest
-
 // GetJobLeaseRequest defines model for GetJobLeaseRequest.
 type GetJobLeaseRequest struct {
 	// LeaseDuration Duration string controlling how long the acquired lease should be held.
@@ -642,20 +651,8 @@ type GetJobLeaseResponse struct {
 	Lease *ExecutionLease `json:"lease"`
 }
 
-// GoalCandidateFilter defines model for GoalCandidateFilter.
-type GoalCandidateFilter = jobdb.GoalCandidateFilter
-
 // GoalFailure defines model for GoalFailure.
 type GoalFailure = jobdb.GoalFailure
-
-// GoalInfo defines model for GoalInfo.
-type GoalInfo = jobdb.GoalInfo
-
-// GoalKey defines model for GoalKey.
-type GoalKey = jobdb.GoalKey
-
-// GoalSummary defines model for GoalSummary.
-type GoalSummary = jobdb.GoalSummary
 
 // InputReference defines model for InputReference.
 type InputReference struct {
@@ -671,31 +668,6 @@ type JobAttemptOutcomeChapter struct {
 
 // JobAttemptOutcomeChapterKind defines model for JobAttemptOutcomeChapter.Kind.
 type JobAttemptOutcomeChapterKind string
-
-// JobDependencyFailure defines model for JobDependencyFailure.
-type JobDependencyFailure struct {
-	Code    JobDependencyFailureCode `json:"code"`
-	JobId   string                   `json:"jobId"`
-	Message string                   `json:"message"`
-}
-
-// JobDependencyFailureCode defines model for JobDependencyFailure.Code.
-type JobDependencyFailureCode string
-
-// JobGoalCapabilities defines model for JobGoalCapabilities.
-type JobGoalCapabilities struct {
-	// AtomicAdmission Fresh publication cannot add a nonterminal member while any member is nonterminal. Does not certify overlap drain or exclusion of obsolete writers.
-	AtomicAdmission bool `json:"atomicAdmission"`
-
-	// ImmutableMembership One immutable primary goal selected only at job creation.
-	ImmutableMembership bool `json:"immutableMembership"`
-
-	// Supersession Supports linked cancellation and submission handoffs. Treat omission as unsupported.
-	Supersession *bool `json:"supersession,omitempty"`
-
-	// TerminalFailureRecords Protected terminal failure publication and durable goal waiter settlement commit atomically without execution chapters.
-	TerminalFailureRecords bool `json:"terminalFailureRecords"`
-}
 
 // JobHandle defines model for JobHandle.
 type JobHandle struct {
@@ -715,7 +687,6 @@ type JobHandle struct {
 	// is performed. Cells return the canonical form, e.g. github.com/colony-2/payments.
 	// Git clone transport and authentication are separate c2j configuration.
 	CellRepo         CellRepo          `json:"cellRepo"`
-	GoalId           string            `json:"goalId"`
 	JobKey           JobKey            `json:"jobKey"`
 	SupersedeOutcome *SupersedeOutcome `json:"supersedeOutcome,omitempty"`
 }
@@ -759,15 +730,11 @@ type JobInfo struct {
 
 	// ExtendedMetadataComplete True only when the backend attests that the accompanying extendedMetadata object contains all current entries, including tombstones, for this job and read scope. Only true together with a present object allows an absent key to use expectedVersion "0". An omitted or null object, or a false or omitted attestation, does not confirm absence.
 	ExtendedMetadataComplete ExtendedMetadataComplete `json:"extendedMetadataComplete,omitempty"`
-	GoalId                   string                   `json:"goalId"`
 	NextRoute                *Route                   `json:"nextRoute,omitempty"`
-
-	// OtherGoalIds Deprecated; always empty. Jobs have only their immutable primary goal.
-	// Deprecated: Membership is the immutable primary goal.
-	OtherGoalIds []string       `json:"otherGoalIds"`
-	RecordKind   JobRecordKind  `json:"recordKind,omitempty"`
-	SchemaHash   *JobSchemaHash `json:"schemaHash,omitempty"`
-	Status       JobStatus      `json:"status"`
+	RecordKind               JobRecordKind            `json:"recordKind,omitempty"`
+	RestartSource            *JobKey                  `json:"restartSource,omitempty"`
+	SchemaHash               *JobSchemaHash           `json:"schemaHash,omitempty"`
+	Status                   JobStatus                `json:"status"`
 
 	// Superseded Replacement job ID, omitted unless the reader can see both jobs.
 	Superseded      *string      `json:"superseded,omitempty"`
@@ -929,21 +896,18 @@ type JobSummary struct {
 
 	// ExtendedMetadataComplete True only when the backend attests that the accompanying extendedMetadata object contains all current entries, including tombstones, for this job and read scope. Only true together with a present object allows an absent key to use expectedVersion "0". An omitted or null object, or a false or omitted attestation, does not confirm absence.
 	ExtendedMetadataComplete ExtendedMetadataComplete `json:"extendedMetadataComplete,omitempty"`
-	GoalId                   string                   `json:"goalId"`
 	JobKey                   JobKey                   `json:"jobKey"`
 	JobType                  string                   `json:"jobType"`
 
 	// LastLeaseUpdatedAt Occurrence time of the most recent successful lease acquisition or renewal, when known.
-	LastLeaseUpdatedAt *time.Time `json:"lastLeaseUpdatedAt,omitempty"`
-	LeaseExpiresAt     *time.Time `json:"leaseExpiresAt,omitempty"`
-	Metadata           *Metadata  `json:"metadata,omitempty"`
-	NextRoute          *Route     `json:"nextRoute,omitempty"`
-	// Deprecated: Not populated by ordinary job lists. Use GetJob for details.
-	OtherGoalIds []string       `json:"otherGoalIds"`
-	ParentJobId  *string        `json:"parentJobId,omitempty"`
-	RecordKind   JobRecordKind  `json:"recordKind,omitempty"`
-	SchemaHash   *JobSchemaHash `json:"schemaHash,omitempty"`
-	Status       JobStatus      `json:"status"`
+	LastLeaseUpdatedAt *time.Time     `json:"lastLeaseUpdatedAt,omitempty"`
+	LeaseExpiresAt     *time.Time     `json:"leaseExpiresAt,omitempty"`
+	Metadata           *Metadata      `json:"metadata,omitempty"`
+	NextRoute          *Route         `json:"nextRoute,omitempty"`
+	ParentJobId        *string        `json:"parentJobId,omitempty"`
+	RecordKind         JobRecordKind  `json:"recordKind,omitempty"`
+	SchemaHash         *JobSchemaHash `json:"schemaHash,omitempty"`
+	Status             JobStatus      `json:"status"`
 
 	// Superseded Replacement job ID, omitted unless the reader can see both jobs.
 	Superseded      *string      `json:"superseded,omitempty"`
@@ -980,7 +944,6 @@ type LeaseEvent struct {
 	CellRepo               string                  `json:"cellRepo"`
 	EventId                string                  `json:"eventId"`
 	EventType              LeaseEventType          `json:"eventType"`
-	GoalId                 string                  `json:"goalId"`
 	JobKey                 JobKey                  `json:"jobKey"`
 	JobType                string                  `json:"jobType"`
 	LeaseExpiresAt         time.Time               `json:"leaseExpiresAt"`
@@ -1013,12 +976,6 @@ type ListDependencyWaitsRequest = jobdb.ListDependencyWaitsRequest
 
 // ListDependencyWaitsResponse defines model for ListDependencyWaitsResponse.
 type ListDependencyWaitsResponse = jobdb.ListDependencyWaitsResponse
-
-// ListGoalsRequest defines model for ListGoalsRequest.
-type ListGoalsRequest = jobdb.ListGoalsRequest
-
-// ListGoalsResponse defines model for ListGoalsResponse.
-type ListGoalsResponse = jobdb.ListGoalsResponse
 
 // ListJobSchemasResponse defines model for ListJobSchemasResponse.
 type ListJobSchemasResponse struct {
@@ -1200,11 +1157,6 @@ type PollWorkRequest struct {
 	WorkerId string `json:"workerId"`
 }
 
-// PrimaryGoalSelectionCapability defines model for PrimaryGoalSelectionCapability.
-type PrimaryGoalSelectionCapability struct {
-	Supported bool `json:"supported"`
-}
-
 // RegisterJobSchemaRequest defines model for RegisterJobSchemaRequest.
 type RegisterJobSchemaRequest struct {
 	// Schema JobDB schema envelope. Each shape is a JSON Schema draft 2020-12 schema fragment that validates a visible chapter record.
@@ -1340,12 +1292,6 @@ type SecretValue struct {
 	Version    *string `json:"version,omitempty"`
 }
 
-// SelectedSubmitJobRequest defines model for SelectedSubmitJobRequest.
-type SelectedSubmitJobRequest struct {
-	GoalId     string           `json:"goalId"`
-	Submission SubmitJobRequest `json:"submission"`
-}
-
 // SetConfigurationBody defines model for SetConfigurationBody.
 type SetConfigurationBody struct {
 	Name string `json:"name"`
@@ -1405,11 +1351,14 @@ type SubmitJob struct {
 	ClientPayloadUpdate *ClientPayloadUpdate `json:"clientPayloadUpdate,omitempty"`
 	Data                TaskDataWrite        `json:"data"`
 	Dependencies        *[]Dependency        `json:"dependencies,omitempty"`
-	JobType             string               `json:"jobType"`
-	Metadata            *Metadata            `json:"metadata,omitempty"`
-	Prerequisites       *[]JobPrerequisite   `json:"prerequisites,omitempty"`
-	RunPolicy           *RunPolicy           `json:"runPolicy,omitempty"`
-	Schema              *JobSchemaSelector   `json:"schema,omitempty"`
+
+	// GoalId Retired input. Nonempty values are rejected.
+	GoalId        *string            `json:"goalId,omitempty"`
+	JobType       string             `json:"jobType"`
+	Metadata      *Metadata          `json:"metadata,omitempty"`
+	Prerequisites *[]JobPrerequisite `json:"prerequisites,omitempty"`
+	RunPolicy     *RunPolicy         `json:"runPolicy,omitempty"`
+	Schema        *JobSchemaSelector `json:"schema,omitempty"`
 
 	// Supersede Cancel this job in the same scope after confirming publication. Not allowed with a lease.
 	Supersede *string `json:"supersede,omitempty"`
@@ -1873,12 +1822,6 @@ type SetTenantConfigurationValueJSONRequestBody = SetConfigurationBody
 // ListDependencyWaitsJSONRequestBody defines body for ListDependencyWaits for application/json ContentType.
 type ListDependencyWaitsJSONRequestBody = ListDependencyWaitsRequest
 
-// ListGoalsJSONRequestBody defines body for ListGoals for application/json ContentType.
-type ListGoalsJSONRequestBody = ListGoalsRequest
-
-// FailGoalJSONRequestBody defines body for FailGoal for application/json ContentType.
-type FailGoalJSONRequestBody = FailGoalRequest
-
 // SubmitJobJSONRequestBody defines body for SubmitJob for application/json ContentType.
 type SubmitJobJSONRequestBody = SubmitJobRequest
 
@@ -1932,9 +1875,6 @@ type RescheduleResourceBackoffJSONRequestBody = ResourceBackoffRequest
 
 // ResolveSecretsWithLeaseJSONRequestBody defines body for ResolveSecretsWithLease for application/json ContentType.
 type ResolveSecretsWithLeaseJSONRequestBody = ResolveSecretsBody
-
-// SubmitJobWithPrimaryGoalJSONRequestBody defines body for SubmitJobWithPrimaryGoal for application/json ContentType.
-type SubmitJobWithPrimaryGoalJSONRequestBody = SelectedSubmitJobRequest
 
 // PutRestartJobJSONRequestBody defines body for PutRestartJob for application/json ContentType.
 type PutRestartJobJSONRequestBody = SubmitRestartJobRequest
@@ -2639,11 +2579,8 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 
 // The interface specification for the client above.
 type ClientInterface interface {
-	// GetJobGoalCapabilities request
-	GetJobGoalCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetPrimaryGoalSelectionCapability request
-	GetPrimaryGoalSelectionCapability(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// GetJobSupersessionCapability request
+	GetJobSupersessionCapability(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PollWorkWithBody request with any body
 	PollWorkWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2702,19 +2639,6 @@ type ClientInterface interface {
 	ListDependencyWaitsWithBody(ctx context.Context, tenantId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	ListDependencyWaits(ctx context.Context, tenantId string, body ListDependencyWaitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListGoalsWithBody request with any body
-	ListGoalsWithBody(ctx context.Context, tenantId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	ListGoals(ctx context.Context, tenantId string, body ListGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetGoal request
-	GetGoal(ctx context.Context, tenantId string, goalId string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// FailGoalWithBody request with any body
-	FailGoalWithBody(ctx context.Context, tenantId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	FailGoal(ctx context.Context, tenantId string, goalId string, body FailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SubmitJobWithBody request with any body
 	SubmitJobWithBody(ctx context.Context, tenantId TenantId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2836,11 +2760,6 @@ type ClientInterface interface {
 
 	ResolveSecretsWithLease(ctx context.Context, tenantId TenantId, jobId JobId, leaseId LeaseId, params *ResolveSecretsWithLeaseParams, body ResolveSecretsWithLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SubmitJobWithPrimaryGoalWithBody request with any body
-	SubmitJobWithPrimaryGoalWithBody(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	SubmitJobWithPrimaryGoal(ctx context.Context, tenantId TenantId, jobId JobId, body SubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// PutRestartJobWithBody request with any body
 	PutRestartJobWithBody(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2906,20 +2825,8 @@ type ClientInterface interface {
 	ArchiveJobSchema(ctx context.Context, tenantId TenantId, schemaHash JobSchemaHash, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-func (c *Client) GetJobGoalCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetJobGoalCapabilitiesRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) GetPrimaryGoalSelectionCapability(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPrimaryGoalSelectionCapabilityRequest(c.Server)
+func (c *Client) GetJobSupersessionCapability(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetJobSupersessionCapabilityRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -3184,66 +3091,6 @@ func (c *Client) ListDependencyWaitsWithBody(ctx context.Context, tenantId strin
 
 func (c *Client) ListDependencyWaits(ctx context.Context, tenantId string, body ListDependencyWaitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListDependencyWaitsRequest(c.Server, tenantId, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ListGoalsWithBody(ctx context.Context, tenantId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListGoalsRequestWithBody(c.Server, tenantId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ListGoals(ctx context.Context, tenantId string, body ListGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListGoalsRequest(c.Server, tenantId, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) GetGoal(ctx context.Context, tenantId string, goalId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetGoalRequest(c.Server, tenantId, goalId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) FailGoalWithBody(ctx context.Context, tenantId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewFailGoalRequestWithBody(c.Server, tenantId, goalId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) FailGoal(ctx context.Context, tenantId string, goalId string, body FailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewFailGoalRequest(c.Server, tenantId, goalId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3806,30 +3653,6 @@ func (c *Client) ResolveSecretsWithLease(ctx context.Context, tenantId TenantId,
 	return c.Client.Do(req)
 }
 
-func (c *Client) SubmitJobWithPrimaryGoalWithBody(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSubmitJobWithPrimaryGoalRequestWithBody(c.Server, tenantId, jobId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) SubmitJobWithPrimaryGoal(ctx context.Context, tenantId TenantId, jobId JobId, body SubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSubmitJobWithPrimaryGoalRequest(c.Server, tenantId, jobId, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 func (c *Client) PutRestartJobWithBody(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutRestartJobRequestWithBody(c.Server, tenantId, jobId, contentType, body)
 	if err != nil {
@@ -4130,8 +3953,8 @@ func (c *Client) ArchiveJobSchema(ctx context.Context, tenantId TenantId, schema
 	return c.Client.Do(req)
 }
 
-// NewGetJobGoalCapabilitiesRequest generates requests for GetJobGoalCapabilities
-func NewGetJobGoalCapabilitiesRequest(server string) (*http.Request, error) {
+// NewGetJobSupersessionCapabilityRequest generates requests for GetJobSupersessionCapability
+func NewGetJobSupersessionCapabilityRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -4139,34 +3962,7 @@ func NewGetJobGoalCapabilitiesRequest(server string) (*http.Request, error) {
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/v1/capabilities/job-goals")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("GET", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetPrimaryGoalSelectionCapabilityRequest generates requests for GetPrimaryGoalSelectionCapability
-func NewGetPrimaryGoalSelectionCapabilityRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/capabilities/primary-goal-selection")
+	operationPath := fmt.Sprintf("/v1/capabilities/job-supersession")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -4962,148 +4758,6 @@ func NewListDependencyWaitsRequestWithBody(server string, tenantId string, conte
 	}
 
 	operationPath := fmt.Sprintf("/v1/tenants/%s/dependency-waits/query", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewListGoalsRequest calls the generic ListGoals builder with application/json body
-func NewListGoalsRequest(server string, tenantId string, body ListGoalsJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewListGoalsRequestWithBody(server, tenantId, "application/json", bodyReader)
-}
-
-// NewListGoalsRequestWithBody generates requests for ListGoals with any type of body
-func NewListGoalsRequestWithBody(server string, tenantId string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/tenants/%s/goals/query", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewGetGoalRequest generates requests for GetGoal
-func NewGetGoalRequest(server string, tenantId string, goalId string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "goalId", runtime.ParamLocationPath, goalId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/tenants/%s/goals/%s", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("GET", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewFailGoalRequest calls the generic FailGoal builder with application/json body
-func NewFailGoalRequest(server string, tenantId string, goalId string, body FailGoalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewFailGoalRequestWithBody(server, tenantId, goalId, "application/json", bodyReader)
-}
-
-// NewFailGoalRequestWithBody generates requests for FailGoal with any type of body
-func NewFailGoalRequestWithBody(server string, tenantId string, goalId string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "goalId", runtime.ParamLocationPath, goalId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/tenants/%s/goals/%s/fail", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -6820,60 +6474,6 @@ func NewResolveSecretsWithLeaseRequestWithBody(server string, tenantId TenantId,
 	return req, nil
 }
 
-// NewSubmitJobWithPrimaryGoalRequest calls the generic SubmitJobWithPrimaryGoal builder with application/json body
-func NewSubmitJobWithPrimaryGoalRequest(server string, tenantId TenantId, jobId JobId, body SubmitJobWithPrimaryGoalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewSubmitJobWithPrimaryGoalRequestWithBody(server, tenantId, jobId, "application/json", bodyReader)
-}
-
-// NewSubmitJobWithPrimaryGoalRequestWithBody generates requests for SubmitJobWithPrimaryGoal with any type of body
-func NewSubmitJobWithPrimaryGoalRequestWithBody(server string, tenantId TenantId, jobId JobId, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "jobId", runtime.ParamLocationPath, jobId)
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/tenants/%s/jobs/%s/primary-goal", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("PUT", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewPutRestartJobRequest calls the generic PutRestartJob builder with application/json body
 func NewPutRestartJobRequest(server string, tenantId TenantId, jobId JobId, body PutRestartJobJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -7809,11 +7409,8 @@ func WithBaseURL(baseURL string) ClientOption {
 
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
-	// GetJobGoalCapabilitiesWithResponse request
-	GetJobGoalCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetJobGoalCapabilitiesHTTPResponse, error)
-
-	// GetPrimaryGoalSelectionCapabilityWithResponse request
-	GetPrimaryGoalSelectionCapabilityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPrimaryGoalSelectionCapabilityHTTPResponse, error)
+	// GetJobSupersessionCapabilityWithResponse request
+	GetJobSupersessionCapabilityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetJobSupersessionCapabilityHTTPResponse, error)
 
 	// PollWorkWithBodyWithResponse request with any body
 	PollWorkWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PollWorkHTTPResponse, error)
@@ -7872,19 +7469,6 @@ type ClientWithResponsesInterface interface {
 	ListDependencyWaitsWithBodyWithResponse(ctx context.Context, tenantId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListDependencyWaitsHTTPResponse, error)
 
 	ListDependencyWaitsWithResponse(ctx context.Context, tenantId string, body ListDependencyWaitsJSONRequestBody, reqEditors ...RequestEditorFn) (*ListDependencyWaitsHTTPResponse, error)
-
-	// ListGoalsWithBodyWithResponse request with any body
-	ListGoalsWithBodyWithResponse(ctx context.Context, tenantId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListGoalsHTTPResponse, error)
-
-	ListGoalsWithResponse(ctx context.Context, tenantId string, body ListGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*ListGoalsHTTPResponse, error)
-
-	// GetGoalWithResponse request
-	GetGoalWithResponse(ctx context.Context, tenantId string, goalId string, reqEditors ...RequestEditorFn) (*GetGoalHTTPResponse, error)
-
-	// FailGoalWithBodyWithResponse request with any body
-	FailGoalWithBodyWithResponse(ctx context.Context, tenantId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FailGoalHTTPResponse, error)
-
-	FailGoalWithResponse(ctx context.Context, tenantId string, goalId string, body FailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*FailGoalHTTPResponse, error)
 
 	// SubmitJobWithBodyWithResponse request with any body
 	SubmitJobWithBodyWithResponse(ctx context.Context, tenantId TenantId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SubmitJobHTTPResponse, error)
@@ -8006,11 +7590,6 @@ type ClientWithResponsesInterface interface {
 
 	ResolveSecretsWithLeaseWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, leaseId LeaseId, params *ResolveSecretsWithLeaseParams, body ResolveSecretsWithLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveSecretsWithLeaseHTTPResponse, error)
 
-	// SubmitJobWithPrimaryGoalWithBodyWithResponse request with any body
-	SubmitJobWithPrimaryGoalWithBodyWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SubmitJobWithPrimaryGoalHTTPResponse, error)
-
-	SubmitJobWithPrimaryGoalWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, body SubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*SubmitJobWithPrimaryGoalHTTPResponse, error)
-
 	// PutRestartJobWithBodyWithResponse request with any body
 	PutRestartJobWithBodyWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutRestartJobHTTPResponse, error)
 
@@ -8076,14 +7655,16 @@ type ClientWithResponsesInterface interface {
 	ArchiveJobSchemaWithResponse(ctx context.Context, tenantId TenantId, schemaHash JobSchemaHash, reqEditors ...RequestEditorFn) (*ArchiveJobSchemaHTTPResponse, error)
 }
 
-type GetJobGoalCapabilitiesHTTPResponse struct {
+type GetJobSupersessionCapabilityHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *JobGoalCapabilities
+	JSON200      *struct {
+		Supported bool `json:"supported"`
+	}
 }
 
 // Status returns HTTPResponse.Status
-func (r GetJobGoalCapabilitiesHTTPResponse) Status() string {
+func (r GetJobSupersessionCapabilityHTTPResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -8091,29 +7672,7 @@ func (r GetJobGoalCapabilitiesHTTPResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r GetJobGoalCapabilitiesHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type GetPrimaryGoalSelectionCapabilityHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *PrimaryGoalSelectionCapability
-}
-
-// Status returns HTTPResponse.Status
-func (r GetPrimaryGoalSelectionCapabilityHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetPrimaryGoalSelectionCapabilityHTTPResponse) StatusCode() int {
+func (r GetJobSupersessionCapabilityHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -8482,72 +8041,6 @@ func (r ListDependencyWaitsHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListDependencyWaitsHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type ListGoalsHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *ListGoalsResponse
-}
-
-// Status returns HTTPResponse.Status
-func (r ListGoalsHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListGoalsHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type GetGoalHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *GoalInfo
-}
-
-// Status returns HTTPResponse.Status
-func (r GetGoalHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetGoalHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type FailGoalHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *GoalInfo
-}
-
-// Status returns HTTPResponse.Status
-func (r FailGoalHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r FailGoalHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9187,34 +8680,6 @@ func (r ResolveSecretsWithLeaseHTTPResponse) StatusCode() int {
 	return 0
 }
 
-type SubmitJobWithPrimaryGoalHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *JobHandle
-	JSON400      *ErrorResponse
-	JSON403      *ErrorResponse
-	JSON404      *ErrorResponse
-	JSON409      *ErrorResponse
-	JSON501      *ErrorResponse
-	JSON503      *ErrorResponse
-}
-
-// Status returns HTTPResponse.Status
-func (r SubmitJobWithPrimaryGoalHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r SubmitJobWithPrimaryGoalHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
 type PutRestartJobHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9556,22 +9021,13 @@ func (r ArchiveJobSchemaHTTPResponse) StatusCode() int {
 	return 0
 }
 
-// GetJobGoalCapabilitiesWithResponse request returning *GetJobGoalCapabilitiesHTTPResponse
-func (c *ClientWithResponses) GetJobGoalCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetJobGoalCapabilitiesHTTPResponse, error) {
-	rsp, err := c.GetJobGoalCapabilities(ctx, reqEditors...)
+// GetJobSupersessionCapabilityWithResponse request returning *GetJobSupersessionCapabilityHTTPResponse
+func (c *ClientWithResponses) GetJobSupersessionCapabilityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetJobSupersessionCapabilityHTTPResponse, error) {
+	rsp, err := c.GetJobSupersessionCapability(ctx, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseGetJobGoalCapabilitiesHTTPResponse(rsp)
-}
-
-// GetPrimaryGoalSelectionCapabilityWithResponse request returning *GetPrimaryGoalSelectionCapabilityHTTPResponse
-func (c *ClientWithResponses) GetPrimaryGoalSelectionCapabilityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPrimaryGoalSelectionCapabilityHTTPResponse, error) {
-	rsp, err := c.GetPrimaryGoalSelectionCapability(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPrimaryGoalSelectionCapabilityHTTPResponse(rsp)
+	return ParseGetJobSupersessionCapabilityHTTPResponse(rsp)
 }
 
 // PollWorkWithBodyWithResponse request with arbitrary body returning *PollWorkHTTPResponse
@@ -9762,49 +9218,6 @@ func (c *ClientWithResponses) ListDependencyWaitsWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseListDependencyWaitsHTTPResponse(rsp)
-}
-
-// ListGoalsWithBodyWithResponse request with arbitrary body returning *ListGoalsHTTPResponse
-func (c *ClientWithResponses) ListGoalsWithBodyWithResponse(ctx context.Context, tenantId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListGoalsHTTPResponse, error) {
-	rsp, err := c.ListGoalsWithBody(ctx, tenantId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListGoalsHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) ListGoalsWithResponse(ctx context.Context, tenantId string, body ListGoalsJSONRequestBody, reqEditors ...RequestEditorFn) (*ListGoalsHTTPResponse, error) {
-	rsp, err := c.ListGoals(ctx, tenantId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListGoalsHTTPResponse(rsp)
-}
-
-// GetGoalWithResponse request returning *GetGoalHTTPResponse
-func (c *ClientWithResponses) GetGoalWithResponse(ctx context.Context, tenantId string, goalId string, reqEditors ...RequestEditorFn) (*GetGoalHTTPResponse, error) {
-	rsp, err := c.GetGoal(ctx, tenantId, goalId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetGoalHTTPResponse(rsp)
-}
-
-// FailGoalWithBodyWithResponse request with arbitrary body returning *FailGoalHTTPResponse
-func (c *ClientWithResponses) FailGoalWithBodyWithResponse(ctx context.Context, tenantId string, goalId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FailGoalHTTPResponse, error) {
-	rsp, err := c.FailGoalWithBody(ctx, tenantId, goalId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseFailGoalHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) FailGoalWithResponse(ctx context.Context, tenantId string, goalId string, body FailGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*FailGoalHTTPResponse, error) {
-	rsp, err := c.FailGoal(ctx, tenantId, goalId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseFailGoalHTTPResponse(rsp)
 }
 
 // SubmitJobWithBodyWithResponse request with arbitrary body returning *SubmitJobHTTPResponse
@@ -10203,23 +9616,6 @@ func (c *ClientWithResponses) ResolveSecretsWithLeaseWithResponse(ctx context.Co
 	return ParseResolveSecretsWithLeaseHTTPResponse(rsp)
 }
 
-// SubmitJobWithPrimaryGoalWithBodyWithResponse request with arbitrary body returning *SubmitJobWithPrimaryGoalHTTPResponse
-func (c *ClientWithResponses) SubmitJobWithPrimaryGoalWithBodyWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SubmitJobWithPrimaryGoalHTTPResponse, error) {
-	rsp, err := c.SubmitJobWithPrimaryGoalWithBody(ctx, tenantId, jobId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSubmitJobWithPrimaryGoalHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) SubmitJobWithPrimaryGoalWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, body SubmitJobWithPrimaryGoalJSONRequestBody, reqEditors ...RequestEditorFn) (*SubmitJobWithPrimaryGoalHTTPResponse, error) {
-	rsp, err := c.SubmitJobWithPrimaryGoal(ctx, tenantId, jobId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSubmitJobWithPrimaryGoalHTTPResponse(rsp)
-}
-
 // PutRestartJobWithBodyWithResponse request with arbitrary body returning *PutRestartJobHTTPResponse
 func (c *ClientWithResponses) PutRestartJobWithBodyWithResponse(ctx context.Context, tenantId TenantId, jobId JobId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutRestartJobHTTPResponse, error) {
 	rsp, err := c.PutRestartJobWithBody(ctx, tenantId, jobId, contentType, body, reqEditors...)
@@ -10434,48 +9830,24 @@ func (c *ClientWithResponses) ArchiveJobSchemaWithResponse(ctx context.Context, 
 	return ParseArchiveJobSchemaHTTPResponse(rsp)
 }
 
-// ParseGetJobGoalCapabilitiesHTTPResponse parses an HTTP response from a GetJobGoalCapabilitiesWithResponse call
-func ParseGetJobGoalCapabilitiesHTTPResponse(rsp *http.Response) (*GetJobGoalCapabilitiesHTTPResponse, error) {
+// ParseGetJobSupersessionCapabilityHTTPResponse parses an HTTP response from a GetJobSupersessionCapabilityWithResponse call
+func ParseGetJobSupersessionCapabilityHTTPResponse(rsp *http.Response) (*GetJobSupersessionCapabilityHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &GetJobGoalCapabilitiesHTTPResponse{
+	response := &GetJobSupersessionCapabilityHTTPResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JobGoalCapabilities
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
+		var dest struct {
+			Supported bool `json:"supported"`
 		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetPrimaryGoalSelectionCapabilityHTTPResponse parses an HTTP response from a GetPrimaryGoalSelectionCapabilityWithResponse call
-func ParseGetPrimaryGoalSelectionCapabilityHTTPResponse(rsp *http.Response) (*GetPrimaryGoalSelectionCapabilityHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetPrimaryGoalSelectionCapabilityHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PrimaryGoalSelectionCapability
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -11248,84 +10620,6 @@ func ParseListDependencyWaitsHTTPResponse(rsp *http.Response) (*ListDependencyWa
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ListDependencyWaitsResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListGoalsHTTPResponse parses an HTTP response from a ListGoalsWithResponse call
-func ParseListGoalsHTTPResponse(rsp *http.Response) (*ListGoalsHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListGoalsHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ListGoalsResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetGoalHTTPResponse parses an HTTP response from a GetGoalWithResponse call
-func ParseGetGoalHTTPResponse(rsp *http.Response) (*GetGoalHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetGoalHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest GoalInfo
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseFailGoalHTTPResponse parses an HTTP response from a FailGoalWithResponse call
-func ParseFailGoalHTTPResponse(rsp *http.Response) (*FailGoalHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &FailGoalHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest GoalInfo
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -12171,74 +11465,6 @@ func ParseResolveSecretsWithLeaseHTTPResponse(rsp *http.Response) (*ResolveSecre
 	return response, nil
 }
 
-// ParseSubmitJobWithPrimaryGoalHTTPResponse parses an HTTP response from a SubmitJobWithPrimaryGoalWithResponse call
-func ParseSubmitJobWithPrimaryGoalHTTPResponse(rsp *http.Response) (*SubmitJobWithPrimaryGoalHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SubmitJobWithPrimaryGoalHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JobHandle
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON409 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON501 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON503 = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParsePutRestartJobHTTPResponse parses an HTTP response from a PutRestartJobWithResponse call
 func ParsePutRestartJobHTTPResponse(rsp *http.Response) (*PutRestartJobHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12836,12 +12062,9 @@ func ParseArchiveJobSchemaHTTPResponse(rsp *http.Response) (*ArchiveJobSchemaHTT
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// Discover immutable membership, atomic admission and terminal failure support
-	// (GET /v1/capabilities/job-goals)
-	GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request)
-	// Discover complete primary-goal selection support
-	// (GET /v1/capabilities/primary-goal-selection)
-	GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request)
+	// Discover support for explicit job supersession
+	// (GET /v1/capabilities/job-supersession)
+	GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request)
 	// Poll work
 	// (POST /v1/jobs/poll)
 	PollWork(w http.ResponseWriter, r *http.Request)
@@ -12884,15 +12107,6 @@ type ServerInterface interface {
 
 	// (POST /v1/tenants/{tenantId}/dependency-waits/query)
 	ListDependencyWaits(w http.ResponseWriter, r *http.Request, tenantId string)
-
-	// (POST /v1/tenants/{tenantId}/goals/query)
-	ListGoals(w http.ResponseWriter, r *http.Request, tenantId string)
-
-	// (GET /v1/tenants/{tenantId}/goals/{goalId})
-	GetGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string)
-
-	// (POST /v1/tenants/{tenantId}/goals/{goalId}/fail)
-	FailGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string)
 	// Submit job
 	// (POST /v1/tenants/{tenantId}/jobs)
 	SubmitJob(w http.ResponseWriter, r *http.Request, tenantId TenantId)
@@ -12977,9 +12191,6 @@ type ServerInterface interface {
 	// Resolve the allowed subset of requested job secrets
 	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/secrets/resolve)
 	ResolveSecretsWithLease(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId, leaseId LeaseId, params ResolveSecretsWithLeaseParams)
-	// Submit fresh instructions under an existing primary goal
-	// (PUT /v1/tenants/{tenantId}/jobs/{jobId}/primary-goal)
-	SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
 	// Submit restart job with explicit job ID
 	// (PUT /v1/tenants/{tenantId}/jobs/{jobId}/restart)
 	PutRestartJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
@@ -13028,15 +12239,9 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
-// Discover immutable membership, atomic admission and terminal failure support
-// (GET /v1/capabilities/job-goals)
-func (_ Unimplemented) GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// Discover complete primary-goal selection support
-// (GET /v1/capabilities/primary-goal-selection)
-func (_ Unimplemented) GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request) {
+// Discover support for explicit job supersession
+// (GET /v1/capabilities/job-supersession)
+func (_ Unimplemented) GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -13120,21 +12325,6 @@ func (_ Unimplemented) SetTenantConfigurationValue(w http.ResponseWriter, r *htt
 
 // (POST /v1/tenants/{tenantId}/dependency-waits/query)
 func (_ Unimplemented) ListDependencyWaits(w http.ResponseWriter, r *http.Request, tenantId string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (POST /v1/tenants/{tenantId}/goals/query)
-func (_ Unimplemented) ListGoals(w http.ResponseWriter, r *http.Request, tenantId string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (GET /v1/tenants/{tenantId}/goals/{goalId})
-func (_ Unimplemented) GetGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (POST /v1/tenants/{tenantId}/goals/{goalId}/fail)
-func (_ Unimplemented) FailGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -13305,12 +12495,6 @@ func (_ Unimplemented) ResolveSecretsWithLease(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Submit fresh instructions under an existing primary goal
-// (PUT /v1/tenants/{tenantId}/jobs/{jobId}/primary-goal)
-func (_ Unimplemented) SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // Submit restart job with explicit job ID
 // (PUT /v1/tenants/{tenantId}/jobs/{jobId}/restart)
 func (_ Unimplemented) PutRestartJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
@@ -13403,8 +12587,8 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
-// GetJobGoalCapabilities operation middleware
-func (siw *ServerInterfaceWrapper) GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request) {
+// GetJobSupersessionCapability operation middleware
+func (siw *ServerInterfaceWrapper) GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
@@ -13413,27 +12597,7 @@ func (siw *ServerInterfaceWrapper) GetJobGoalCapabilities(w http.ResponseWriter,
 	r = r.WithContext(ctx)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetJobGoalCapabilities(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetPrimaryGoalSelectionCapability operation middleware
-func (siw *ServerInterfaceWrapper) GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request) {
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetPrimaryGoalSelectionCapability(w, r)
+		siw.Handler.GetJobSupersessionCapability(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14123,117 +13287,6 @@ func (siw *ServerInterfaceWrapper) ListDependencyWaits(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListDependencyWaits(w, r, tenantId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListGoals operation middleware
-func (siw *ServerInterfaceWrapper) ListGoals(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "tenantId" -------------
-	var tenantId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListGoals(w, r, tenantId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetGoal operation middleware
-func (siw *ServerInterfaceWrapper) GetGoal(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "tenantId" -------------
-	var tenantId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "goalId" -------------
-	var goalId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "goalId", chi.URLParam(r, "goalId"), &goalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "goalId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetGoal(w, r, tenantId, goalId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// FailGoal operation middleware
-func (siw *ServerInterfaceWrapper) FailGoal(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "tenantId" -------------
-	var tenantId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "goalId" -------------
-	var goalId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "goalId", chi.URLParam(r, "goalId"), &goalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "goalId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.FailGoal(w, r, tenantId, goalId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -15865,46 +14918,6 @@ func (siw *ServerInterfaceWrapper) ResolveSecretsWithLease(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
-// SubmitJobWithPrimaryGoal operation middleware
-func (siw *ServerInterfaceWrapper) SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "tenantId" -------------
-	var tenantId TenantId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "jobId" -------------
-	var jobId JobId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SubmitJobWithPrimaryGoal(w, r, tenantId, jobId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // PutRestartJob operation middleware
 func (siw *ServerInterfaceWrapper) PutRestartJob(w http.ResponseWriter, r *http.Request) {
 
@@ -16881,10 +15894,7 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/capabilities/job-goals", wrapper.GetJobGoalCapabilities)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/capabilities/primary-goal-selection", wrapper.GetPrimaryGoalSelectionCapability)
+		r.Get(options.BaseURL+"/v1/capabilities/job-supersession", wrapper.GetJobSupersessionCapability)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/jobs/poll", wrapper.PollWork)
@@ -16927,15 +15937,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/dependency-waits/query", wrapper.ListDependencyWaits)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/goals/query", wrapper.ListGoals)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/goals/{goalId}", wrapper.GetGoal)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/goals/{goalId}/fail", wrapper.FailGoal)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs", wrapper.SubmitJob)
@@ -17020,9 +16021,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/secrets/resolve", wrapper.ResolveSecretsWithLease)
-	})
-	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/primary-goal", wrapper.SubmitJobWithPrimaryGoal)
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/restart", wrapper.PutRestartJob)
@@ -17166,32 +16164,18 @@ type UnauthorizedJSONResponse struct {
 	Headers UnauthorizedResponseHeaders
 }
 
-type GetJobGoalCapabilitiesRequestObject struct {
+type GetJobSupersessionCapabilityRequestObject struct {
 }
 
-type GetJobGoalCapabilitiesResponseObject interface {
-	VisitGetJobGoalCapabilitiesResponse(w http.ResponseWriter) error
+type GetJobSupersessionCapabilityResponseObject interface {
+	VisitGetJobSupersessionCapabilityResponse(w http.ResponseWriter) error
 }
 
-type GetJobGoalCapabilities200JSONResponse JobGoalCapabilities
-
-func (response GetJobGoalCapabilities200JSONResponse) VisitGetJobGoalCapabilitiesResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-
-	return json.NewEncoder(w).Encode(response)
+type GetJobSupersessionCapability200JSONResponse struct {
+	Supported bool `json:"supported"`
 }
 
-type GetPrimaryGoalSelectionCapabilityRequestObject struct {
-}
-
-type GetPrimaryGoalSelectionCapabilityResponseObject interface {
-	VisitGetPrimaryGoalSelectionCapabilityResponse(w http.ResponseWriter) error
-}
-
-type GetPrimaryGoalSelectionCapability200JSONResponse PrimaryGoalSelectionCapability
-
-func (response GetPrimaryGoalSelectionCapability200JSONResponse) VisitGetPrimaryGoalSelectionCapabilityResponse(w http.ResponseWriter) error {
+func (response GetJobSupersessionCapability200JSONResponse) VisitGetJobSupersessionCapabilityResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
 
@@ -18315,61 +17299,6 @@ func (response ListDependencyWaits200JSONResponse) VisitListDependencyWaitsRespo
 	return json.NewEncoder(w).Encode(response)
 }
 
-type ListGoalsRequestObject struct {
-	TenantId string `json:"tenantId"`
-	Body     *ListGoalsJSONRequestBody
-}
-
-type ListGoalsResponseObject interface {
-	VisitListGoalsResponse(w http.ResponseWriter) error
-}
-
-type ListGoals200JSONResponse ListGoalsResponse
-
-func (response ListGoals200JSONResponse) VisitListGoalsResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type GetGoalRequestObject struct {
-	TenantId string `json:"tenantId"`
-	GoalId   string `json:"goalId"`
-}
-
-type GetGoalResponseObject interface {
-	VisitGetGoalResponse(w http.ResponseWriter) error
-}
-
-type GetGoal200JSONResponse GoalInfo
-
-func (response GetGoal200JSONResponse) VisitGetGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type FailGoalRequestObject struct {
-	TenantId string `json:"tenantId"`
-	GoalId   string `json:"goalId"`
-	Body     *FailGoalJSONRequestBody
-}
-
-type FailGoalResponseObject interface {
-	VisitFailGoalResponse(w http.ResponseWriter) error
-}
-
-type FailGoal200JSONResponse GoalInfo
-
-func (response FailGoal200JSONResponse) VisitFailGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
 type SubmitJobRequestObject struct {
 	TenantId TenantId `json:"tenantId"`
 	Body     *SubmitJobJSONRequestBody
@@ -19377,79 +18306,6 @@ func (response ResolveSecretsWithLeasedefaultJSONResponse) VisitResolveSecretsWi
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
-type SubmitJobWithPrimaryGoalRequestObject struct {
-	TenantId TenantId `json:"tenantId"`
-	JobId    JobId    `json:"jobId"`
-	Body     *SubmitJobWithPrimaryGoalJSONRequestBody
-}
-
-type SubmitJobWithPrimaryGoalResponseObject interface {
-	VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error
-}
-
-type SubmitJobWithPrimaryGoal200JSONResponse JobHandle
-
-func (response SubmitJobWithPrimaryGoal200JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type SubmitJobWithPrimaryGoal400JSONResponse ErrorResponse
-
-func (response SubmitJobWithPrimaryGoal400JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type SubmitJobWithPrimaryGoal403JSONResponse ErrorResponse
-
-func (response SubmitJobWithPrimaryGoal403JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type SubmitJobWithPrimaryGoal404JSONResponse ErrorResponse
-
-func (response SubmitJobWithPrimaryGoal404JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type SubmitJobWithPrimaryGoal409JSONResponse ErrorResponse
-
-func (response SubmitJobWithPrimaryGoal409JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type SubmitJobWithPrimaryGoal501JSONResponse ErrorResponse
-
-func (response SubmitJobWithPrimaryGoal501JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(501)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
-type SubmitJobWithPrimaryGoal503JSONResponse ErrorResponse
-
-func (response SubmitJobWithPrimaryGoal503JSONResponse) VisitSubmitJobWithPrimaryGoalResponse(w http.ResponseWriter) error {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(503)
-
-	return json.NewEncoder(w).Encode(response)
-}
-
 type PutRestartJobRequestObject struct {
 	TenantId TenantId `json:"tenantId"`
 	JobId    JobId    `json:"jobId"`
@@ -20106,12 +18962,9 @@ func (response ArchiveJobSchema200JSONResponse) VisitArchiveJobSchemaResponse(w 
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
-	// Discover immutable membership, atomic admission and terminal failure support
-	// (GET /v1/capabilities/job-goals)
-	GetJobGoalCapabilities(ctx context.Context, request GetJobGoalCapabilitiesRequestObject) (GetJobGoalCapabilitiesResponseObject, error)
-	// Discover complete primary-goal selection support
-	// (GET /v1/capabilities/primary-goal-selection)
-	GetPrimaryGoalSelectionCapability(ctx context.Context, request GetPrimaryGoalSelectionCapabilityRequestObject) (GetPrimaryGoalSelectionCapabilityResponseObject, error)
+	// Discover support for explicit job supersession
+	// (GET /v1/capabilities/job-supersession)
+	GetJobSupersessionCapability(ctx context.Context, request GetJobSupersessionCapabilityRequestObject) (GetJobSupersessionCapabilityResponseObject, error)
 	// Poll work
 	// (POST /v1/jobs/poll)
 	PollWork(ctx context.Context, request PollWorkRequestObject) (PollWorkResponseObject, error)
@@ -20154,15 +19007,6 @@ type StrictServerInterface interface {
 
 	// (POST /v1/tenants/{tenantId}/dependency-waits/query)
 	ListDependencyWaits(ctx context.Context, request ListDependencyWaitsRequestObject) (ListDependencyWaitsResponseObject, error)
-
-	// (POST /v1/tenants/{tenantId}/goals/query)
-	ListGoals(ctx context.Context, request ListGoalsRequestObject) (ListGoalsResponseObject, error)
-
-	// (GET /v1/tenants/{tenantId}/goals/{goalId})
-	GetGoal(ctx context.Context, request GetGoalRequestObject) (GetGoalResponseObject, error)
-
-	// (POST /v1/tenants/{tenantId}/goals/{goalId}/fail)
-	FailGoal(ctx context.Context, request FailGoalRequestObject) (FailGoalResponseObject, error)
 	// Submit job
 	// (POST /v1/tenants/{tenantId}/jobs)
 	SubmitJob(ctx context.Context, request SubmitJobRequestObject) (SubmitJobResponseObject, error)
@@ -20247,9 +19091,6 @@ type StrictServerInterface interface {
 	// Resolve the allowed subset of requested job secrets
 	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/secrets/resolve)
 	ResolveSecretsWithLease(ctx context.Context, request ResolveSecretsWithLeaseRequestObject) (ResolveSecretsWithLeaseResponseObject, error)
-	// Submit fresh instructions under an existing primary goal
-	// (PUT /v1/tenants/{tenantId}/jobs/{jobId}/primary-goal)
-	SubmitJobWithPrimaryGoal(ctx context.Context, request SubmitJobWithPrimaryGoalRequestObject) (SubmitJobWithPrimaryGoalResponseObject, error)
 	// Submit restart job with explicit job ID
 	// (PUT /v1/tenants/{tenantId}/jobs/{jobId}/restart)
 	PutRestartJob(ctx context.Context, request PutRestartJobRequestObject) (PutRestartJobResponseObject, error)
@@ -20323,47 +19164,23 @@ type strictHandler struct {
 	options     StrictHTTPServerOptions
 }
 
-// GetJobGoalCapabilities operation middleware
-func (sh *strictHandler) GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request) {
-	var request GetJobGoalCapabilitiesRequestObject
+// GetJobSupersessionCapability operation middleware
+func (sh *strictHandler) GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request) {
+	var request GetJobSupersessionCapabilityRequestObject
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetJobGoalCapabilities(ctx, request.(GetJobGoalCapabilitiesRequestObject))
+		return sh.ssi.GetJobSupersessionCapability(ctx, request.(GetJobSupersessionCapabilityRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetJobGoalCapabilities")
+		handler = middleware(handler, "GetJobSupersessionCapability")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetJobGoalCapabilitiesResponseObject); ok {
-		if err := validResponse.VisitGetJobGoalCapabilitiesResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetPrimaryGoalSelectionCapability operation middleware
-func (sh *strictHandler) GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request) {
-	var request GetPrimaryGoalSelectionCapabilityRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetPrimaryGoalSelectionCapability(ctx, request.(GetPrimaryGoalSelectionCapabilityRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetPrimaryGoalSelectionCapability")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetPrimaryGoalSelectionCapabilityResponseObject); ok {
-		if err := validResponse.VisitGetPrimaryGoalSelectionCapabilityResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetJobSupersessionCapabilityResponseObject); ok {
+		if err := validResponse.VisitGetJobSupersessionCapabilityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -20797,100 +19614,6 @@ func (sh *strictHandler) ListDependencyWaits(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListDependencyWaitsResponseObject); ok {
 		if err := validResponse.VisitListDependencyWaitsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListGoals operation middleware
-func (sh *strictHandler) ListGoals(w http.ResponseWriter, r *http.Request, tenantId string) {
-	var request ListGoalsRequestObject
-
-	request.TenantId = tenantId
-
-	var body ListGoalsJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListGoals(ctx, request.(ListGoalsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListGoals")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListGoalsResponseObject); ok {
-		if err := validResponse.VisitListGoalsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetGoal operation middleware
-func (sh *strictHandler) GetGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string) {
-	var request GetGoalRequestObject
-
-	request.TenantId = tenantId
-	request.GoalId = goalId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetGoal(ctx, request.(GetGoalRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetGoal")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetGoalResponseObject); ok {
-		if err := validResponse.VisitGetGoalResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// FailGoal operation middleware
-func (sh *strictHandler) FailGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string) {
-	var request FailGoalRequestObject
-
-	request.TenantId = tenantId
-	request.GoalId = goalId
-
-	var body FailGoalJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.FailGoal(ctx, request.(FailGoalRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "FailGoal")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(FailGoalResponseObject); ok {
-		if err := validResponse.VisitFailGoalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -21799,40 +20522,6 @@ func (sh *strictHandler) ResolveSecretsWithLease(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ResolveSecretsWithLeaseResponseObject); ok {
 		if err := validResponse.VisitResolveSecretsWithLeaseResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// SubmitJobWithPrimaryGoal operation middleware
-func (sh *strictHandler) SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
-	var request SubmitJobWithPrimaryGoalRequestObject
-
-	request.TenantId = tenantId
-	request.JobId = jobId
-
-	var body SubmitJobWithPrimaryGoalJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.SubmitJobWithPrimaryGoal(ctx, request.(SubmitJobWithPrimaryGoalRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SubmitJobWithPrimaryGoal")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SubmitJobWithPrimaryGoalResponseObject); ok {
-		if err := validResponse.VisitSubmitJobWithPrimaryGoalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

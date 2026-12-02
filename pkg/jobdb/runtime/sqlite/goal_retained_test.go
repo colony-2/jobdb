@@ -14,6 +14,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 	"github.com/stretchr/testify/require"
 )
 
@@ -87,6 +88,16 @@ func (f retainedFixture) job(t *testing.T, tenant, id, goal, status string, orig
 }
 func retainedKey(goal string) jobdb.GoalKey { return jobdb.GoalKey{TenantId: "tenant", GoalID: goal} }
 func retainedJob(id string) jobdb.JobKey    { return jobdb.JobKey{TenantId: "tenant", JobId: id} }
+
+func saveLegacyWaitFixture(store retainedGoalStore, engine goalstate.Engine, waitID string, target jobdb.DependencyTarget) error {
+	record := waitstate.Record{JobKey: retainedJob("consumer"), WaitID: waitID, State: jobdb.DependencyPending,
+		Dependencies: []waitstate.Resolution{{Target: target, Condition: jobdb.JobPrereqSuccess, State: jobdb.DependencyPending}}}
+	resolved, err := engine.Evaluate(record)
+	if err != nil {
+		return err
+	}
+	return store.SaveWait(resolved)
+}
 
 func TestRetainedGoalSchemaAndIdentity(t *testing.T) {
 	f := newRetainedFixture(t)
@@ -171,7 +182,10 @@ func TestRetainedGoalFailureDurableReplayAndWaits(t *testing.T) {
 	require.NoError(t, f.transaction(func(s retainedGoalStore) error {
 		e := goalstate.Engine{Store: s, Now: at}
 		for id, target := range map[string]jobdb.DependencyTarget{"goal": {GoalID: "G"}, "exact": {JobID: "a-active"}} {
-			w, err := e.Register(retainedJob("consumer"), jobdb.DependencyWait{WaitID: id, Dependencies: []jobdb.Dependency{{Target: target, Condition: jobdb.JobPrereqSuccess}}}, false)
+			if err := saveLegacyWaitFixture(s, e, id, target); err != nil {
+				return err
+			}
+			w, err := s.Wait(jobdb.DependencyWaitKey{JobKey: retainedJob("consumer"), WaitID: id})
 			if err != nil {
 				return err
 			}
@@ -253,8 +267,7 @@ func TestRetainedGoalFailureRollbackAndIDCollision(t *testing.T) {
 			f.job(t, "tenant", "origin", "G", "failed_app", true)
 			f.job(t, "tenant", "consumer", "W", "", true)
 			require.NoError(t, f.transaction(func(s retainedGoalStore) error {
-				_, err := (goalstate.Engine{Store: s, Now: f.at}).Register(retainedJob("consumer"), jobdb.DependencyWait{WaitID: "goal", Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: "G"}, Condition: jobdb.JobPrereqSuccess}}}, false)
-				return err
+				return saveLegacyWaitFixture(s, goalstate.Engine{Store: s, Now: f.at}, "goal", jobdb.DependencyTarget{GoalID: "G"})
 			}))
 			switch failure {
 			case "preparation_collision":
@@ -705,8 +718,7 @@ func TestRetainedGoalWaitClosureCommitOrders(t *testing.T) {
 					_, err := e.FailWithRecord(jobdb.FailGoalRequest{GoalKey: retainedKey("G"), Message: "durable"})
 					return err
 				}
-				_, err := e.Register(retainedJob("consumer"), jobdb.DependencyWait{WaitID: "target", Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: "G"}, Condition: jobdb.JobPrereqSuccess}}}, false)
-				return err
+				return saveLegacyWaitFixture(s, e, "target", jobdb.DependencyTarget{GoalID: "G"})
 			}
 			second := "closure"
 			if first == "closure" {

@@ -43,7 +43,6 @@ func (r *Runtime) CreateDelegation(ctx context.Context, parent jobdb.ExecutionLe
 	c.ExecutionState = parent.ExecutionState()
 	c.ClientPayloadRevision = parent.ClientPayloadRevision()
 	c.Route = parent.Route()
-	c.GoalID = parent.Job().GoalID
 	c.setExpiry(leaseExpiry(parent))
 	snapshot := delegationSnapshot(c, token)
 	if err := ctx.Err(); err != nil {

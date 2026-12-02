@@ -65,7 +65,6 @@ type grantStep struct {
 type delegationClaims struct {
 	ExecutionState        jobdb.ExecutionState
 	ClientPayloadRevision int64
-	GoalID                string
 	Parent                leaseTokenClaims
 	Grant                 jobdb.DelegationInfo
 	Route                 jobdb.Route

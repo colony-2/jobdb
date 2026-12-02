@@ -11,9 +11,7 @@ import (
 )
 
 type ConsumerServerInterface interface {
-	GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request)
-
-	GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request)
+	GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request)
 
 	PollWork(w http.ResponseWriter, r *http.Request)
 
@@ -42,12 +40,6 @@ type ConsumerServerInterface interface {
 	SetTenantConfigurationValue(w http.ResponseWriter, r *http.Request, tenantId TenantId, params SetTenantConfigurationValueParams)
 
 	ListDependencyWaits(w http.ResponseWriter, r *http.Request, tenantId string)
-
-	ListGoals(w http.ResponseWriter, r *http.Request, tenantId string)
-
-	GetGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string)
-
-	FailGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string)
 
 	SubmitJob(w http.ResponseWriter, r *http.Request, tenantId TenantId)
 
@@ -105,8 +97,6 @@ type ConsumerServerInterface interface {
 
 	ResolveSecretsWithLease(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId, leaseId LeaseId, params ResolveSecretsWithLeaseParams)
 
-	SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
-
 	PutRestartJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
 
 	CreateCellWithLease(w http.ResponseWriter, r *http.Request, tenantId TenantId, parentJobId ParentJobId, leaseId LeaseId, params CreateCellWithLeaseParams)
@@ -142,7 +132,7 @@ type ConsumerServerInterfaceWrapper struct {
 	ErrorHandlerFunc   func(w http.ResponseWriter, r *http.Request, err error)
 }
 
-func (siw *ConsumerServerInterfaceWrapper) GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request) {
+func (siw *ConsumerServerInterfaceWrapper) GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
@@ -151,26 +141,7 @@ func (siw *ConsumerServerInterfaceWrapper) GetJobGoalCapabilities(w http.Respons
 	r = r.WithContext(ctx)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetJobGoalCapabilities(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-func (siw *ConsumerServerInterfaceWrapper) GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request) {
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetPrimaryGoalSelectionCapability(w, r)
+		siw.Handler.GetJobSupersessionCapability(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -803,109 +774,6 @@ func (siw *ConsumerServerInterfaceWrapper) ListDependencyWaits(w http.ResponseWr
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListDependencyWaits(w, r, tenantId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-func (siw *ConsumerServerInterfaceWrapper) ListGoals(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	var tenantId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListGoals(w, r, tenantId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-func (siw *ConsumerServerInterfaceWrapper) GetGoal(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	var tenantId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	var goalId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "goalId", chi.URLParam(r, "goalId"), &goalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "goalId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetGoal(w, r, tenantId, goalId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-func (siw *ConsumerServerInterfaceWrapper) FailGoal(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	var tenantId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	var goalId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "goalId", chi.URLParam(r, "goalId"), &goalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "goalId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.FailGoal(w, r, tenantId, goalId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2407,43 +2275,6 @@ func (siw *ConsumerServerInterfaceWrapper) ResolveSecretsWithLease(w http.Respon
 	handler.ServeHTTP(w, r)
 }
 
-func (siw *ConsumerServerInterfaceWrapper) SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	var tenantId TenantId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
-		return
-	}
-
-	var jobId JobId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SubmitJobWithPrimaryGoal(w, r, tenantId, jobId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 func (siw *ConsumerServerInterfaceWrapper) PutRestartJob(w http.ResponseWriter, r *http.Request) {
 
 	var err error
@@ -3273,10 +3104,7 @@ func ConsumerHandlerWithOptions(si ConsumerServerInterface, options ChiServerOpt
 	}
 
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/capabilities/job-goals", wrapper.GetJobGoalCapabilities)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/capabilities/primary-goal-selection", wrapper.GetPrimaryGoalSelectionCapability)
+		r.Get(options.BaseURL+"/v1/capabilities/job-supersession", wrapper.GetJobSupersessionCapability)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/jobs/poll", wrapper.PollWork)
@@ -3319,15 +3147,6 @@ func ConsumerHandlerWithOptions(si ConsumerServerInterface, options ChiServerOpt
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/dependency-waits/query", wrapper.ListDependencyWaits)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/goals/query", wrapper.ListGoals)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/goals/{goalId}", wrapper.GetGoal)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/goals/{goalId}/fail", wrapper.FailGoal)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs", wrapper.SubmitJob)
@@ -3414,9 +3233,6 @@ func ConsumerHandlerWithOptions(si ConsumerServerInterface, options ChiServerOpt
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/secrets/resolve", wrapper.ResolveSecretsWithLease)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/primary-goal", wrapper.SubmitJobWithPrimaryGoal)
-	})
-	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/restart", wrapper.PutRestartJob)
 	})
 	r.Group(func(r chi.Router) {
@@ -3463,9 +3279,7 @@ func ConsumerHandlerWithOptions(si ConsumerServerInterface, options ChiServerOpt
 }
 
 type ConsumerStrictServerInterface interface {
-	GetJobGoalCapabilities(ctx context.Context, request GetJobGoalCapabilitiesRequestObject) (GetJobGoalCapabilitiesResponseObject, error)
-
-	GetPrimaryGoalSelectionCapability(ctx context.Context, request GetPrimaryGoalSelectionCapabilityRequestObject) (GetPrimaryGoalSelectionCapabilityResponseObject, error)
+	GetJobSupersessionCapability(ctx context.Context, request GetJobSupersessionCapabilityRequestObject) (GetJobSupersessionCapabilityResponseObject, error)
 
 	PollWork(ctx context.Context, request PollWorkRequestObject) (PollWorkResponseObject, error)
 
@@ -3494,12 +3308,6 @@ type ConsumerStrictServerInterface interface {
 	SetTenantConfigurationValue(ctx context.Context, request SetTenantConfigurationValueRequestObject) (SetTenantConfigurationValueResponseObject, error)
 
 	ListDependencyWaits(ctx context.Context, request ListDependencyWaitsRequestObject) (ListDependencyWaitsResponseObject, error)
-
-	ListGoals(ctx context.Context, request ListGoalsRequestObject) (ListGoalsResponseObject, error)
-
-	GetGoal(ctx context.Context, request GetGoalRequestObject) (GetGoalResponseObject, error)
-
-	FailGoal(ctx context.Context, request FailGoalRequestObject) (FailGoalResponseObject, error)
 
 	SubmitJob(ctx context.Context, request SubmitJobRequestObject) (SubmitJobResponseObject, error)
 
@@ -3557,8 +3365,6 @@ type ConsumerStrictServerInterface interface {
 
 	ResolveSecretsWithLease(ctx context.Context, request ResolveSecretsWithLeaseRequestObject) (ResolveSecretsWithLeaseResponseObject, error)
 
-	SubmitJobWithPrimaryGoal(ctx context.Context, request SubmitJobWithPrimaryGoalRequestObject) (SubmitJobWithPrimaryGoalResponseObject, error)
-
 	PutRestartJob(ctx context.Context, request PutRestartJobRequestObject) (PutRestartJobResponseObject, error)
 
 	CreateCellWithLease(ctx context.Context, request CreateCellWithLeaseRequestObject) (CreateCellWithLeaseResponseObject, error)
@@ -3609,45 +3415,22 @@ type consumerStrictHandler struct {
 	options     StrictHTTPServerOptions
 }
 
-func (sh *consumerStrictHandler) GetJobGoalCapabilities(w http.ResponseWriter, r *http.Request) {
-	var request GetJobGoalCapabilitiesRequestObject
+func (sh *consumerStrictHandler) GetJobSupersessionCapability(w http.ResponseWriter, r *http.Request) {
+	var request GetJobSupersessionCapabilityRequestObject
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetJobGoalCapabilities(ctx, request.(GetJobGoalCapabilitiesRequestObject))
+		return sh.ssi.GetJobSupersessionCapability(ctx, request.(GetJobSupersessionCapabilityRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetJobGoalCapabilities")
+		handler = middleware(handler, "GetJobSupersessionCapability")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetJobGoalCapabilitiesResponseObject); ok {
-		if err := validResponse.VisitGetJobGoalCapabilitiesResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-func (sh *consumerStrictHandler) GetPrimaryGoalSelectionCapability(w http.ResponseWriter, r *http.Request) {
-	var request GetPrimaryGoalSelectionCapabilityRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetPrimaryGoalSelectionCapability(ctx, request.(GetPrimaryGoalSelectionCapabilityRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetPrimaryGoalSelectionCapability")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetPrimaryGoalSelectionCapabilityResponseObject); ok {
-		if err := validResponse.VisitGetPrimaryGoalSelectionCapabilityResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetJobSupersessionCapabilityResponseObject); ok {
+		if err := validResponse.VisitGetJobSupersessionCapabilityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4067,97 +3850,6 @@ func (sh *consumerStrictHandler) ListDependencyWaits(w http.ResponseWriter, r *h
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListDependencyWaitsResponseObject); ok {
 		if err := validResponse.VisitListDependencyWaitsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-func (sh *consumerStrictHandler) ListGoals(w http.ResponseWriter, r *http.Request, tenantId string) {
-	var request ListGoalsRequestObject
-
-	request.TenantId = tenantId
-
-	var body ListGoalsJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListGoals(ctx, request.(ListGoalsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListGoals")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListGoalsResponseObject); ok {
-		if err := validResponse.VisitListGoalsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-func (sh *consumerStrictHandler) GetGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string) {
-	var request GetGoalRequestObject
-
-	request.TenantId = tenantId
-	request.GoalId = goalId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetGoal(ctx, request.(GetGoalRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetGoal")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetGoalResponseObject); ok {
-		if err := validResponse.VisitGetGoalResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-func (sh *consumerStrictHandler) FailGoal(w http.ResponseWriter, r *http.Request, tenantId string, goalId string) {
-	var request FailGoalRequestObject
-
-	request.TenantId = tenantId
-	request.GoalId = goalId
-
-	var body FailGoalJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.FailGoal(ctx, request.(FailGoalRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "FailGoal")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(FailGoalResponseObject); ok {
-		if err := validResponse.VisitFailGoalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5038,39 +4730,6 @@ func (sh *consumerStrictHandler) ResolveSecretsWithLease(w http.ResponseWriter, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ResolveSecretsWithLeaseResponseObject); ok {
 		if err := validResponse.VisitResolveSecretsWithLeaseResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-func (sh *consumerStrictHandler) SubmitJobWithPrimaryGoal(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
-	var request SubmitJobWithPrimaryGoalRequestObject
-
-	request.TenantId = tenantId
-	request.JobId = jobId
-
-	var body SubmitJobWithPrimaryGoalJSONRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.SubmitJobWithPrimaryGoal(ctx, request.(SubmitJobWithPrimaryGoalRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SubmitJobWithPrimaryGoal")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SubmitJobWithPrimaryGoalResponseObject); ok {
-		if err := validResponse.VisitSubmitJobWithPrimaryGoalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

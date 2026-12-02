@@ -49,6 +49,52 @@ type listTestScheduler struct {
 	inspect func(runtimecore.ListJobsRequest)
 }
 
+type restartSourceScheduler struct {
+	listTestScheduler
+	byKey map[jobdb.JobKey]runtimecore.StoredJob
+}
+
+func (scheduler restartSourceScheduler) GetJob(_ context.Context, key jobdb.JobKey) (runtimecore.StoredJob, error) {
+	if row, ok := scheduler.byKey[key]; ok {
+		return row, nil
+	}
+	return runtimecore.StoredJob{}, jobdb.ErrJobNotFound
+}
+
+func TestRestartSourceDetailOnlyAndAuthorized(t *testing.T) {
+	prior := jobdb.JobKey{TenantId: "tenant", JobId: "prior"}
+	dest := jobdb.JobKey{TenantId: "tenant", JobId: "destination"}
+	row := runtimecore.StoredJob{JobKey: dest, JobType: "work", RouteJobType: "work", WorkKind: runtimecore.WorkKindJob, ParentJobID: "lease-parent", RestartSource: &prior}
+	rows := map[jobdb.JobKey]runtimecore.StoredJob{dest: row, prior: {JobKey: prior}}
+	projects := celltest.UnrestrictedProjects{}
+	runtime, err := runtimecore.NewRuntime(runtimecore.Config{Projects: projects, Configurations: &configuration.MemoryStore{Projects: projects}, Scheduler: restartSourceScheduler{listTestScheduler{rows: []runtimecore.StoredJob{row}}, rows}, Chapters: noSummaryHistory{}, Schemas: readTestSchemas{}})
+	require.NoError(t, err)
+	for _, denied := range []string{"", prior.JobId, dest.JobId} {
+		ctx := jobdb.WithJobReadAuthorizer(context.Background(), func(_ context.Context, key jobdb.JobKey) error {
+			if key.JobId == denied {
+				return jobdb.ErrCellForbidden
+			}
+			return nil
+		})
+		detail, err := runtime.GetJob(ctx, dest)
+		require.NoError(t, err)
+		if denied == "" {
+			require.Equal(t, &prior, detail.RestartSource)
+			listed, err := runtime.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{dest.TenantId}})
+			require.NoError(t, err)
+			raw, err := json.Marshal(listed)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "restartSource")
+			continue
+		}
+		require.Nil(t, detail.RestartSource)
+	}
+	delete(rows, prior)
+	detail, err := runtime.GetJob(celltest.Context(context.Background()), dest)
+	require.NoError(t, err)
+	require.Nil(t, detail.RestartSource)
+}
+
 func (s listTestScheduler) ListJobs(_ context.Context, req runtimecore.ListJobsRequest) (runtimecore.ListJobsResponse, error) {
 	if s.inspect != nil {
 		s.inspect(req)
@@ -132,7 +178,7 @@ func TestRuntimeCompactListProjectsWaitIdentityOnly(t *testing.T) {
 	deadline := time.Now().UTC().Add(time.Hour)
 	row := runtimecore.StoredJob{
 		JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, JobType: "work", RouteJobType: "work", WorkKind: runtimecore.WorkKindJob,
-		Status: jobdb.JobStatusPendingJobs, GoalID: "primary", OtherGoalIDs: []string{"secondary"},
+		Status:              jobdb.JobStatusPendingJobs,
 		BlockingWaitSummary: &jobdb.DependencyWaitSummary{WaitID: "wait", Deadline: &deadline},
 		BlockingWait:        &jobdb.DependencyWaitInfo{WaitID: "wait"},
 		ClientPayload:       json.RawMessage(`{"large":"payload"}`), RunPolicy: jobdb.RunPolicy{Retry: jobdb.RetryPolicy{MaximumAttempts: 3}},
@@ -146,7 +192,6 @@ func TestRuntimeCompactListProjectsWaitIdentityOnly(t *testing.T) {
 	got := page.Jobs[0]
 	require.Equal(t, row.BlockingWaitSummary, got.BlockingWaitSummary)
 	require.Nil(t, got.BlockingWait)
-	require.Empty(t, got.OtherGoalIDs)
 	require.Equal(t, row.ClientPayload, got.ClientPayload)
 	require.Equal(t, row.WaitForJobIDs, got.WaitFor)
 	require.Equal(t, jobdb.ExecutionState{RunPolicy: row.RunPolicy}, got.ExecutionState)

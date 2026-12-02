@@ -144,7 +144,7 @@ func (r *Runtime) wrapLease(snapshot LeaseSnapshot) (*executionLease, error) {
 func (l *executionLease) LeaseID() string { return l.snapshot.Identity.LeaseID }
 
 func (l *executionLease) Job() jobdb.JobHandle {
-	return l.snapshot.Cell.Handle(l.snapshot.Identity.JobKey, l.snapshot.GoalID)
+	return l.snapshot.Cell.Handle(l.snapshot.Identity.JobKey)
 }
 
 func (l *executionLease) Route() jobdb.Route {

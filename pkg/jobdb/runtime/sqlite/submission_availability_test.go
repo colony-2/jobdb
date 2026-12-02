@@ -30,12 +30,18 @@ func TestSubmissionAvailabilityBoundaryAndReopen(t *testing.T) {
 					dep.Condition = jobdb.JobPrereqComplete
 				}
 				if kind == "goal-success" {
-					dep.Target = jobdb.DependencyTarget{GoalID: p.GoalID}
+					dep.Target = jobdb.DependencyTarget{GoalID: "retired"}
 				}
 				at := time.Now().UTC().Add(3 * time.Second)
 				req = availabilityRangeRequest("consumer", &at)
 				req.Job.Dependencies = []jobdb.Dependency{dep}
 				h, err := celltest.Submit(rt, ctx, req)
+				if kind == "goal-success" {
+					require.ErrorIs(t, err, jobdb.ErrInvalidDependency)
+					require.Empty(t, h)
+					assertAvailabilityPublication(t, rt, "consumer", 0)
+					return
+				}
 				require.NoError(t, err)
 				check := func(resolved bool) {
 					t.Helper()

@@ -198,7 +198,6 @@ func (c *executionContext) taskContext() TaskContext {
 	tc.startOrAppendJob = c.StartOrAppendJob
 	tc.executionContext = c.ctx
 	tc.resourceContext = c
-	tc.goalID = c.run.r.goalID
 	tc.cell = c.run.r.cell
 	tc.createDelegation = c.createTaskDelegation
 	// c.id ends with the engine-owned task attempt suffix. Consumer call sites
@@ -385,7 +384,7 @@ func (c *executionContext) Yield(ctx context.Context, req YieldRequest) error {
 }
 
 func (c *executionContext) Job() JobHandle {
-	return JobHandle{JobKey: c.GetJobKey(), GoalID: c.run.r.goalID, Cell: c.run.r.cell.Cell, CellID: c.run.r.cell.CellID, CellRepo: c.run.r.cell.CellRepo}
+	return JobHandle{JobKey: c.GetJobKey(), Cell: c.run.r.cell.Cell, CellID: c.run.r.cell.CellID, CellRepo: c.run.r.cell.CellRepo}
 }
 func (c *executionContext) StartOrAppendJob(ctx context.Context, req StartOrAppendJob) (JobHandle, error) {
 	if err := context.Cause(c.ctx); err != nil {

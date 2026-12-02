@@ -173,7 +173,6 @@ func (r *Runtime) listCompactJobs(ctx context.Context, req jobdb.ListJobsRequest
 		}
 		where = append(where, "("+strings.Join(parts, " OR ")+")")
 	}
-	in("goal_id", req.GoalIDs)
 	if len(req.JobTasks) > 0 {
 		parts := []string{}
 		for _, route := range req.JobTasks {
@@ -253,7 +252,7 @@ func (r *Runtime) listCompactJobs(ctx context.Context, req jobdb.ListJobsRequest
 ), page AS MATERIALIZED (
  SELECT * FROM projected WHERE ` + strings.Join(where, " AND ") + ` ORDER BY created_at_ns DESC,list_key DESC LIMIT ?
 )
-SELECT COALESCE(append_key,''),tenant_id,job_id,cell_id,(SELECT name FROM jobdb_cells c WHERE c.tenant_id=p.tenant_id AND c.cell_id=p.cell_id),cell_repo,goal_id,job_type,route_job_type,route_task_type,
+SELECT COALESCE(append_key,''),tenant_id,job_id,cell_id,(SELECT name FROM jobdb_cells c WHERE c.tenant_id=p.tenant_id AND c.cell_id=p.cell_id),cell_repo,job_type,route_job_type,route_task_type,
  client_payload_revision,client_payload,payload,wait_for,metadata,list_parent,available_at_ns,created_at_ns,archived_at_ns,
  cancel_requested,completion_status,completion_detail,lease_expires_at_ns,last_lease_updated_at_ns,list_status,
  CASE WHEN pending_wait THEN dependency_wait_id ELSE '' END,
@@ -274,7 +273,7 @@ FROM page p ORDER BY created_at_ns DESC,list_key DESC`
 		var archivedAt, leaseExpires, lastLeaseUpdated sql.NullInt64
 		var completion, completionDetail, deadline sql.NullString
 		var waitID string
-		if err = rows.Scan(&s.AppendKey, &s.JobKey.TenantId, &s.JobKey.JobId, &s.CellID, &s.Cell, &s.CellRepo, &s.GoalID, &s.JobType, &route.JobType, &route.TaskType,
+		if err = rows.Scan(&s.AppendKey, &s.JobKey.TenantId, &s.JobKey.JobId, &s.CellID, &s.Cell, &s.CellRepo, &s.JobType, &route.JobType, &route.TaskType,
 			&s.ClientPayloadRevision, &clientPayload, &payload, &waitFor, &metadata, &s.ParentJobID, &available, &created, &archivedAt, &s.CancelRequested, &completion, &completionDetail, &leaseExpires, &lastLeaseUpdated, &s.Status, &waitID, &deadline, &s.RecordKind, &failure, &budget, &resourceResume, &extendedMetadata, &s.Superseded); err != nil {
 			return jobdb.ListJobsResponse{}, err
 		}

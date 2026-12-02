@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +25,7 @@ func TestPreCellFormatRejected(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT job_id FROM jobdb_jobs").Scan(&id))
 	require.Equal(t, "old", id)
 }
-func TestGoalDurabilityAndIndependentWriters(t *testing.T) {
+func TestExactCompletionDurabilityAndIndependentWriters(t *testing.T) {
 	ctx := celltest.Context(context.Background())
 	cfg := Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db")}
 	r1, err := NewFromConfig(ctx, cfg)
@@ -40,45 +39,50 @@ func TestGoalDurabilityAndIndependentWriters(t *testing.T) {
 		require.NoError(t, err)
 		return h
 	}
-	a, b := submit("a"), submit("b")
-	g := jobdb.GoalKey{TenantId: "tenant", GoalID: a.GoalID}
-	var wg sync.WaitGroup
-	errs := make(chan error, 2)
-	for i, rt := range []*Runtime{r1, r2} {
-		wg.Add(1)
-		go func(i int, rt *Runtime) {
-			defer wg.Done()
-			// The transaction establishes the durable outcome then resolves all associated goals.
-			key := []jobdb.JobKey{a.JobKey, b.JobKey}[i]
-			errs <- rt.withTx(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, "UPDATE jobdb_jobs SET archived_at_ns=?,completion_status='success' WHERE tenant_id=? AND job_id=?", time.Now().UnixNano(), key.TenantId, key.JobId)
-				if err != nil {
-					return err
-				}
-				return goalEngine(ctx, tx).Complete(key)
-			})
-		}(i, rt)
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		require.NoError(t, err)
-	}
-	winner, err := r1.GetGoal(ctx, g)
+	producers := []jobdb.JobHandle{submit("a"), submit("b")}
+	consumer, err := celltest.Submit(r1, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "consumer", JobType: "join", Data: jobdb.NewTaskDataOrPanic(nil), Dependencies: []jobdb.Dependency{
+		{Target: jobdb.DependencyTarget{JobID: producers[0].JobKey.JobId}, Condition: jobdb.JobPrereqSuccess},
+		{Target: jobdb.DependencyTarget{JobID: producers[1].JobKey.JobId}, Condition: jobdb.JobPrereqSuccess},
+	}}})
 	require.NoError(t, err)
-	require.EqualValues(t, 2, winner.Revision)
-	require.Equal(t, "a", winner.SuccessfulJobID)
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for index, writer := range []*Runtime{r1, r2} {
+		key := producers[index].JobKey
+		lease, err := writer.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: key, WorkerID: key.JobId, Routes: []jobdb.Route{{JobType: "work"}}, LeaseDuration: time.Hour})
+		require.NoError(t, err)
+		require.NotNil(t, lease)
+		go func() {
+			<-start
+			final := jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`"done"`)}}}}
+			errs <- lease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &final})
+		}()
+	}
+	close(start)
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+	filter := jobdb.ListDependencyWaitsRequest{TenantId: consumer.JobKey.TenantId, ConsumerJobID: consumer.JobKey.JobId}
+	settled, err := r1.ListDependencyWaits(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, settled.Waits, 1)
+	require.Equal(t, jobdb.DependencySatisfied, settled.Waits[0].State)
+	require.Len(t, settled.Waits[0].Dependencies, len(producers))
+	for index, entry := range settled.Waits[0].Dependencies {
+		require.Equal(t, producers[index].JobKey.JobId, entry.SatisfiedByJobID)
+	}
+	require.NoError(t, r1.Close(ctx))
+	require.NoError(t, r2.Close(ctx))
 	r3, err := NewFromConfig(ctx, cfg)
 	require.NoError(t, err)
 	defer r3.Close(ctx)
-	durable, err := r3.GetGoal(ctx, g)
+	durable, err := r3.ListDependencyWaits(ctx, filter)
 	require.NoError(t, err)
-	require.Equal(t, winner, durable)
+	require.Equal(t, settled, durable)
 	var links int
 	require.NoError(t, r3.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name IN ('jobdb_goal_candidates','jobdb_goals')").Scan(&links))
 	require.Zero(t, links)
 }
-func TestGoalReservationSurvivesReopenBeforePublication(t *testing.T) {
+func TestExactReservationSurvivesReopenBeforePublication(t *testing.T) {
 	ctx := celltest.Context(context.Background())
 	cfg := Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db")}
 	r, err := NewFromConfig(ctx, cfg)
@@ -90,15 +94,17 @@ func TestGoalReservationSurvivesReopenBeforePublication(t *testing.T) {
 	require.NoError(t, err)
 	first, err := r.PrepareJob(ctx, prep)
 	require.NoError(t, err)
-	_, err = r.GetGoal(ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: first.GoalID})
-	require.ErrorIs(t, err, jobdb.ErrGoalNotFound)
+	require.False(t, first.Published)
+	require.NotContains(t, prep.Descriptor, `"GoalID"`)
+	_, err = r.GetJob(ctx, first.Key)
+	require.ErrorIs(t, err, jobdb.ErrJobNotFound)
 	require.NoError(t, r.Close(ctx))
 	r, err = NewFromConfig(ctx, cfg)
 	require.NoError(t, err)
 	defer r.Close(ctx)
 	h, err := celltest.Submit(r, ctx, req)
 	require.NoError(t, err)
-	require.Equal(t, first.GoalID, h.GoalID)
+	require.Equal(t, first.Key, h.JobKey)
 	retry, err := celltest.Submit(r, ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, h, retry)

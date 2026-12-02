@@ -90,7 +90,6 @@ type LeaseValidity struct {
 	ExecutionState        ExecutionState
 	ClientPayloadRevision int64
 	Cell                  ResolvedCell
-	GoalID                string
 	ExpiresAt             time.Time
 	Route                 Route
 }

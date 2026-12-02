@@ -15,6 +15,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
 	"github.com/segmentio/ksuid"
@@ -27,22 +28,8 @@ func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jo
 }
 
 func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
-	var normalizeErr error
-	req.Job, normalizeErr = goalstate.CanonicalSelectedJob(req.Job)
-	if normalizeErr != nil {
-		return jobdb.JobHandle{}, normalizeErr
-	}
-	if err := jobdb.ValidatePrimaryGoalSelection(req.Job); err != nil {
+	if err := exactinput.Submit(req.Job); err != nil {
 		return jobdb.JobHandle{}, err
-	}
-	if req.Job.GoalID != "" && !r.SupportsPrimaryGoalSelection() {
-		return jobdb.JobHandle{}, jobdb.ErrPrimaryGoalSelectionUnsupported
-	}
-	if req.Job.GoalID != "" {
-		caps := r.JobGoalCapabilities()
-		if !caps.ImmutableMembership || !caps.AtomicAdmission {
-			return jobdb.JobHandle{}, jobdb.ErrJobGoalSemanticsUnsupported
-		}
 	}
 	if err := jobdb.ValidateIdentifier(req.Job.JobType); err != nil {
 		return jobdb.JobHandle{}, err
@@ -100,7 +87,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		if _, err := r.submissionParent(ctx, reserved.Key.TenantId, parentJobID); err != nil {
 			return jobdb.JobHandle{}, err
 		}
-		return reserved.AcceptedHandle(req.Job.GoalID != "")
+		return reserved.Target.Handle(reserved.Key), nil
 	}
 	jobID := req.Job.JobID
 	if jobID == "" {
@@ -195,7 +182,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		})
 		_ = artifact.Cleanup()
 	}
-	if existingChapter && req.Job.GoalID == "" {
+	if existingChapter {
 		stored, err := r.scheduler.GetJob(ctx, key)
 		err = jobdb.ClassifyRuntimeIO(err, "get_submitted_job", &key, nil)
 		if err == nil {
@@ -209,7 +196,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 			if _, err := r.submissionParent(ctx, key.TenantId, parentJobID); err != nil {
 				return jobdb.JobHandle{}, err
 			}
-			return stored.Cell.Handle(key, stored.GoalID), nil
+			return stored.Cell.Handle(key), nil
 		}
 		if !errors.Is(err, jobdb.ErrJobNotFound) {
 			return jobdb.JobHandle{}, err
@@ -218,7 +205,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	if _, err := r.submissionParent(ctx, key.TenantId, parentJobID); err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	created, err := r.scheduler.CreateJob(ctx, CreateJobRequest{Cell: reserved.Target, GoalID: reserved.GoalID, SelectedGoalID: preparation.SelectedGoalID, ShareGoal: preparation.ShareGoal, Dependencies: preparation.Dependencies,
+	created, err := r.scheduler.CreateJob(ctx, CreateJobRequest{Cell: reserved.Target, Dependencies: preparation.Dependencies,
 		JobKey: key, JobType: req.Job.JobType, ParentJobID: parentJobID, RunPolicy: policy,
 		ClientPayload: initialPayload, ClientPayloadRevision: initialRevision, InitialPayloadDigest: initialDigest,
 		AppMetadata: metadata, SchemaHash: schemaHash,
@@ -233,15 +220,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		schemaHash, parentJobID, metadata, policy); err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	if req.Job.GoalID != "" {
-		published, err := r.scheduler.PrepareJob(ctx, preparation)
-		err = jobdb.ClassifyRuntimeIO(err, "publish_job", &key, nil)
-		if err != nil {
-			return jobdb.JobHandle{}, err
-		}
-		return published.AcceptedHandle(true)
-	}
-	return created.Cell.Handle(key, created.GoalID), nil
+	return created.Cell.Handle(key), nil
 }
 
 func validateStoredJobFacts(stored StoredJob, key jobdb.JobKey, jobType, schemaHash, parentJobID string,

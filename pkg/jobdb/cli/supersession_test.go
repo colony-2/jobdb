@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestJobSupersessionCLICandidates(t *testing.T) {
+func TestJobSupersessionCLIExactDetail(t *testing.T) {
 	base := celltest.Context(context.Background())
 	allow := func(context.Context, jobdb.JobKey) error { return nil }
 	ctx := jobdb.WithJobReadAuthorizer(jobdb.WithJobCancellationAuthorizer(base, allow), allow)
@@ -39,17 +39,16 @@ func TestJobSupersessionCLICandidates(t *testing.T) {
 		cmd := newRootCmd()
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		cmd.SetArgs([]string{"goals", "--project", "c2", "--url", server.URL, "candidates", previous.GoalID})
+		cmd.SetArgs([]string{"jobs", "get", "--project", "c2", "--url", server.URL, previous.JobKey.JobId})
 		err := cmd.ExecuteContext(ctx)
 		server.Close()
 		require.NoError(t, err)
-		var page struct{ Jobs []map[string]json.RawMessage }
-		require.NoError(t, json.Unmarshal(out.Bytes(), &page))
-		require.Len(t, page.Jobs, 1)
+		var detail map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(out.Bytes(), &detail))
 		if visible {
-			require.JSONEq(t, `"new"`, string(page.Jobs[0]["superseded"]))
+			require.JSONEq(t, `"new"`, string(detail["superseded"]))
 		} else {
-			require.NotContains(t, page.Jobs[0], "superseded")
+			require.NotContains(t, detail, "superseded")
 		}
 	}
 }

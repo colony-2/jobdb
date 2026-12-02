@@ -212,7 +212,6 @@ func TestJobExtendedMetadataHTTPLegacyPeer(t *testing.T) {
 				require.NoError(t, err)
 				info, err := client.GetJob(t.Context(), job)
 				require.NoError(t, err)
-				require.Equal(t, "legacy-goal", info.GoalID)
 				require.False(t, info.ExtendedMetadataComplete)
 				require.Nil(t, firstMetadataVersion(info.ExtendedMetadata, info.ExtendedMetadataComplete, "label"))
 

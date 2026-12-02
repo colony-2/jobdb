@@ -2,7 +2,6 @@ package remote
 
 import (
 	"context"
-	"errors"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
@@ -10,7 +9,6 @@ import (
 	sqliteruntime "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -47,12 +45,7 @@ func goalSubmit(t *testing.T, r jobdb.WorkflowRuntime, id string, deps ...jobdb.
 	t.Helper()
 	handle, err := celltest.Submit(r, celltest.Context(context.Background()), jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: id, JobType: "work", Data: jobdb.NewTaskDataOrPanic("input"), Dependencies: deps}})
 	require.NoError(t, err)
-	require.NotEmpty(t, handle.GoalID)
-	require.NotEqual(t, handle.JobKey.JobId, handle.GoalID)
 	return handle
-}
-func goalKey(h jobdb.JobHandle) jobdb.GoalKey {
-	return jobdb.GoalKey{TenantId: h.JobKey.TenantId, GoalID: h.GoalID}
 }
 func goalLease(t *testing.T, r jobdb.WorkflowRuntime, h jobdb.JobHandle) jobdb.ExecutionLease {
 	t.Helper()
@@ -64,7 +57,7 @@ func goalComplete(t *testing.T, r jobdb.WorkflowRuntime, h jobdb.JobHandle, succ
 	t.Helper()
 	lease := goalLease(t, r, h)
 	require.NotNil(t, lease)
-	require.Equal(t, h.GoalID, lease.Job().GoalID)
+	require.Equal(t, h.JobKey, lease.Job().JobKey)
 	var outcome jobdb.ChapterOutcome = jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`"done"`)}}
 	status := "success"
 	if !success {
@@ -74,197 +67,6 @@ func goalComplete(t *testing.T, r jobdb.WorkflowRuntime, h jobdb.JobHandle, succ
 	chapter := jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: outcome}}
 	require.NoError(t, lease.Complete(celltest.Context(context.Background()), jobdb.CompleteExecutionRequest{Status: status, Chapter: &chapter}))
 }
-func TestGoalsLifecycle(t *testing.T) {
-	goalRuntimes(t, func(t *testing.T, r jobdb.WorkflowRuntime) {
-		ctx := celltest.Context(context.Background())
-		a := goalSubmit(t, r, "a")
-		info, err := r.GetGoal(ctx, goalKey(a))
-		require.NoError(t, err)
-		require.Equal(t, jobdb.GoalOpen, info.State)
-		require.EqualValues(t, 1, info.Revision)
-		consumer := goalSubmit(t, r, "consumer", jobdb.Dependency{Target: jobdb.DependencyTarget{GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess})
-		require.Nil(t, goalLease(t, r, consumer))
-		goalComplete(t, r, a, false)
-		after, err := r.GetGoal(ctx, goalKey(a))
-		require.NoError(t, err)
-		require.Equal(t, info, after)
-		require.Nil(t, goalLease(t, r, consumer))
-		restart := jobdb.SubmitRestartJobRequest{RequestID: "replace-a", Job: jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: a.JobKey, ShareGoal: true, LastStepToKeep: 0}}
-		b, err := r.SubmitRestartJob(ctx, restart)
-		require.NoError(t, err)
-		require.Equal(t, a.GoalID, b.GoalID)
-		other := goalSubmit(t, r, "other")
-		goalComplete(t, r, b, true)
-		retry, err := r.SubmitRestartJob(ctx, restart)
-		require.NoError(t, err)
-		require.Equal(t, b, retry)
-		wait, err := r.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: consumer.JobKey, WaitID: "submission"})
-		require.NoError(t, err)
-		require.Equal(t, jobdb.DependencySatisfied, wait.State)
-		require.Equal(t, b.JobKey.JobId, wait.Dependencies[0].SatisfiedByJobID)
-		require.NotNil(t, goalLease(t, r, consumer))
-		goalComplete(t, r, other, true)
-		winner, err := r.GetGoal(ctx, goalKey(a))
-		require.NoError(t, err)
-		require.Equal(t, b.JobKey.JobId, winner.SuccessfulJobID)
-		require.EqualValues(t, 2, winner.Revision)
-		own, err := r.GetGoal(ctx, goalKey(other))
-		require.NoError(t, err)
-		require.Equal(t, other.JobKey.JobId, own.SuccessfulJobID)
-		job, err := r.GetJob(ctx, other.JobKey)
-		require.NoError(t, err)
-		require.Empty(t, job.OtherGoalIDs)
-		list, err := r.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, GoalIDs: []string{a.GoalID, other.GoalID}, PageSize: 100})
-		require.NoError(t, err)
-		require.Len(t, list.Jobs, 3)
-		_, err = r.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: goalKey(a), Message: "late"})
-		require.ErrorIs(t, err, jobdb.ErrGoalConflict)
-
-	})
-}
-
-func TestGoalRestartRequestIDConflicts(t *testing.T) {
-	goalRuntimes(t, func(t *testing.T, r jobdb.WorkflowRuntime) {
-		for _, mode := range []string{"direct", "lease"} {
-			t.Run(mode, func(t *testing.T) {
-				ctx := celltest.Context(context.Background())
-				submit := r.SubmitRestartJob
-				if mode == "lease" {
-					parent := goalSubmit(t, r, "restart-parent")
-					lease := goalLease(t, r, parent)
-					require.NotNil(t, lease)
-					submit = lease.SubmitRestartJob
-				}
-				source := goalSubmit(t, r, mode+"-source")
-				goalComplete(t, r, source, false)
-				req := jobdb.SubmitRestartJobRequest{
-					RequestID: mode + "-restart",
-					Job:       jobdb.SubmitRestartJob{Cell: "test", PriorJobKey: source.JobKey, ShareGoal: true},
-				}
-				restarted, err := submit(ctx, req)
-				require.NoError(t, err)
-				require.NotEqual(t, source.JobKey, restarted.JobKey)
-				require.Equal(t, source.GoalID, restarted.GoalID)
-				assertRetry := func() {
-					t.Helper()
-					again, err := submit(ctx, req)
-					require.NoError(t, err)
-					require.Equal(t, restarted, again)
-					changed := req
-					changed.Job.ShareGoal = false
-					_, err = submit(ctx, changed)
-					require.ErrorIs(t, err, jobdb.ErrExistingJobMismatch)
-					require.ErrorIs(t, err, jobdb.ErrConflict)
-					require.NotErrorIs(t, err, jobdb.ErrExecutionLeaseLost)
-				}
-				assertRetry()
-				goalComplete(t, r, restarted, false)
-				assertRetry() // The destination has advanced beyond its copied prefix.
-				_, err = r.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: goalKey(source), Message: "closed"})
-				require.NoError(t, err)
-				assertRetry() // Closure must not change the reserved request's result.
-				info, err := r.GetJob(ctx, restarted.JobKey)
-				require.NoError(t, err)
-				require.Equal(t, restarted.GoalID, info.GoalID)
-				require.Equal(t, jobdb.JobStatusCompleted, info.Status)
-			})
-		}
-	})
-}
-func TestGoalFailureSnapshotAndCancellation(t *testing.T) {
-	goalRuntimes(t, func(t *testing.T, r jobdb.WorkflowRuntime) {
-		ctx := celltest.Context(context.Background())
-		a := goalSubmit(t, r, "a")
-		goalComplete(t, r, a, false)
-		b, err := r.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{PriorJobKey: a.JobKey, JobID: "b", Cell: a.Cell, ShareGoal: true}})
-		require.NoError(t, err)
-		consumer := goalSubmit(t, r, "consumer", jobdb.Dependency{Target: jobdb.DependencyTarget{GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess})
-		req := jobdb.FailGoalRequest{GoalKey: goalKey(a), Message: "No acceptable solution"}
-		failed, err := r.FailGoal(ctx, req)
-		require.NoError(t, err)
-		require.Equal(t, []string{"a"}, failed.Failure.TerminalJobIDs)
-		require.Equal(t, []string{"b"}, failed.Failure.NonTerminalJobIDs)
-		wait, err := r.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: consumer.JobKey, WaitID: "submission"})
-		require.NoError(t, err)
-		require.ErrorIs(t, wait.Err(), jobdb.ErrGoalFailed)
-		var failure *jobdb.GoalFailedError
-		require.True(t, errors.As(wait.Err(), &failure))
-		require.Equal(t, *failed.Failure, failure.Failure)
-		require.NotNil(t, goalLease(t, r, consumer))
-		goalComplete(t, r, b, true)
-		retry, err := r.FailGoal(ctx, req)
-		require.NoError(t, err)
-		require.Equal(t, failed, retry)
-		req.Message = "different"
-		_, err = r.FailGoal(ctx, req)
-		require.ErrorIs(t, err, jobdb.ErrGoalConflict)
-	})
-}
-func TestGoalPrimarySuccessCycleAndDurableWait(t *testing.T) {
-	goalRuntimes(t, func(t *testing.T, r jobdb.WorkflowRuntime) {
-		ctx := celltest.Context(context.Background())
-		a := goalSubmit(t, r, "a")
-		b := goalSubmit(t, r, "b")
-		lease := goalLease(t, r, b)
-		req := jobdb.RescheduleExecutionRequest{NextRoute: jobdb.Route{JobType: "work"}, DependencyWait: &jobdb.DependencyWait{WaitID: "join-1", Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess}}}}
-		require.NoError(t, lease.Reschedule(ctx, req))
-		// Goal cycles are checked on creation-time membership and dependency edges.
-		aLease := goalLease(t, r, a)
-		require.NotNil(t, aLease)
-		cycle := jobdb.RescheduleExecutionRequest{NextRoute: jobdb.Route{JobType: "work"}, DependencyWait: &jobdb.DependencyWait{WaitID: "cycle", Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: b.GoalID}, Condition: jobdb.JobPrereqSuccess}}}}
-		require.ErrorIs(t, aLease.Reschedule(ctx, cycle), jobdb.ErrDependencyCycle)
-		chapter := jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`true`)}}}}
-		require.NoError(t, aLease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &chapter}))
-		wait, err := r.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: b.JobKey, WaitID: "join-1"})
-		require.NoError(t, err)
-		require.Equal(t, a.JobKey.JobId, wait.Dependencies[0].SatisfiedByJobID)
-		lease = goalLease(t, r, b)
-		require.NotNil(t, lease)
-		require.NoError(t, lease.Reschedule(ctx, req)) // Same descriptor retains binding.
-		lease = goalLease(t, r, b)
-		require.NotNil(t, lease)
-		req.DependencyWait.Dependencies[0].Target.GoalID = b.GoalID
-		require.ErrorIs(t, lease.Reschedule(ctx, req), jobdb.ErrDependencyWaitConflict)
-	})
-}
-func TestConcurrentGoalResolution(t *testing.T) {
-	goalRuntimes(t, func(t *testing.T, r jobdb.WorkflowRuntime) {
-		ctx := celltest.Context(context.Background())
-		a := goalSubmit(t, r, "a")
-		lease := goalLease(t, r, a)
-		var wg sync.WaitGroup
-		errs := make(chan error, 2)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			chapter := jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`true`)}}}}
-			errs <- lease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &chapter})
-		}()
-		go func() {
-			defer wg.Done()
-			_, e := r.FailGoal(ctx, jobdb.FailGoalRequest{GoalKey: goalKey(a), Message: "closed"})
-			errs <- e
-		}()
-		wg.Wait()
-		close(errs)
-		for e := range errs {
-			if e != nil {
-				require.ErrorIs(t, e, jobdb.ErrGoalConflict)
-			}
-		}
-		info, err := r.GetGoal(ctx, goalKey(a))
-		require.NoError(t, err)
-		require.EqualValues(t, 2, info.Revision)
-		if info.State == jobdb.GoalSucceeded {
-			require.Equal(t, "a", info.SuccessfulJobID)
-		} else {
-			require.Equal(t, jobdb.GoalFailed, info.State)
-			require.NotEmpty(t, info.FailureJobID)
-		}
-
-	})
-}
-
 func TestDependencyTimeoutCancellationAndValidation(t *testing.T) {
 	goalRuntimes(t, func(t *testing.T, r jobdb.WorkflowRuntime) {
 		ctx := celltest.Context(context.Background())
@@ -272,7 +74,7 @@ func TestDependencyTimeoutCancellationAndValidation(t *testing.T) {
 		consumer := goalSubmit(t, r, "consumer")
 		lease := goalLease(t, r, consumer)
 		past := time.Now().Add(-time.Second).UTC()
-		wait := jobdb.DependencyWait{WaitID: "deadline", Deadline: &past, Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess}}}
+		wait := jobdb.DependencyWait{WaitID: "deadline", Deadline: &past, Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: a.JobKey.JobId}, Condition: jobdb.JobPrereqSuccess}}}
 		require.NoError(t, lease.Reschedule(ctx, jobdb.RescheduleExecutionRequest{NextRoute: jobdb.Route{JobType: "work"}, DependencyWait: &wait}))
 		w, err := r.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: consumer.JobKey, WaitID: "deadline"})
 		require.NoError(t, err)
@@ -297,11 +99,12 @@ func TestDependencyTimeoutCancellationAndValidation(t *testing.T) {
 			}
 			require.NotNil(t, goalLease(t, r, h))
 		}
-		_, err = r.GetGoal(ctx, jobdb.GoalKey{TenantId: "another", GoalID: a.GoalID})
-		require.ErrorIs(t, err, jobdb.ErrGoalNotFound)
-		_, err = r.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{Cell: "test", JobID: "closed-restart", PriorJobKey: a.JobKey, ShareGoal: true}})
-		require.ErrorIs(t, err, jobdb.ErrGoalConflict)
-		invalid := jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "invalid", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil), Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: "a", GoalID: a.GoalID}, Condition: jobdb.JobPrereqSuccess}}}}
+		_, err = r.GetDependencyWait(ctx, jobdb.DependencyWaitKey{JobKey: jobdb.JobKey{TenantId: "another", JobId: consumer.JobKey.JobId}, WaitID: "deadline"})
+		require.ErrorIs(t, err, jobdb.ErrJobNotFound)
+		obsolete, err := r.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{Cell: "test", JobID: "closed-restart", PriorJobKey: a.JobKey, ShareGoal: true}})
+		require.ErrorIs(t, err, jobdb.ErrJobGoalSemanticsUnsupported)
+		require.Empty(t, obsolete)
+		invalid := jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "invalid", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil), Dependencies: []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: "a", GoalID: "retired"}, Condition: jobdb.JobPrereqSuccess}}}}
 		_, err = celltest.Submit(r, ctx, invalid)
 		require.ErrorIs(t, err, jobdb.ErrInvalidDependency)
 	})

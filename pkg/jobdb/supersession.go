@@ -56,6 +56,17 @@ func AuthorizeJobRead(ctx context.Context, key JobKey) error {
 	return ErrCellForbidden
 }
 
+// AuthorizeDependencyRead applies an installed host policy to direct wait
+// inspection. Without one, the host's existing ingress policy owns access.
+func AuthorizeDependencyRead(ctx context.Context, key JobKey) error {
+	if ctx != nil {
+		if authorize, _ := ctx.Value(jobReadAuthorityKey{}).(JobReadAuthorizer); authorize != nil && authorize(ctx, key) != nil {
+			return ErrCellForbidden
+		}
+	}
+	return nil
+}
+
 type JobSupersessionCapability interface{ SupportsJobSupersession() bool }
 
 var ErrJobSupersessionUnsupported = &CellError{"job_supersession_unsupported", 400}

@@ -15,6 +15,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 )
@@ -54,10 +55,10 @@ type ToyEngine struct {
 	cells                             map[string]*cellstate.State
 	cellConfiguration                 map[jobdb.CellKey]jobdb.ConfigurationSnapshot
 	maxChapterApplicationPayloadBytes int64
-	goalWaits                         map[jobdb.DependencyWaitKey]jobdb.DependencyWaitInfo
+	goalWaits                         map[jobdb.DependencyWaitKey]waitstate.Record
 	preparedGoals                     map[jobdb.JobKey]preparedGoalJob
 	handoffs                          map[jobdb.JobKey]goalstate.HandoffReceipt
-	goalRequests                      map[jobdb.GoalKey]jobdb.JobKey
+	goalRequests                      map[restartRequestKey]jobdb.JobKey
 	configurationLimits               jobdb.ConfigurationLimits
 	secretProvider                    jobdb.SecretProvider
 	secretLimits                      jobdb.SecretLimits
@@ -91,6 +92,7 @@ type jobRecord struct {
 	jobMetadataEvents     []jobMetadataEvent
 	appendKey             string
 	appendGeneration      int64
+	restartSource         jobdb.JobKey
 	goalOrigin            bool
 	goalClosure           *toyGoalClosure
 	recordKind            jobdb.JobRecordKind
@@ -340,7 +342,7 @@ func (e *ToyEngine) GetJobRun(ctx context.Context, req jobdb.GetJobRunRequest) (
 		Job: jobdb.JobRunSummary{
 			Superseded: record.superseded,
 			Cell:       cell.Cell, CellID: cell.CellID, CellRepo: cell.CellRepo,
-			RecordKind: record.recordKind, TerminalFailure: jobdb.CloneGoalFailure(record.terminalFailure), GoalID: record.goalID,
+			RecordKind: record.recordKind, TerminalFailure: jobdb.CloneGoalFailure(record.terminalFailure),
 			JobKey:           req.JobKey,
 			JobType:          record.jobType,
 			Status:           record.currentStatus(time.Now()),
@@ -976,30 +978,13 @@ func (e *ToyEngine) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jo
 		}
 
 		metadataCopy := jobdb.StripRuntimeMetadata(rec.metadata)
-		var otherGoals []string
-		if len(req.GoalIDs) > 0 {
-			otherGoals = e.otherGoalsLocked(key)
-		}
-		if len(req.GoalIDs) > 0 && !slices.Contains(req.GoalIDs, rec.goalID) {
-			matched := false
-			for _, id := range otherGoals {
-				if slices.Contains(req.GoalIDs, id) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				rec.mu.Unlock()
-				continue
-			}
-		}
 		blocking, err := e.blockingWaitSummaryLocked(key, rec, now)
 		if err != nil {
 			rec.mu.Unlock()
 			e.mu.Unlock()
 			return jobdb.ListJobsResponse{}, err
 		}
-		summary := jobdb.JobSummary{RecordKind: rec.recordKind, TerminalFailure: jobdb.CloneGoalFailure(rec.terminalFailure), Cell: e.cellsLocked(key.TenantId).Cells[rec.cell.CellID].Name, CellID: rec.cell.CellID, CellRepo: rec.cell.CellRepo, BlockingWaitSummary: blocking, GoalID: rec.goalID,
+		summary := jobdb.JobSummary{RecordKind: rec.recordKind, TerminalFailure: jobdb.CloneGoalFailure(rec.terminalFailure), Cell: e.cellsLocked(key.TenantId).Cells[rec.cell.CellID].Name, CellID: rec.cell.CellID, CellRepo: rec.cell.CellRepo, BlockingWaitSummary: blocking,
 			Superseded:               rec.superseded,
 			JobKey:                   key,
 			Status:                   status,
