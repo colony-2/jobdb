@@ -1,5 +1,9 @@
 # Immutable-goal SQLite manual migration
 
+This guide describes the historical format-15 conversion and its inspection
+report. To upgrade a database for the current runtime, follow the fenced
+[SQLite retirement and format-17 upgrade](MIGRATION-Retire-Job-Goals.md) instead.
+
 Check an existing database without changing it:
 
 ```sh
@@ -76,12 +80,13 @@ PostgreSQL v0.0.27 acceptance. This revision removes JobDB attachment APIs.
 PostgreSQL backend conversion and pin update follow shared contract publication.
 Input/artifact attachments are independent.
 
-Fresh initialization uses format 15. Both runtime constructors reject formats 11–14
+The historical runtime initialized fresh databases at format 15 and rejected formats 11–14
 with `*sqlite.MigrationRequiredError`, matching `sqlite.ErrMigrationRequired`
 through `errors.Is` and including `SourceFormat`, the
 available database `Path`, and the manual commands. Refusal happens before
 chapter/blob/configuration/secret initialization. Constructors never normalize,
-reset or convert legacy storage; inconsistent format-15 schemas are rejected.
+reset or convert legacy storage. The current runtime initializes at 17 and requires
+the offline retirement workflow for supported formats 11–16.
 
 Stop all serving processes and writers, including older binaries and embedded CLI hosts, then take
 a consistent SQLite backup containing committed WAL data. Keep external blob

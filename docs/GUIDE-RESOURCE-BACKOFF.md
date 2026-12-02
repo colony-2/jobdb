@@ -126,14 +126,9 @@ narrow delegates retain hidden coordinates. Attenuation cannot expand authority.
 
 ## SQLite upgrade
 
-Fresh stores use format 15. Constructors refuse formats 11–14 without mutation.
-Stop every incompatible writer, back up the database, then use the supported
-exclusive offline path:
-
-```sh
-jobdb sqlite check-migrate --db /absolute/path/jobdb.db
-jobdb sqlite migrate --db /absolute/path/jobdb.db
-```
+Fresh stores use format 17. Constructors refuse formats 11–16 without mutation.
+Stop every writer, take a consistent backup, and follow the
+[SQLite retirement and format-17 upgrade](MIGRATION-Retire-Job-Goals.md).
 
 Format-13 conversion atomically assigns `max(5-oldCount,0)` to the explicitly
 named countdown column before advancing the marker to 15. Negative/noninteger counts

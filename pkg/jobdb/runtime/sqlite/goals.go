@@ -32,7 +32,7 @@ func (s goalStore) ExactJob(key jobdb.JobKey) (waitstate.Job, error) {
 	var job waitstate.Job
 	err := s.q.QueryRowContext(s.ctx, `SELECT archived_at_ns IS NOT NULL,
 		archived_at_ns IS NOT NULL AND coalesce(completion_status IN ('success','succeeded'),0)
-		FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&job.Terminal, &job.Success)
+		FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=?`, key.TenantId, key.JobId).Scan(&job.Terminal, &job.Success)
 	if errors.Is(err, sql.ErrNoRows) {
 		return waitstate.Job{}, jobdb.ErrJobNotFound
 	}
@@ -210,6 +210,13 @@ func (r *Runtime) PrepareJob(ctx context.Context, req goalstate.Preparation) (ou
 			}
 		}
 		var retired bool
+		var created bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobdb_jobs WHERE tenant_id=? AND job_id=? AND creation_hash IS NOT NULL)`, req.Key.TenantId, req.Key.JobId).Scan(&created); err != nil {
+			return err
+		}
+		if created {
+			return jobdb.NewExistingJobMismatchError("destination belongs to an ordinary submission")
+		}
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobdb_submission_receipts WHERE tenant_id=? AND job_id=?
 			UNION ALL SELECT 1 FROM jobdb_goal_preparations WHERE tenant_id=? AND job_id=? AND share_goal=1)`, req.Key.TenantId, req.Key.JobId, req.Key.TenantId, req.Key.JobId).Scan(&retired); err != nil {
 			return err

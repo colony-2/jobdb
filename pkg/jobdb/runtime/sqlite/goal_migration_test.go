@@ -245,12 +245,13 @@ func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T) {
 			require.Equal(t, retainedGoalFormat, report.CommittedFormat)
 			require.NotNil(t, report.PinnedStage)
 			require.Equal(t, "MIGRATED", report.PinnedStage.Verdict)
-			staged := compatibilitySnapshot(t, db)
+			columns := compatibilityJobColumns(t, db)
+			staged := compatibilitySnapshot(t, db, columns...)
 			report, err = RetireGoals(context.Background(), path, retirementBackup(t, db))
 			require.NoError(t, err, "%+v", report.Issues)
-			require.Equal(t, retiredGoalFormat, report.CommittedFormat)
+			require.Equal(t, currentFormat, report.CommittedFormat)
 			require.Nil(t, report.PinnedStage)
-			converted := compatibilitySnapshot(t, db)
+			converted := compatibilitySnapshot(t, db, columns...)
 			for table, values := range staged {
 				require.Equal(t, values, converted[table], table)
 			}
@@ -314,20 +315,21 @@ func TestGoalMigrationConvertedCellRetirement(t *testing.T) {
 	cell, err := r.GetCell(ctx, jobdb.CellKey{TenantID: "tenant", CellID: "cell"})
 	require.NoError(t, err)
 	req := jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: "tenant", CellID: "cell"}, IfMatch: fmt.Sprintf("%q", cell.Revision)}
-	_, err = r.RetireCell(ctx, req)
-	require.ErrorIs(t, err, jobdb.ErrCellBusy)
-	// Drain actual inherited jobs, including hidden executable rows.
-	for _, id := range []string{"active", "hidden-active", "secondary", "consumer", "settled"} {
-		require.NoError(t, r.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: id}}))
-	}
-	// A retained open goal no longer prevents retirement after draining jobs.
-	gap, err := retainedGoalFixture(r, ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: "G"})
-	require.NoError(t, err)
-	require.Equal(t, jobdb.GoalOpen, gap.State)
 	retired, err := r.RetireCell(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, jobdb.CellRetired, retired.State)
-	// Same opaque cell/goal strings in the other tenant do not prevent retirement.
+	_, err = r.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "tenant", JobID: "fresh", Cell: cell.Name, CellRepo: cell.Repo, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
+	require.ErrorIs(t, err, jobdb.ErrCellRetired)
+	leases, err := r.PollWork(ctx, jobdb.PollWorkRequest{TenantId: "tenant", WorkerID: "worker", CellNames: []string{cell.Name}, Routes: []jobdb.Route{{JobType: "work"}}})
+	require.NoError(t, err)
+	require.NotEmpty(t, leases)
+	for _, id := range []string{"active", "hidden-active", "secondary", "consumer", "settled"} {
+		require.NoError(t, r.CancelJob(ctx, jobdb.CancelJobRequest{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: id}}))
+	}
+	// Retirement is independent of retained open goals in either tenant.
+	gap, err := retainedGoalFixture(r, ctx, jobdb.GoalKey{TenantId: "tenant", GoalID: "G"})
+	require.NoError(t, err)
+	require.Equal(t, jobdb.GoalOpen, gap.State)
 	other, err := retainedGoalFixture(r, ctx, jobdb.GoalKey{TenantId: "other", GoalID: "G"})
 	require.NoError(t, err)
 	require.Equal(t, jobdb.GoalOpen, other.State)

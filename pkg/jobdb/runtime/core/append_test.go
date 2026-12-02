@@ -590,6 +590,31 @@ func liveAppendTail(tail StoredJob, holder string, expires time.Time) StoredJob 
 	return tail
 }
 
+func TestAppendLiveClaimPollYieldsAfterSlowRead(test *testing.T) {
+	synctest.Test(test, func(test *testing.T) {
+		fixture, service, request := newAppendFixture()
+		fixture.seedTail(1, true)
+		var observed []time.Time
+		expires := time.Now().Add(time.Minute)
+		service.Scheduler = appendWaitScheduler{AppendScheduler: fixture, getTail: func(ctx context.Context, _ AppendChain) (StoredJob, bool, error) {
+			observed = append(observed, time.Now())
+			if len(observed) == 3 {
+				return fixture.tail, true, nil
+			}
+			if len(observed) == 2 {
+				time.Sleep(25 * time.Millisecond)
+			}
+			return liveAppendTail(fixture.tail, "held", expires), true, nil
+		}}
+		_, err := service.StartOrAppendJob(test.Context(), request)
+		require.NoError(test, err)
+		require.Len(test, observed, 3)
+		require.Equal(test, time.Millisecond, observed[1].Sub(observed[0]))
+		require.Equal(test, 75*time.Millisecond, observed[2].Sub(observed[1]))
+		require.Len(test, fixture.logs[fixture.tail.JobKey], 2)
+	})
+}
+
 func TestAppendLiveClaimWindowStartsAtObservation(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
 		fixture, service, request := newAppendFixture()

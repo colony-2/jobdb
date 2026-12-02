@@ -24,7 +24,7 @@ func TestLeaseEventsDefaultLegacyMutations(t *testing.T) {
 	defer r.Close(ctx)
 	var n, version int
 	require.NoError(t, r.db.QueryRow("PRAGMA user_version").Scan(&version))
-	require.Equal(t, retiredGoalFormat, version)
+	require.Equal(t, currentFormat, version)
 	require.NoError(t, r.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='jobdb_lease_events'").Scan(&n))
 	require.Equal(t, 1, n)
 	for _, targeted := range []bool{false, true} {
@@ -91,6 +91,21 @@ func compatibilitySnapshot(t *testing.T, db *sql.DB, jobColumns ...string) map[s
 	return out
 }
 
+func compatibilityJobColumns(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	rows, err := db.Query(`SELECT quote(name) FROM pragma_table_info('jobdb_jobs') ORDER BY cid`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var columns []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		columns = append(columns, `"`+strings.Trim(name, "'")+`"`)
+	}
+	require.NoError(t, rows.Err())
+	return columns
+}
+
 func TestLeaseEventExtensionTransitions(t *testing.T) {
 	r, cfg, key := leaseEventFixture(t)
 	ctx := celltest.Context(context.Background())
@@ -105,7 +120,7 @@ func TestLeaseEventExtensionTransitions(t *testing.T) {
 	require.Equal(t, before, compatibilitySnapshot(t, r.db))
 	var version int
 	require.NoError(t, r.db.QueryRow("PRAGMA user_version").Scan(&version))
-	require.Equal(t, retiredGoalFormat, version)
+	require.Equal(t, currentFormat, version)
 	require.NoError(t, r.Close(ctx))
 	r, e = NewFromConfig(ctx, cfg)
 	require.NoError(t, e)
@@ -155,7 +170,7 @@ func TestLeaseEventSchemaRejectsWithoutPartialMigration(t *testing.T) {
 		require.Equal(t, schemaBefore, schemaAfter)
 		var version int
 		require.NoError(t, raw.QueryRow("PRAGMA user_version").Scan(&version))
-		require.Equal(t, retiredGoalFormat, version)
+		require.Equal(t, currentFormat, version)
 		_, e = raw.Exec("DROP INDEX jobdb_lease_events_time_idx;" + leaseEventSchemaSQL)
 		require.NoError(t, e)
 		require.NoError(t, raw.Close())

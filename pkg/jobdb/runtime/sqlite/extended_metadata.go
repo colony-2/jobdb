@@ -96,7 +96,7 @@ func (runtime *Runtime) editJobMetadata(ctx context.Context, key jobdb.JobKey, e
 			return jobdb.JobMetadataEntry{}, err
 		}
 		var cellID string
-		err := runtime.db.QueryRowContext(ctx, `SELECT cell_id FROM jobdb_jobs WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL AND record_kind='EXECUTION'`, key.TenantId, key.JobId).Scan(&cellID)
+		err := runtime.db.QueryRowContext(ctx, `SELECT cell_id FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL AND record_kind='EXECUTION'`, key.TenantId, key.JobId).Scan(&cellID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return jobdb.JobMetadataEntry{}, jobdb.ErrJobNotFound
 		}
@@ -113,7 +113,7 @@ func (runtime *Runtime) editJobMetadata(ctx context.Context, key jobdb.JobKey, e
 	var result jobdb.JobMetadataEntry
 	err := runtime.withTx(ctx, func(tx *sql.Tx) error {
 		var row jobRow
-		rowErr := tx.QueryRowContext(ctx, `SELECT record_kind,cell_id,archived_at_ns,cancel_requested,lease_id,lease_worker_id,lease_expires_at_ns FROM jobdb_jobs WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL`, key.TenantId, key.JobId).Scan(&row.recordKind, &row.cell.CellID, &row.archivedAtNS, &row.cancelRequested, &row.leaseID, &row.leaseWorkerID, &row.leaseExpiresAtNS)
+		rowErr := tx.QueryRowContext(ctx, `SELECT record_kind,cell_id,archived_at_ns,cancel_requested,lease_id,lease_worker_id,lease_expires_at_ns FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL`, key.TenantId, key.JobId).Scan(&row.recordKind, &row.cell.CellID, &row.archivedAtNS, &row.cancelRequested, &row.leaseID, &row.leaseWorkerID, &row.leaseExpiresAtNS)
 		if errors.Is(rowErr, sql.ErrNoRows) || row.recordKind.IsTerminalRecord() {
 			return jobdb.ErrJobNotFound
 		}

@@ -76,15 +76,16 @@ func TestRetireGoalsPinnedScopedRestart(test *testing.T) {
 		})
 	}
 	backup := retirementBackup(test, db)
-	before := compatibilitySnapshot(test, db)
+	oldColumns := compatibilityJobColumns(test, db)
+	before := compatibilitySnapshot(test, db, oldColumns...)
 	preflight, err := CheckGoalRetirement(ctx, path)
 	require.NoError(test, err, "%+v", preflight.Issues)
 	require.Equal(test, 15, preflight.SourceFormat)
 	require.Equal(test, before, compatibilitySnapshot(test, db))
 	report, err := RetireGoals(ctx, path, backup)
 	require.NoError(test, err, "%+v", report.Issues)
-	require.Equal(test, retiredGoalFormat, report.CommittedFormat)
-	converted := compatibilitySnapshot(test, db)
+	require.Equal(test, currentFormat, report.CommittedFormat)
+	converted := compatibilitySnapshot(test, db, oldColumns...)
 	for table, rows := range before {
 		require.Equal(test, rows, converted[table], table)
 	}
@@ -99,6 +100,6 @@ func TestRetireGoalsPinnedScopedRestart(test *testing.T) {
 		require.NoError(test, err)
 		require.Equal(test, capture.Destination, retried.JobKey)
 		require.NoError(test, runtime.Close(ctx))
-		require.Equal(test, converted, compatibilitySnapshot(test, db))
+		require.Equal(test, converted, compatibilitySnapshot(test, db, oldColumns...))
 	}
 }

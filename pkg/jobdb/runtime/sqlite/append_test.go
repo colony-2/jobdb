@@ -247,3 +247,44 @@ func TestAppendLegacyChainAndOrdering(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, lease)
 }
+
+type appendRetirementBarrier struct {
+	appendScheduler
+	afterClaim func()
+}
+
+func (scheduler appendRetirementBarrier) ClaimAppend(ctx context.Context, request runtimecore.ClaimAppendRequest) (runtimecore.LeaseIdentity, error) {
+	identity, err := scheduler.appendScheduler.ClaimAppend(ctx, request)
+	if err == nil {
+		scheduler.afterClaim()
+	}
+	return identity, err
+}
+
+func TestAppendRetirementAfterClaim(t *testing.T) {
+	ctx, open, cell, input := openCreationFixture(t)
+	runtime, peer := open(), open()
+	request := sqliteAppendRequest()
+	request.Job.MaxInputs = 5
+	first, err := runtime.StartOrAppendJob(ctx, request)
+	require.NoError(t, err)
+	service := runtimecore.AppendService{Projects: runtime.projects, Scheduler: appendRetirementBarrier{appendScheduler{runtime}, func() {
+		retireCreationCell(t, ctx, peer, cell)
+	}}, Chapters: appendChapters{runtime}, Schemas: runtime, PayloadLimit: runtime.ChapterApplicationPayloadLimit(), Now: runtime.now}
+	request.Job.Append = json.RawMessage(`2`)
+	admitted, err := service.StartOrAppendJob(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, first.JobKey, admitted.JobKey)
+	_, err = peer.GetChapter(ctx, jobdb.ChapterRef{JobKey: first.JobKey, Ordinal: 1})
+	require.NoError(t, err)
+	_, err = peer.StartOrAppendJob(ctx, request)
+	require.ErrorIs(t, err, jobdb.ErrCellRetired)
+	lease, err := peer.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: first.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "batch"}}})
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+	_, err = lease.SubmitJob(ctx, input)
+	require.ErrorIs(t, err, jobdb.ErrCellRetired)
+	_, err = lease.SubmitRestartJob(ctx, jobdb.SubmitRestartJobRequest{Job: jobdb.SubmitRestartJob{PriorJobKey: first.JobKey, Cell: cell.Name, JobID: "restart"}})
+	require.ErrorIs(t, err, jobdb.ErrCellRetired)
+	require.NoError(t, lease.KeepAlive(ctx))
+}

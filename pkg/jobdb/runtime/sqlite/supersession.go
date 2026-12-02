@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -56,6 +57,11 @@ type handoffStore struct{ *Runtime }
 func (r *Runtime) SupportsJobSupersession() bool { return true }
 
 func (store handoffStore) LoadHandoff(ctx context.Context, key jobdb.JobKey, requestID string) (goalstate.HandoffReceipt, error) {
+	if requestID == "" {
+		if receipt, err := loadCreationHandoff(ctx, store.db, key); err != nil || receipt.Key.JobId != "" {
+			return receipt, err
+		}
+	}
 	return loadHandoff(ctx, store.db, key, requestID)
 }
 
@@ -94,7 +100,7 @@ func saveHandoff(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, descriptor s
 
 func visibleJob(ctx context.Context, db queryer, key jobdb.JobKey) error {
 	var found int
-	err := db.QueryRowContext(ctx, `SELECT 1 FROM jobdb_jobs WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL`, key.TenantId, key.JobId).Scan(&found)
+	err := db.QueryRowContext(ctx, `SELECT 1 FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=? AND hidden_at_ns IS NULL`, key.TenantId, key.JobId).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return jobdb.ErrJobNotFound
 	}
@@ -108,7 +114,11 @@ func (store handoffStore) VisibleJob(ctx context.Context, key jobdb.JobKey) erro
 func (store handoffStore) CancelHandoff(ctx context.Context, receipt goalstate.HandoffReceipt) (status jobdb.SupersedeStatus, err error) {
 	previous := jobdb.JobKey{TenantId: receipt.Key.TenantId, JobId: receipt.Intent.PreviousJobID}
 	err = store.withTx(ctx, func(tx *sql.Tx) error {
-		current, err := loadHandoff(ctx, tx, receipt.Key, "")
+		current, err := loadCreationHandoff(ctx, tx, receipt.Key)
+		bound := current.Key.JobId != ""
+		if err == nil && !bound {
+			current, err = loadHandoff(ctx, tx, receipt.Key, "")
+		}
 		if err != nil {
 			return err
 		}
@@ -123,6 +133,10 @@ func (store handoffStore) CancelHandoff(ctx context.Context, receipt goalstate.H
 		if err != nil {
 			return err
 		}
+		if bound {
+			_, err = tx.ExecContext(ctx, `UPDATE jobdb_jobs SET creation_handoff_outcome=? WHERE tenant_id=? AND job_id=?`, status, receipt.Key.TenantId, receipt.Key.JobId)
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE jobdb_handoff_receipts SET outcome=? WHERE tenant_id=? AND job_id=?`, status, receipt.Key.TenantId, receipt.Key.JobId)
 		return err
 	})
@@ -130,5 +144,26 @@ func (store handoffStore) CancelHandoff(ctx context.Context, receipt goalstate.H
 }
 
 const supersededProjectionSQL = `COALESCE((SELECT s.replacement_id FROM jobdb_superseded s
- JOIN jobdb_jobs r ON r.tenant_id=s.tenant_id AND r.job_id=s.replacement_id AND r.hidden_at_ns IS NULL
+ JOIN jobdb_enabled_jobs r ON r.tenant_id=s.tenant_id AND r.job_id=s.replacement_id AND r.hidden_at_ns IS NULL
  WHERE s.tenant_id=p.tenant_id AND s.job_id=p.job_id),'')`
+
+func loadCreationHandoff(ctx context.Context, db queryer, key jobdb.JobKey) (goalstate.HandoffReceipt, error) {
+	var factsRaw []byte
+	var status jobdb.SupersedeStatus
+	err := db.QueryRowContext(ctx, `SELECT creation_facts,creation_handoff_outcome FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=? AND creation_facts IS NOT NULL`, key.TenantId, key.JobId).Scan(&factsRaw, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return goalstate.HandoffReceipt{}, nil
+	}
+	if err != nil {
+		return goalstate.HandoffReceipt{}, err
+	}
+	var facts creationFacts
+	if err = json.Unmarshal(factsRaw, &facts); err != nil {
+		return goalstate.HandoffReceipt{}, err
+	}
+	intent, err := goalstate.HandoffFromDescriptor(facts.Descriptor)
+	if err != nil || intent.PreviousJobID == "" {
+		return goalstate.HandoffReceipt{}, err
+	}
+	return goalstate.HandoffReceipt{Key: key, Intent: intent, Status: status}, nil
+}

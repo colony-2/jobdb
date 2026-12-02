@@ -37,7 +37,7 @@ func assertAvailabilityPublication(t *testing.T, rt *Runtime, id string, count i
 		var n int
 		require.NoError(t, rt.db.QueryRow("SELECT count(*) FROM "+table+" WHERE tenant_id='tenant' AND job_id=?", id).Scan(&n))
 		want := count
-		if table == "jobdb_submission_receipts" || table == "jobdb_goal_preparations" {
+		if table == "jobdb_submission_receipts" || table == "jobdb_goal_preparations" || table == "jobdb_job_preparations" {
 			want = 0
 		}
 		require.Equal(t, want, n, table)
@@ -191,21 +191,25 @@ func TestSubmissionAvailabilityStagedReconciliation(t *testing.T) {
 			at := time.Unix(0, 0).UTC()
 			req := availabilityRangeRequest("consumer", &at)
 			req.Job.Dependencies = []jobdb.Dependency{{Target: jobdb.DependencyTarget{JobID: dependency.JobKey.JobId}, Condition: jobdb.JobPrereqComplete}}
-			// Keep actual chapter-zero history while removing executable publication to
-			// simulate interruption after history, before the scheduler transaction.
-			h, err := rt.SubmitJob(ctx, req)
+			_, err = rt.db.Exec(`CREATE TRIGGER fail_enable BEFORE UPDATE OF creation_enabled ON jobdb_jobs WHEN NEW.job_id='consumer' AND NEW.creation_enabled=1 BEGIN SELECT RAISE(ABORT,'enable fault'); END`)
 			require.NoError(t, err)
-			tx, err := rt.db.BeginTx(ctx, nil)
+			_, err = rt.SubmitJob(ctx, req)
+			require.ErrorContains(t, err, "enable fault")
+			_, err = rt.db.Exec(`DROP TRIGGER fail_enable`)
 			require.NoError(t, err)
-			for _, table := range []string{"jobdb_jobs", "jobdb_dependency_waits", "jobdb_dependency_targets", "jobdb_submission_receipts"} {
-				_, err = tx.Exec("DELETE FROM " + table + " WHERE tenant_id='tenant' AND job_id='consumer'")
-				require.NoError(t, err)
-			}
-			require.NoError(t, tx.Commit())
+			key := jobdb.JobKey{TenantId: "tenant", JobId: "consumer"}
+			staged, err := readCreation(ctx, rt.db, key)
+			require.NoError(t, err)
+			require.False(t, staged.enabled)
+			var rowID int64
+			require.NoError(t, rt.db.QueryRow(`SELECT rowid FROM jobdb_jobs WHERE tenant_id='tenant' AND job_id='consumer'`).Scan(&rowID))
+			var count int
+			require.NoError(t, rt.db.QueryRow(`SELECT count(*) FROM jobdb_chapter_chapters WHERE story_id='consumer' AND ordinal=0`).Scan(&count))
+			require.Equal(t, 1, count)
+			before := compatibilitySnapshot(t, rt.db)
 			if selected {
 				obsolete := req
 				obsolete.Job.GoalID = "retired"
-				before := compatibilitySnapshot(t, rt.db)
 				handle, err := rt.SubmitJob(ctx, obsolete)
 				require.ErrorIs(t, err, jobdb.ErrPrimaryGoalSelectionUnsupported)
 				require.Empty(t, handle)
@@ -213,20 +217,20 @@ func TestSubmissionAvailabilityStagedReconciliation(t *testing.T) {
 			}
 			bad := time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC)
 			req.Job.AvailableAt = &bad
-			inputHash, err := computeInputHash(ctx, req.Job.Data)
-			require.NoError(t, err)
-			_, handled, err := rt.reconcileExistingSubmitJob(ctx, req, h.JobKey, inputHash, nil, nil, normalizeRunPolicy(req.Job.RunPolicy), "", "")
-			require.True(t, handled)
+			_, err = rt.SubmitJob(ctx, req)
 			require.ErrorContains(t, err, "availableAt")
-			var count int
-			for _, table := range []string{"jobdb_jobs", "jobdb_dependency_waits", "jobdb_dependency_targets", "jobdb_submission_receipts"} {
+			require.Equal(t, before, compatibilitySnapshot(t, rt.db))
+			for _, table := range []string{"jobdb_enabled_jobs", "jobdb_dependency_waits", "jobdb_dependency_targets", "jobdb_submission_receipts"} {
 				require.NoError(t, rt.db.QueryRow("SELECT count(*) FROM "+table+" WHERE tenant_id='tenant' AND job_id='consumer'").Scan(&count))
 				require.Zero(t, count, table)
 			}
 			req.Job.AvailableAt = &at
 			again, err := rt.SubmitJob(ctx, req)
 			require.NoError(t, err)
-			require.Equal(t, h, again)
+			require.Equal(t, staged.handle, again)
+			var enabledRowID int64
+			require.NoError(t, rt.db.QueryRow(`SELECT rowid FROM jobdb_jobs WHERE tenant_id='tenant' AND job_id='consumer' AND creation_enabled=1`).Scan(&enabledRowID))
+			require.Equal(t, rowID, enabledRowID)
 			assertAvailabilityPublication(t, rt, "consumer", 1)
 		})
 	}

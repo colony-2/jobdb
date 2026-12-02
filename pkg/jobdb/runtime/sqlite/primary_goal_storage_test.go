@@ -96,8 +96,10 @@ func TestExactSubmissionReceiptIndependentWriters(t *testing.T) {
 	require.Equal(t, firstResult.handle, secondResult.handle)
 	require.Equal(t, cell.ID, firstResult.handle.CellID)
 	var count int
-	require.NoError(t, first.db.QueryRow(`SELECT count(*) FROM jobdb_jobs WHERE tenant_id='tenant' AND job_id='dest'`).Scan(&count))
+	require.NoError(t, first.db.QueryRow(`SELECT count(*) FROM jobdb_jobs WHERE tenant_id='tenant' AND job_id='dest' AND creation_enabled=1 AND length(creation_hash)>0 AND length(creation_facts)>0`).Scan(&count))
+	require.Equal(t, 1, count)
+	require.NoError(t, first.db.QueryRow(`SELECT count(*) FROM jobdb_chapter_chapters WHERE story_id='dest'`).Scan(&count))
 	require.Equal(t, 1, count)
 	require.NoError(t, second.db.QueryRow(`SELECT count(*) FROM jobdb_job_preparations WHERE tenant_id='tenant' AND job_id='dest'`).Scan(&count))
-	require.Equal(t, 1, count)
+	require.Zero(t, count)
 }

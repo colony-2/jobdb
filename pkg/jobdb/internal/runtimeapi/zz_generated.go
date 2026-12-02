@@ -12092,7 +12092,7 @@ type ServerInterface interface {
 	// Reactivate a retired cell in place
 	// (POST /v1/tenants/{tenantId}/cells/{cellId}/restore)
 	RestoreCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RestoreCellParams)
-	// Retire an idle cell while retaining its identity and history
+	// Retire a cell while retaining its identity and history
 	// (POST /v1/tenants/{tenantId}/cells/{cellId}/retire)
 	RetireCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RetireCellParams)
 	// Read the complete tenant configuration
@@ -12299,7 +12299,7 @@ func (_ Unimplemented) RestoreCell(w http.ResponseWriter, r *http.Request, tenan
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Retire an idle cell while retaining its identity and history
+// Retire a cell while retaining its identity and history
 // (POST /v1/tenants/{tenantId}/cells/{cellId}/retire)
 func (_ Unimplemented) RetireCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params RetireCellParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -18992,7 +18992,7 @@ type StrictServerInterface interface {
 	// Reactivate a retired cell in place
 	// (POST /v1/tenants/{tenantId}/cells/{cellId}/restore)
 	RestoreCell(ctx context.Context, request RestoreCellRequestObject) (RestoreCellResponseObject, error)
-	// Retire an idle cell while retaining its identity and history
+	// Retire a cell while retaining its identity and history
 	// (POST /v1/tenants/{tenantId}/cells/{cellId}/retire)
 	RetireCell(ctx context.Context, request RetireCellRequestObject) (RetireCellResponseObject, error)
 	// Read the complete tenant configuration

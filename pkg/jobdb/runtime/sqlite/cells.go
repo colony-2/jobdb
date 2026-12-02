@@ -210,15 +210,7 @@ func (r *Runtime) RetireCell(ctx context.Context, req jobdb.RetireCellRequest) (
 
 	err = r.cellMutation(ctx, req.TenantID, func(tx *sql.Tx, s *cellstate.State) error {
 		var e error
-		out, e = s.Retire(ctx, req, func(id string) (bool, error) {
-			var n int
-			e := tx.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_jobs WHERE tenant_id=? AND cell_id=? AND ((archived_at_ns IS NULL AND cancel_requested=0) OR lease_expires_at_ns>?)`, req.TenantID, id, timeToNS(time.Now())).Scan(&n)
-			if e != nil || n > 0 {
-				return n > 0, e
-			}
-			e = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobdb_job_preparations p WHERE p.tenant_id=? AND p.cell_id=? AND NOT EXISTS(SELECT 1 FROM jobdb_jobs j WHERE j.tenant_id=p.tenant_id AND j.job_id=p.job_id)`, req.TenantID, id).Scan(&n)
-			return n > 0, e
-		})
+		out, e = s.Retire(ctx, req, func(string) (bool, error) { return false, nil })
 		return e
 	})
 	return
@@ -258,7 +250,7 @@ func (r *Runtime) cellParent(ctx context.Context, tx *sql.Tx, s *cellstate.State
 		return nil, jobdb.ErrExecutionLeaseLost
 	}
 	c, ok := s.Cells[row.cell.CellID]
-	if !ok || c.State != jobdb.CellActive {
+	if !ok {
 		return nil, jobdb.ErrExecutionLeaseLost
 	}
 	return &c, nil

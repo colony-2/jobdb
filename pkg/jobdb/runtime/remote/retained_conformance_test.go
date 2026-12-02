@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimetestopts"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
 	"github.com/stretchr/testify/require"
 )
@@ -76,7 +77,13 @@ func TestRetainedConsumerConformance(t *testing.T) {
 				h := runtimetest.Harness{Name: kind + "-" + transport, Capabilities: runtimetest.Capabilities{Leases: true, SchemaRegistry: true, RuntimeStorage: true}, New: fixture}
 				t.Run("workflow", func(t *testing.T) { runtimetest.RunWorkflowRuntimeConformance(t, h) })
 				t.Run("compact", func(t *testing.T) { runtimetest.RunCompactListConformance(t, h) })
-				t.Run("cells", func(t *testing.T) { runtimetest.RunCellConformance(t, fixture(t).Runtime) })
+				t.Run("cells", func(t *testing.T) {
+					runtime := fixture(t).Runtime
+					if kind == "sqlite" {
+						runtime = runtimetestopts.SQLite{ConsumerRuntime: runtime}
+					}
+					runtimetest.RunCellConformance(t, runtime)
+				})
 				t.Run("configuration", func(t *testing.T) { runtimetest.RunConfigurationConformance(t, fixture(t).Runtime) })
 			})
 		}

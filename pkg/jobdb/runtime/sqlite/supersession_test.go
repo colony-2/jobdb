@@ -189,7 +189,7 @@ func TestJobSupersessionSQLiteAdditiveSchemaAndFinalizedTarget(t *testing.T) {
 	require.NoError(t, err)
 	var format int
 	require.NoError(t, runtime.db.QueryRow(`PRAGMA user_version`).Scan(&format))
-	require.Equal(t, retiredGoalFormat, format)
+	require.Equal(t, currentFormat, format)
 	_, err = submit(legacy.JobKey.JobId, old.JobKey.JobId)
 	require.ErrorIs(t, err, jobdb.ErrExistingJobMismatch)
 	replacement, err := submit("replacement", old.JobKey.JobId)

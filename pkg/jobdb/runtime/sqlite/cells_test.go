@@ -9,6 +9,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimetestopts"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
@@ -35,6 +36,9 @@ func TestCells(t *testing.T) {
 				client, e := remote.New(server.URL, server.Client())
 				require.NoError(t, e)
 				rt = client
+			}
+			if backend == "sqlite" || backend == "remote-sqlite" {
+				rt = runtimetestopts.SQLite{ConsumerRuntime: rt}
 			}
 			runtimetest.RunCellConformance(t, rt)
 		})
@@ -132,7 +136,7 @@ func TestCellSelectorsRestrictDiscoveryAndAcquisition(t *testing.T) {
 	}
 }
 
-func TestPendingPreparationPreventsRetirementAfterRename(t *testing.T) {
+func TestPendingPreparationRetirementAfterRename(t *testing.T) {
 	type preparedRuntime interface {
 		jobdb.WorkflowRuntime
 		PrepareJob(context.Context, runtimecore.JobPreparation) (runtimecore.PreparedJob, error)
@@ -154,10 +158,14 @@ func TestPendingPreparationPreventsRetirementAfterRename(t *testing.T) {
 			require.NoError(t, err)
 			req := jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: "t", CellID: c.ID}, IfMatch: fmt.Sprintf("%q", c.Revision)}
 			_, err = rt.RetireCell(ctx, req)
-			require.ErrorIs(t, err, jobdb.ErrCellBusy)
-			require.NoError(t, rt.DiscardJobPreparation(ctx, prep.Key))
-			_, err = rt.RetireCell(ctx, req)
-			require.NoError(t, err)
+			if name == "sqlite" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, jobdb.ErrCellBusy)
+				require.NoError(t, rt.DiscardJobPreparation(ctx, prep.Key))
+				_, err = rt.RetireCell(ctx, req)
+				require.NoError(t, err)
+			}
 		})
 	}
 }

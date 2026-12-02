@@ -1892,8 +1892,21 @@ paths:
       tags:
         - cells
       operationId: retireCell
-      summary: Retire an idle cell while retaining its identity and history
-      description: "Requires cells.get and cells.retire, and current strong If-Match (missing 428,\nstale 412, malformed 400). \nAtomically require no nonterminal jobs (including hidden/waiting/retrying), live\nleases, open goals, or pending submission reservations;\notherwise 409 cell_busy, without cancelling or draining work.\n\nSerialize against submission/registration and acquisition. Set\nRETIRED state and server retiredAt/updatedAt and advance revision. Preserve ID,\nname/aliases, repo, metadata, jobs, and artifacts. Authorized reads continue.\nAll new work, acquisitions and cell updates are denied.\nExisting-job idempotent confirmation may return the already committed job after\ncurrent authorization checks; it creates no new work. There is no delete or\nautomatic resurrection. A repeat with current ETag returns the retired record;\nan old ETag returns 412. Retirement has no Git archive/delete side effect."
+      summary: Retire a cell while retaining its identity and history
+      description: |
+        Requires cells.get and cells.retire and current strong If-Match (missing 428, stale 412, malformed 400).
+        Retirement sets RETIRED state, retiredAt and updatedAt, and advances the revision. It preserves
+        the cell ID, name and aliases, repository, metadata, jobs, and artifacts. Authorized reads continue.
+
+        On SQLite, retirement rejects new submissions without waiting for or interrupting admitted work.
+        It does not revoke existing leases. Authorized workers can still poll for and acquire eligible
+        jobs admitted before retirement. Equivalent retries can finish previously admitted submissions.
+
+        Backends that require an idle cell return 409 cell_busy if nonterminal jobs, live leases, open
+        goals, or pending reservations exist, and deny acquisitions on retired cells.
+
+        Cell updates are denied. A repeat with the current ETag returns the retired record; an old ETag
+        returns 412. Retirement does not delete or automatically restore a cell or affect its Git repository.
       x-jobdb-authorization:
         permissions:
           - cells.get
@@ -2317,7 +2330,20 @@ paths:
       - $ref: '#/components/parameters/ProjectId'
       - $ref: '#/components/parameters/CellId'
     post:
-      description: "Requires cells.get and cells.retire, and current strong If-Match (missing 428,\nstale 412, malformed 400). \nAtomically require no nonterminal jobs (including hidden/waiting/retrying), live\nleases, open goals, or pending submission reservations;\notherwise 409 cell_busy, without cancelling or draining work.\n\nSerialize against submission/registration and acquisition. Set\nRETIRED state and server retiredAt/updatedAt and advance revision. Preserve ID,\nname/aliases, repo, metadata, jobs, and artifacts. Authorized reads continue.\nAll new work, acquisitions and cell updates are denied.\nExisting-job idempotent confirmation may return the already committed job after\ncurrent authorization checks; it creates no new work. There is no delete or\nautomatic resurrection. A repeat with current ETag returns the retired record;\nan old ETag returns 412. Retirement has no Git archive/delete side effect."
+      description: |
+        Requires cells.get and cells.retire and current strong If-Match (missing 428, stale 412, malformed 400).
+        Retirement sets RETIRED state, retiredAt and updatedAt, and advances the revision. It preserves
+        the cell ID, name and aliases, repository, metadata, jobs, and artifacts. Authorized reads continue.
+
+        On SQLite, retirement rejects new submissions without waiting for or interrupting admitted work.
+        It does not revoke existing leases. Authorized workers can still poll for and acquire eligible
+        jobs admitted before retirement. Equivalent retries can finish previously admitted submissions.
+
+        Backends that require an idle cell return 409 cell_busy if nonterminal jobs, live leases, open
+        goals, or pending reservations exist, and deny acquisitions on retired cells.
+
+        Cell updates are denied. A repeat with the current ETag returns the retired record; an old ETag
+        returns 412. Retirement does not delete or automatically restore a cell or affect its Git repository.
       operationId: ProjectretireCell
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -2340,7 +2366,7 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         "500":
           $ref: '#/components/responses/InternalError'
-      summary: Retire an idle cell while retaining its identity and history
+      summary: Retire a cell while retaining its identity and history
       tags:
         - projects
       x-jobdb-authorization:
@@ -7484,7 +7510,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     RetirementConflict:
-      description: cell_busy for unfinished work/live leases/open goals/pending reservations. No state change.
+      description: On backends that require an idle cell, cell_busy for unfinished work, live leases, open goals, or pending reservations. No state change.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'

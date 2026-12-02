@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimetestopts"
 	"github.com/segmentio/ksuid"
 	"github.com/stretchr/testify/require"
 )
@@ -19,6 +20,16 @@ func cellAdmin(tenant string) context.Context {
 
 // RunCellConformance tests the mandatory named-cell contract against a fresh tenant.
 func RunCellConformance(t *testing.T, rt jobdb.ConsumerRuntime) {
+	runtime, admissionOnly := runtimetestopts.Unwrap(rt)
+	runCellConformance(t, runtime, admissionOnly)
+	if admissionOnly {
+		for _, mode := range []string{"tenant", "selected"} {
+			t.Run("poll-retired-"+mode, func(t *testing.T) { runRetiredPolling(t, runtime, mode == "selected") })
+		}
+	}
+}
+
+func runCellConformance(t *testing.T, rt jobdb.ConsumerRuntime, admissionOnly bool) {
 	t.Helper()
 	t.Run("lease cell creation", func(t *testing.T) { runLeaseCellCreation(t, rt) })
 	t.Run("lease cell lookup", func(t *testing.T) { runLeaseCellLookup(t, rt) })
@@ -115,10 +126,12 @@ func RunCellConformance(t *testing.T, rt jobdb.ConsumerRuntime) {
 		cleared, err := rt.UpdateCell(ctx, jobdb.UpdateCellRequest{CellKey: key, IfMatch: fmt.Sprintf("%q", renamed.Revision), Metadata: &empty})
 		require.NoError(t, err)
 		require.Empty(t, cleared.Metadata)
-		_, err = rt.RetireCell(ctx, jobdb.RetireCellRequest{CellKey: key, IfMatch: fmt.Sprintf("%q", cleared.Revision)})
-		require.ErrorIs(t, err, jobdb.ErrCellBusy)
-		_, err = rt.RetireCell(ctx, jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: tenant, CellID: root.ID}, IfMatch: fmt.Sprintf("%q", root.Revision)})
-		require.ErrorIs(t, err, jobdb.ErrCellBusy)
+		if !admissionOnly {
+			_, err = rt.RetireCell(ctx, jobdb.RetireCellRequest{CellKey: key, IfMatch: fmt.Sprintf("%q", cleared.Revision)})
+			require.ErrorIs(t, err, jobdb.ErrCellBusy)
+			_, err = rt.RetireCell(ctx, jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: tenant, CellID: root.ID}, IfMatch: fmt.Sprintf("%q", root.Revision)})
+			require.ErrorIs(t, err, jobdb.ErrCellBusy)
+		}
 		idle, err := rt.CreateCell(ctx, jobdb.CreateCellRequest{TenantID: tenant, Name: "idle", Repo: "github.com/org/idle"})
 		require.NoError(t, err)
 		retired, err := rt.RetireCell(ctx, jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: tenant, CellID: idle.ID}, IfMatch: fmt.Sprintf("%q", idle.Revision)})
@@ -239,4 +252,32 @@ func runLeaseCellCreation(t *testing.T, rt jobdb.ConsumerRuntime) {
 	list, err := rt.ListCells(admin, jobdb.ListCellsRequest{TenantID: tenant, Name: "after-cancel"})
 	require.NoError(t, err)
 	require.Empty(t, list.Cells)
+}
+
+func runRetiredPolling(t *testing.T, rt jobdb.ConsumerRuntime, selected bool) {
+	t.Helper()
+	tenant := "retired-poll-" + ksuid.New().String()
+	ctx := cellAdmin(tenant)
+	cell, err := rt.CreateCell(ctx, jobdb.CreateCellRequest{TenantID: tenant, Name: "queued", Repo: "example.test/queued"})
+	require.NoError(t, err)
+	req := jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: tenant, Cell: cell.Name, JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}}
+	handle, err := rt.SubmitJob(ctx, req)
+	require.NoError(t, err)
+	_, err = rt.RetireCell(ctx, jobdb.RetireCellRequest{CellKey: jobdb.CellKey{TenantID: tenant, CellID: cell.ID}, IfMatch: fmt.Sprintf("%q", cell.Revision)})
+	require.NoError(t, err)
+	_, err = rt.SubmitJob(ctx, req)
+	require.ErrorIs(t, err, jobdb.ErrCellRetired)
+	poll := jobdb.PollWorkRequest{TenantId: tenant, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "other"}}}
+	if selected {
+		poll.CellNames = []string{cell.Name}
+	}
+	leases, err := rt.PollWork(ctx, poll)
+	require.NoError(t, err)
+	require.Empty(t, leases)
+	poll.Routes = []jobdb.Route{{JobType: "work"}}
+	leases, err = rt.PollWork(ctx, poll)
+	require.NoError(t, err)
+	require.Len(t, leases, 1)
+	require.Equal(t, handle.JobKey, leases[0].Job().JobKey)
+	require.NoError(t, leases[0].Complete(ctx, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`null`)}}}}}))
 }

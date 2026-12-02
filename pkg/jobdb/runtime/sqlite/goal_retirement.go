@@ -30,7 +30,7 @@ type RetirementReport struct {
 
 func CheckGoalRetirement(ctx context.Context, path string) (GoalMigrationReport, error) {
 	report, err := checkMigrationPath(ctx, path, inspectRetirementInput)
-	report.TargetFormat = retiredGoalFormat
+	report.TargetFormat = currentFormat
 	return report, err
 }
 
@@ -41,7 +41,7 @@ func RetireGoals(ctx context.Context, path string, opts RetirementOptions) (Reti
 func retireGoals(ctx context.Context, path string, opts RetirementOptions, checkpoint func(string) error) (report RetirementReport, err error) {
 	ctx = ctxOrBackground(ctx)
 	report.GoalMigrationReport = newGoalMigrationReport()
-	report.TargetFormat = retiredGoalFormat
+	report.TargetFormat = currentFormat
 	defer func() {
 		if err != nil && !errors.Is(err, ErrGoalMigrationBlocked) {
 			report.Verdict = "ERROR"
@@ -112,7 +112,7 @@ func retireGoals(ctx context.Context, path string, opts RetirementOptions, check
 		}
 	}
 	locked := newGoalMigrationReport()
-	locked.TargetFormat, locked.Path = retiredGoalFormat, source
+	locked.TargetFormat, locked.Path = currentFormat, source
 	err = inspectRetirementInput(ctx, tx, &locked)
 	report.GoalMigrationReport = locked
 	if err != nil {
@@ -121,8 +121,8 @@ func retireGoals(ctx context.Context, path string, opts RetirementOptions, check
 	if locked.SourceFormat != preflight.SourceFormat {
 		return report, errors.New("SQLite source format changed after preflight")
 	}
-	if locked.SourceFormat == retiredGoalFormat {
-		report.CommittedFormat = retiredGoalFormat
+	if locked.SourceFormat == currentFormat {
+		report.CommittedFormat = currentFormat
 		return report, nil
 	}
 	if digest, err := retirementDigest(ctx, tx); err != nil {
@@ -170,13 +170,15 @@ func retireGoals(ctx context.Context, path string, opts RetirementOptions, check
 			return report, err
 		}
 	}
-	if err := installRetirementSchema(ctx, tx); err != nil {
-		return report, err
+	if locked.SourceFormat < retiredGoalFormat {
+		if err := installRetirementSchema(ctx, tx); err != nil {
+			return report, err
+		}
+		if err := backfillRestartSources(ctx, tx); err != nil {
+			return report, err
+		}
 	}
-	if err := backfillRestartSources(ctx, tx); err != nil {
-		return report, err
-	}
-	if err := markRetiredFormat(ctx, tx); err != nil {
+	if err := installCreationSchema(ctx, tx); err != nil {
 		return report, err
 	}
 	if err := checkpoint("retirement_marked"); err != nil {
@@ -185,7 +187,7 @@ func retireGoals(ctx context.Context, path string, opts RetirementOptions, check
 	if err := tx.Commit(); err != nil {
 		return report, err
 	}
-	report.CommittedFormat = retiredGoalFormat
+	report.CommittedFormat = currentFormat
 	report.Verdict = "RETIRED"
 	return report, nil
 }

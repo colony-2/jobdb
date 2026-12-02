@@ -151,7 +151,7 @@ func TestResourceBackoffAvailabilityClockBoundaryB09b(t *testing.T) {
 }
 
 func TestResourceBackoffSchemaDowngradeB10b(t *testing.T) {
-	for _, pragma := range []string{"PRAGMA user_version=13", "PRAGMA user_version=17"} {
+	for _, pragma := range []string{"PRAGMA user_version=13", "PRAGMA user_version=18"} {
 		t.Run(pragma, func(t *testing.T) { checkResourceBackoffUnsupportedFormat(t, pragma) })
 	}
 }

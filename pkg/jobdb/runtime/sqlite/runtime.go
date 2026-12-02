@@ -36,7 +36,7 @@ func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jo
 	return r.submitJobWithParent(ctx, req, "")
 }
 
-func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
+func (r *Runtime) resumeLegacySubmit(ctx context.Context, req jobdb.SubmitJobRequest, parentJobID string) (handle jobdb.JobHandle, retErr error) {
 	if err := exactinput.Submit(req.Job); err != nil {
 		return jobdb.JobHandle{}, err
 	}
@@ -78,13 +78,6 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	if err != nil {
 		return jobdb.JobHandle{}, err
 	}
-	defer func() {
-		if retErr != nil {
-			if cleanupErr := r.DiscardJobPreparation(context.WithoutCancel(ctx), reserved.Key); cleanupErr != nil {
-				retErr = errors.Join(retErr, submissionStorageError(cleanupErr, "discard_job_preparation", reserved.Key, nil))
-			}
-		}
-	}()
 	req.Job.JobID = reserved.Key.JobId
 	if req.Job.Supersede != "" {
 		defer func() { handle, retErr = goalstate.FinishHandoff(ctx, store, prep, reserved.Published, handle, retErr) }()
@@ -149,15 +142,6 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	}
 	if _, err := r.chapterStore.CreateStory(sctx, storyKeyForJob(jobKey), story.CreateOptions{RequestID: uuid.New().String(), InitialChapter: initialChapter}); err != nil {
 		if req.Job.JobID != "" && errors.Is(err, core.ErrConflict) {
-			if req.Job.GoalID != "" {
-				// Story identity and chapter zero are separate writes. An
-				// identical reserved submit may finish the staged first chapter
-				// if its peer was interrupted between them. Append is atomic;
-				// an existing chapter is compared by reconciliation below.
-				if appendErr := r.chapterStore.SaveChapter(sctx, storyKeyForJob(jobKey), initialChapter); appendErr != nil && !errors.Is(appendErr, core.ErrConflict) {
-					return jobdb.JobHandle{}, submissionStorageError(appendErr, "create_job", jobKey, nil)
-				}
-			}
 			if handle, handled, reconcileErr := r.reconcileExistingSubmitJob(ctx, req, jobKey, inputHash, prereqs, waitFor, jobPolicy, schemaHash, parentJobID); handled || reconcileErr != nil {
 				return handle, reconcileErr
 			}
@@ -568,7 +552,7 @@ func (r *Runtime) acquireOneLease(ctx context.Context, req jobdb.PollWorkRequest
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+jobColumns+` FROM jobdb_jobs WHERE archived_at_ns IS NULL ORDER BY created_at_ns ASC, job_id ASC`)
+		rows, err := tx.QueryContext(ctx, `SELECT `+jobColumns+` FROM jobdb_enabled_jobs WHERE archived_at_ns IS NULL ORDER BY created_at_ns ASC, job_id ASC`)
 		if err != nil {
 			return err
 		}
@@ -591,7 +575,7 @@ func (r *Runtime) acquireOneLease(ctx context.Context, req jobdb.PollWorkRequest
 		now := r.now()
 		workerID := r.requestWorkerID(req.WorkerID)
 		for _, row := range candidates {
-			if row.tenantID != req.TenantId || !allowed[row.cell.CellID] || state.Cells[row.cell.CellID].State != jobdb.CellActive {
+			if row.tenantID != req.TenantId || !allowed[row.cell.CellID] {
 				continue
 			}
 			if row.cancelRequested {

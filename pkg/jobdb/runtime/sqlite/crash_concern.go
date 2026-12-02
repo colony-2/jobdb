@@ -25,7 +25,7 @@ func (r *Runtime) ClearCrashConcern(ctx context.Context, req jobdb.ClearCrashCon
 		var cancelled bool
 		var consecutive int64
 		err := tx.QueryRowContext(ctx, `SELECT archived_at_ns, hidden_at_ns, cancel_requested, lease_expires_at_ns, crash_budget_remaining
-FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, req.JobKey.TenantId, req.JobKey.JobId).Scan(&archived, &hidden, &cancelled, &expires, &consecutive)
+FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=?`, req.JobKey.TenantId, req.JobKey.JobId).Scan(&archived, &hidden, &cancelled, &expires, &consecutive)
 		if err == sql.ErrNoRows {
 			return jobdb.ErrJobNotFound
 		}

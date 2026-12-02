@@ -32,6 +32,7 @@ const (
 )
 
 type ChapterMeta struct {
+	CreationToken        string                  `json:"creation_token,omitempty"`
 	AppendPublication    json.RawMessage         `json:"append_publication,omitempty"`
 	InitialPayloadDigest string                  `json:"initial_payload_digest,omitempty"`
 	Version              int                     `json:"version"`

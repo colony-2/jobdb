@@ -19,7 +19,7 @@ import (
 // Compare every original SQL value before any post-reopen mutation, then read
 // retained application objects and external artifact bytes through the runtime.
 func TestLeaseEventStartupPreservesSavedState(t *testing.T) {
-	for _, format := range []int{retiredGoalFormat} {
+	for _, format := range []int{currentFormat} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			ctx := celltest.Context(context.Background())
 			dir := t.TempDir()

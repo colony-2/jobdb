@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimetestopts"
 	"github.com/segmentio/ksuid"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ type CellRestoreFixture struct {
 // covers the mandatory cell contract independently of restore support.
 func RunCellRestoreConformance(test *testing.T, fixture CellRestoreFixture) {
 	test.Helper()
-	runtime := fixture.Runtime
+	runtime, admissionOnly := runtimetestopts.Unwrap(fixture.Runtime)
 	restore := func() jobdb.CellRestoreRuntime {
 		capability, ok := runtime.(jobdb.CellRestoreRuntime)
 		require.True(test, ok, "runtime must implement CellRestoreRuntime")
@@ -70,7 +71,14 @@ func RunCellRestoreConformance(test *testing.T, fixture CellRestoreFixture) {
 	old, err := submit("history")
 	require.NoError(test, err)
 	_, err = runtime.RetireCell(ctx, retireReq)
-	require.ErrorIs(test, err, jobdb.ErrCellBusy)
+	if admissionOnly {
+		require.NoError(test, err)
+		current, err := runtime.GetCell(ctx, key)
+		require.NoError(test, err)
+		retireReq.IfMatch = fmt.Sprintf("%q", current.Revision)
+	} else {
+		require.ErrorIs(test, err, jobdb.ErrCellBusy)
+	}
 	lease, err := acquire(old)
 	require.NoError(test, err)
 	require.NotNil(test, lease)

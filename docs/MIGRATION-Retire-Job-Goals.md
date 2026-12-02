@@ -1,7 +1,10 @@
 # Retire JobDB goals in SQLite
 
-SQLite format 16 serves exact-job operations. It does not purge historical
-goal rows or failure bytes. Earlier JobDB binaries cannot serve format 16.
+SQLite format 17 serves exact-job operations and adds retry-safe job creation.
+It does not purge historical goal rows or failure bytes. Earlier JobDB binaries
+cannot serve format 17. The supported format-16 retired-goal layout can use the
+same offline workflow; it keeps its existing exact preparations and restart
+sources. Other layouts claiming format 16 are rejected without conversion.
 
 1. Run the read-only preflight: `jobdb sqlite check-retire-goals --db /path/to/jobs.db`.
    Resolve reported goal-dependent waits and unfinished preparations or handoffs
@@ -13,12 +16,13 @@ goal rows or failure bytes. Earlier JobDB binaries cannot serve format 16.
 3. Run `jobdb sqlite retire-goals --db /path/to/jobs.db --backup /path/to/backup.db --writers-stopped`.
    This rechecks the file and preflight and compares the backup contents under
    the exclusive retirement lock. It does not make the backup or stop writers.
-4. Verify the report's `committedFormat`, retained job and chapter reads, and
+4. Verify the report's `committedFormat` is 17, retained job and chapter reads, and
    pending exact waits before restarting writers. To roll back, stop writers and
    restore the consistent backup and any associated storage; do not change the
    format marker to force an old runtime to open the converted database.
 
 Formats 11–14 pass through the pinned format-15 converter before retirement.
+Formats 15 and 16 upgrade to format 17 without an intermediate commit.
 For formats 11–12, that first stage reports removed secondary associations and
 their future completion effects and can add `MIGRATED_GOAL_FAILURE` jobs. The
 retirement stage does not repeat those changes. If interrupted after format 15

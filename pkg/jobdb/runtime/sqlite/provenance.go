@@ -12,7 +12,7 @@ func (r *Runtime) ReadExecutionProvenance(ctx context.Context, q jobdb.ReadExecu
 			return err
 		}
 		var hidden bool
-		if err := r.db.QueryRowContext(ctx, `SELECT hidden_at_ns IS NOT NULL FROM jobdb_jobs WHERE tenant_id=? AND job_id=?`, q.JobKey.TenantId, q.JobKey.JobId).Scan(&hidden); err != nil {
+		if err := r.db.QueryRowContext(ctx, `SELECT hidden_at_ns IS NOT NULL FROM jobdb_enabled_jobs WHERE tenant_id=? AND job_id=?`, q.JobKey.TenantId, q.JobKey.JobId).Scan(&hidden); err != nil {
 			return err
 		}
 		if hidden {

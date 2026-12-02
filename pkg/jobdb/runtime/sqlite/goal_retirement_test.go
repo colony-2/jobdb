@@ -65,7 +65,7 @@ func TestRetireGoalsFencedBackupAndRestore(t *testing.T) {
 			opts := retirementBackup(t, db)
 			report, err := RetireGoals(ctx, path, opts)
 			require.NoError(t, err, "%+v", report.Issues)
-			require.Equal(t, retiredGoalFormat, report.CommittedFormat)
+			require.Equal(t, currentFormat, report.CommittedFormat)
 			if version < 15 {
 				require.NotNil(t, report.PinnedStage)
 				require.Equal(t, "MIGRATED", report.PinnedStage.Verdict)
@@ -163,7 +163,7 @@ func TestRetireGoalsStageInterruption(t *testing.T) {
 	checkpointBackup := retirementBackup(t, db)
 	report, err = RetireGoals(ctx, path, checkpointBackup)
 	require.NoError(t, err, "%+v", report.Issues)
-	require.Equal(t, retiredGoalFormat, report.CommittedFormat)
+	require.Equal(t, currentFormat, report.CommittedFormat)
 }
 
 func TestRetireGoalsStagesPreserveSettledExactProducer(t *testing.T) {
@@ -222,7 +222,8 @@ func TestRetireGoalsStagesPreserveSettledExactProducer(t *testing.T) {
 			require.Equal(t, retainedGoalFormat, report.CommittedFormat)
 			require.Len(t, report.PinnedStage.DroppedMemberships, 3)
 			require.Equal(t, identities, storedQuery(t, database, `SELECT rowid,tenant_id,job_id,goal_id FROM jobdb_jobs WHERE record_kind='EXECUTION' ORDER BY rowid`))
-			pinned := compatibilitySnapshot(t, database)
+			pinnedColumns := compatibilityJobColumns(t, database)
+			pinned := compatibilitySnapshot(t, database, pinnedColumns...)
 			require.NotContains(t, pinned, "jobdb_goal_candidates")
 			require.Len(t, storedQuery(t, database, `SELECT job_id FROM jobdb_jobs WHERE record_kind='MIGRATED_GOAL_FAILURE'`), 1)
 			for table, values := range original {
@@ -248,8 +249,8 @@ func TestRetireGoalsStagesPreserveSettledExactProducer(t *testing.T) {
 			report, err = RetireGoals(ctx, path, retirementBackup(t, database))
 			require.NoError(t, err, "%+v", report.Issues)
 			require.Nil(t, report.PinnedStage)
-			require.Equal(t, retiredGoalFormat, report.CommittedFormat)
-			retired := compatibilitySnapshot(t, database)
+			require.Equal(t, currentFormat, report.CommittedFormat)
+			retired := compatibilitySnapshot(t, database, pinnedColumns...)
 			for table, values := range pinned {
 				require.Equal(t, values, retired[table], table)
 			}

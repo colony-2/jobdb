@@ -65,6 +65,11 @@ func validateRetainedSchemaForFormat(ctx context.Context, tx *sql.Tx, version in
 			return err
 		}
 	}
+	if version >= currentFormat {
+		if _, err = expected.ExecContext(ctx, creationSchemaSQL); err != nil {
+			return err
+		}
+	}
 	rows, err := expected.QueryContext(ctx, `SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name`)
 	if err != nil {
 		return err

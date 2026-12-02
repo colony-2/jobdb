@@ -241,13 +241,13 @@ func (r *Runtime) listCompactJobs(ctx context.Context, req jobdb.ListJobsRequest
    WHEN j.dependency_wait_id<>'' AND jobdb_list_wait_pending(w.payload,o.now_ns) THEN 'PENDING_JOBS'
    WHEN (j.wait_deadline_ns IS NULL OR j.wait_deadline_ns>o.now_ns) AND EXISTS (
     SELECT 1 FROM json_each(jobdb_list_wait_for(j.wait_for)) d
-    JOIN jobdb_jobs dep ON dep.tenant_id=j.tenant_id AND dep.job_id=d.value
+    JOIN jobdb_enabled_jobs dep ON dep.tenant_id=j.tenant_id AND dep.job_id=d.value
     WHERE d.value<>'' AND dep.archived_at_ns IS NULL) THEN 'PENDING_JOBS'
    WHEN j.resource_not_before_ns>o.now_ns THEN 'AWAITING_FUTURE'
    WHEN j.available_at_ns>o.now_ns THEN 'AWAITING_FUTURE'
    WHEN j.crash_budget_remaining=0 THEN 'CRASH_CONCERN'
    ELSE 'READY' END AS list_status
- FROM jobdb_jobs j CROSS JOIN observation o LEFT JOIN jobdb_dependency_waits w
+ FROM jobdb_enabled_jobs j CROSS JOIN observation o LEFT JOIN jobdb_dependency_waits w
  ON w.tenant_id=j.tenant_id AND w.job_id=j.job_id AND w.wait_id=j.dependency_wait_id
 ), page AS MATERIALIZED (
  SELECT * FROM projected WHERE ` + strings.Join(where, " AND ") + ` ORDER BY created_at_ns DESC,list_key DESC LIMIT ?

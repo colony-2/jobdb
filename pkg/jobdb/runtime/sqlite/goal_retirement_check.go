@@ -16,8 +16,8 @@ func inspectRetirementInput(ctx context.Context, tx *sql.Tx, report *GoalMigrati
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&report.SourceFormat); err != nil {
 		return err
 	}
-	if report.SourceFormat == retiredGoalFormat {
-		if err := validateRetainedSchemaForFormat(ctx, tx, retiredGoalFormat); err != nil {
+	if report.SourceFormat == retiredGoalFormat || report.SourceFormat == currentFormat {
+		if err := validateRetainedSchemaForFormat(ctx, tx, report.SourceFormat); err != nil {
 			report.issue("inconsistent_schema", "", "", "", "", err.Error())
 		}
 		if err := checkMigrationIntegrity(ctx, tx, report); err != nil {
@@ -26,7 +26,10 @@ func inspectRetirementInput(ctx context.Context, tx *sql.Tx, report *GoalMigrati
 		if err := report.finish(); err != nil {
 			return err
 		}
-		report.Verdict = "CURRENT"
+		report.Verdict = "READY"
+		if report.SourceFormat == currentFormat {
+			report.Verdict = "CURRENT"
+		}
 		return nil
 	}
 	if err := inspectGoalMigration(ctx, tx, report); err != nil {

@@ -123,7 +123,9 @@ func (s AppendService) StartOrAppendJob(ctx context.Context, req jobdb.StartOrAp
 		if err := ctx.Err(); err != nil {
 			return jobdb.JobHandle{}, err
 		}
+		readStarted := time.Now()
 		tail, found, err := s.Scheduler.GetAppendTail(ctx, chain)
+		readLatency := time.Since(readStarted)
 		var live bool
 		for {
 			err = jobdb.ClassifyRuntimeIO(err, "get_append_tail", nil, nil)
@@ -146,7 +148,8 @@ func (s AppendService) StartOrAppendJob(ctx context.Context, req jobdb.StartOrAp
 				waitCtx, cancel = context.WithDeadline(ctx, waitDeadline)
 				defer cancel()
 			}
-			tail, found, err = s.pollAppendTail(ctx, waitCtx, waitDeadline, chain, poll)
+			result := s.pollAppendTail(ctx, waitCtx, waitDeadline, chain, appendPollDelay(poll, readLatency))
+			tail, found, err, readLatency = result.tail, result.found, result.err, result.latency
 			poll++
 		}
 		if found && tail.ArchivedAt == nil && !tail.CancelRequested {
@@ -234,7 +237,14 @@ func (s AppendService) StartOrAppendJob(ctx context.Context, req jobdb.StartOrAp
 	return jobdb.JobHandle{}, jobdb.ErrAppendBusy
 }
 
-func (service AppendService) pollAppendTail(ctx, waitCtx context.Context, deadline time.Time, chain AppendChain, poll int) (StoredJob, bool, error) {
+type appendTailResult struct {
+	tail    StoredJob
+	found   bool
+	err     error
+	latency time.Duration
+}
+
+func (service AppendService) pollAppendTail(ctx, waitCtx context.Context, deadline time.Time, chain AppendChain, delay time.Duration) appendTailResult {
 	waitErr := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -245,34 +255,30 @@ func (service AppendService) pollAppendTail(ctx, waitCtx context.Context, deadli
 		return nil
 	}
 	if err := waitErr(); err != nil {
-		return StoredJob{}, false, err
+		return appendTailResult{err: err}
 	}
-	_ = appendBackoff(waitCtx, poll)
+	_ = waitAppendDelay(waitCtx, delay)
 	if err := waitErr(); err != nil {
-		return StoredJob{}, false, err
+		return appendTailResult{err: err}
 	}
-	type tailResult struct {
-		tail  StoredJob
-		found bool
-		err   error
-	}
-	result := make(chan tailResult, 1)
+	result := make(chan appendTailResult, 1)
 	go func() {
 		if err := waitErr(); err != nil {
-			result <- tailResult{err: err}
+			result <- appendTailResult{err: err}
 			return
 		}
+		readStarted := time.Now()
 		tail, found, err := service.Scheduler.GetAppendTail(waitCtx, chain)
-		result <- tailResult{tail, found, err}
+		result <- appendTailResult{tail, found, err, time.Since(readStarted)}
 	}()
 	select {
 	case <-waitCtx.Done():
-		return StoredJob{}, false, waitErr()
+		return appendTailResult{err: waitErr()}
 	case reply := <-result:
 		if err := waitErr(); err != nil {
-			return StoredJob{}, false, err
+			return appendTailResult{err: err}
 		}
-		return reply.tail, reply.found, reply.err
+		return reply
 	}
 }
 
@@ -318,7 +324,18 @@ func compactAppendJobID(chain AppendChain, generation int64) (string, error) {
 }
 
 func appendBackoff(ctx context.Context, attempt int) error {
-	delay := time.Duration(1+attempt%10) * time.Millisecond
+	return waitAppendDelay(ctx, appendRetryDelay(attempt))
+}
+
+func appendRetryDelay(attempt int) time.Duration {
+	return time.Duration(1+attempt%10) * time.Millisecond
+}
+
+func appendPollDelay(poll int, readLatency time.Duration) time.Duration {
+	return max(appendRetryDelay(poll), 2*min(readLatency, 100*time.Millisecond))
+}
+
+func waitAppendDelay(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {

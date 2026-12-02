@@ -34,7 +34,7 @@ func appendStored(r jobRow) runtimecore.StoredJob {
 	return runtimecore.StoredJob{JobKey: jobdb.JobKey{TenantId: r.tenantID, JobId: r.jobID}, Cell: r.cell, JobType: r.jobType, AppendKey: r.appendKey.String, AppendGeneration: r.appendGeneration.Int64, ArchivedAt: nullTimeFromNS(r.archivedAtNS), CancelRequested: r.cancelRequested, LeaseWorkerID: r.leaseWorkerID.String, LeaseExpiresAt: nullTimeFromNS(r.leaseExpiresAtNS), LastLeaseUpdatedAt: leaseUpdateTime(r.lastLeaseUpdatedAtNS), SchemaHash: jobmetadata.SchemaHashFromStoredMetadata(r.metadata)}
 }
 func (s appendScheduler) GetAppendTail(ctx context.Context, c runtimecore.AppendChain) (runtimecore.StoredJob, bool, error) {
-	row, err := scanJobRow(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_jobs WHERE tenant_id=? AND cell_id=? AND job_type=? AND append_key=? ORDER BY append_gen DESC LIMIT 1`, c.TenantID, c.CellID, c.JobType, c.AppendKey))
+	row, err := scanJobRow(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_enabled_jobs WHERE tenant_id=? AND cell_id=? AND job_type=? AND append_key=? ORDER BY append_gen DESC LIMIT 1`, c.TenantID, c.CellID, c.JobType, c.AppendKey))
 	if errors.Is(err, sql.ErrNoRows) {
 		return runtimecore.StoredJob{}, false, nil
 	}
@@ -81,8 +81,23 @@ func (s appendScheduler) ClaimAppend(ctx context.Context, q runtimecore.ClaimApp
 		if e != nil {
 			return e
 		}
+		catalog, e := loadCells(ctx, tx, q.JobKey.TenantId)
+		if e != nil {
+			return e
+		}
+		cell, found := catalog.Cells[row.cell.CellID]
+		if !found {
+			return sql.ErrNoRows
+		}
+		if cell.State == jobdb.CellRetired {
+			return jobdb.ErrCellRetired
+		}
 		// Validate the caller's authority again after waiting for the writer lock.
-		_, e = s.prepareCell(ctx, tx, &goalstate.Preparation{Key: q.JobKey, Cell: row.cell.Cell})
+		parent, e := s.cellParent(ctx, tx, catalog, q.JobKey.TenantId)
+		if e != nil {
+			return e
+		}
+		_, e = catalog.Resolve(ctx, q.JobKey.TenantId, row.cell.Cell, "", parent, &row.cell, false)
 		if e != nil {
 			return e
 		}

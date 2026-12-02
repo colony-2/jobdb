@@ -61,7 +61,8 @@ SELECT tenant_id,'dormant','PAUSED',1,'historical',x'7b7d',x'7b7d',cell_id,name,
 			require.NoError(t, err, "%+v", report.Issues)
 			require.Equal(t, "MIGRATED", report.Verdict)
 			require.Equal(t, jobs, storedQuery(t, db, query), "every original job column and rowid must survive")
-			after := compatibilitySnapshot(t, db)
+			jobColumns := compatibilityJobColumns(t, db)
+			after := compatibilitySnapshot(t, db, jobColumns...)
 			for table, values := range before {
 				if table != "jobdb_jobs" && table != "jobdb_goals" && table != "jobdb_goal_candidates" {
 					require.Equal(t, values, after[table], table)
@@ -72,7 +73,7 @@ SELECT tenant_id,'dormant','PAUSED',1,'historical',x'7b7d',x'7b7d',cell_id,name,
 			require.Equal(t, map[bool]int{false: 0, true: 1}[dormant], schedules)
 			retirement, err := RetireGoals(ctx, path, retirementBackup(t, db))
 			require.NoError(t, err, "%+v", retirement.Issues)
-			converted := compatibilitySnapshot(t, db)
+			converted := compatibilitySnapshot(t, db, jobColumns...)
 			for table, rows := range after {
 				require.Equal(t, rows, converted[table], table)
 			}

@@ -10,7 +10,7 @@ import (
 
 const (
 	retainedGoalFormat = 15
-	currentFormat      = retiredGoalFormat
+	currentFormat      = 17
 )
 
 const leaseUpdateSchemaSQL = `ALTER TABLE jobdb_jobs ADD COLUMN last_lease_updated_at_ns INTEGER;`
@@ -65,7 +65,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	switch version {
-	case 11, 12, 13, 14, 15:
+	case 11, 12, 13, 14, 15, retiredGoalFormat:
 		return legacyMigrationRequired(ctx, tx, version)
 	case 0:
 		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
@@ -86,7 +86,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if err = installRetirementSchema(ctx, tx); err != nil {
 			return err
 		}
-		if err = markRetiredFormat(ctx, tx); err != nil {
+		if err = installCreationSchema(ctx, tx); err != nil {
 			return err
 		}
 	case currentFormat:
@@ -106,6 +106,17 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func installCreationSchema(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, creationSchemaSQL); err != nil {
+		return err
+	}
+	if err := validateRetainedSchemaForFormat(ctx, tx, currentFormat); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", currentFormat))
+	return err
 }
 
 func addLeaseUpdateSchema(ctx context.Context, tx *sql.Tx) error {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimetestopts"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
@@ -94,6 +95,9 @@ func TestCellRestoreConformance(test *testing.T) {
 					var err error
 					fixture.Runtime, err = newClient(server.URL, client)
 					require.NoError(test, err)
+				}
+				if backend == "sqlite" {
+					fixture.Runtime = runtimetestopts.SQLite{ConsumerRuntime: fixture.Runtime}
 				}
 				runtimetest.RunCellRestoreConformance(test, fixture)
 			})

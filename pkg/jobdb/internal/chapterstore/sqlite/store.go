@@ -9,7 +9,8 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
 )
@@ -178,6 +179,10 @@ func (s *Store) CreateStory(ctx context.Context, key storage.StoryKey, now time.
 	if err := s.Health(ctx); err != nil {
 		return storage.StoryRecord{}, err
 	}
+	return insertStory(ctx, s.connection(), key, now)
+}
+
+func insertStory(ctx context.Context, db connection, key storage.StoryKey, now time.Time) (storage.StoryRecord, error) {
 	rec := storage.StoryRecord{
 		Key:           key,
 		CreatedAt:     now.UTC(),
@@ -187,7 +192,7 @@ func (s *Store) CreateStory(ctx context.Context, key storage.StoryKey, now time.
 	if err := storage.ValidateStoryRecord(rec); err != nil {
 		return storage.StoryRecord{}, err
 	}
-	_, err := s.connection().ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 INSERT INTO jobdb_chapter_stories (
 	anthology_id, story_id, created_at_ns, updated_at_ns, finalized, deleted, deleted_at_ns,
 	base_anthology_id, base_story_id, base_fork_ordinal, chapter_count, latest_ordinal
@@ -424,7 +429,7 @@ INSERT INTO jobdb_chapter_chapters (anthology_id, story_id, ordinal, body, creat
 VALUES (?, ?, ?, ?, ?)`,
 		rec.Key.AnthologyID, rec.Key.StoryID, rec.Ordinal, []byte(rec.Body), timeToNS(rec.CreatedAt),
 	); err != nil {
-		if isConstraint(err) {
+		if isUniqueConstraint(err) {
 			return storage.StoryRecord{}, storage.ErrChapterExists
 		}
 		return storage.StoryRecord{}, fmt.Errorf("sqlite chapterstore: insert chapter: %w", err)
@@ -736,6 +741,11 @@ func rollback(tx *writeTransaction) {
 	if tx != nil {
 		_ = tx.Rollback()
 	}
+}
+
+func isUniqueConstraint(err error) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && (sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY || sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE)
 }
 
 func isConstraint(err error) bool {

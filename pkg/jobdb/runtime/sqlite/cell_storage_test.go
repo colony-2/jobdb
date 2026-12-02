@@ -37,10 +37,13 @@ func TestCellColumnsAndCreationReplaySurviveReopen(t *testing.T) {
 			require.NotContains(t, fields, key)
 		}
 	}
-	var targetID, requested string
-	require.NoError(t, r.db.QueryRowContext(ctx, `SELECT cell_id,requested_cell FROM jobdb_job_preparations WHERE tenant_id='t' AND job_id=?`, h.JobKey.JobId).Scan(&targetID, &requested))
-	require.Equal(t, original.ID, targetID)
-	require.Equal(t, "root", requested)
+	creation, err := readCreation(ctx, r.db, h.JobKey)
+	require.NoError(t, err)
+	require.True(t, creation.enabled)
+	require.Equal(t, h, creation.handle)
+	require.Equal(t, original.ID, creation.handle.CellID)
+	require.Equal(t, "root", creation.handle.Cell)
+	require.NotEmpty(t, creation.facts.Descriptor)
 	for table, oldColumn := range map[string]string{"jobdb_cells": "payload", "jobdb_cell_requests": "payload", "jobdb_job_preparations": "cell_target"} {
 		var count int
 		require.NoError(t, r.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, table, oldColumn).Scan(&count))

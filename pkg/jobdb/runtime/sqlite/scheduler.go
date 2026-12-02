@@ -121,7 +121,7 @@ func scanJobRow(scanner interface{ Scan(dest ...any) error }) (jobRow, error) {
 }
 
 func (r *Runtime) loadJobRow(ctx context.Context, jobKey jobdb.JobKey) (jobRow, error) {
-	row, err := scanJobRow(r.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_jobs WHERE tenant_id = ? AND job_id = ?`, jobKey.TenantId, jobKey.JobId))
+	row, err := scanJobRow(r.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_enabled_jobs WHERE tenant_id = ? AND job_id = ?`, jobKey.TenantId, jobKey.JobId))
 	if err == sql.ErrNoRows {
 		return jobRow{}, jobdb.ErrJobNotFound
 	}
@@ -129,7 +129,7 @@ func (r *Runtime) loadJobRow(ctx context.Context, jobKey jobdb.JobKey) (jobRow, 
 }
 
 func (r *Runtime) loadJobRowTx(ctx context.Context, tx *sql.Tx, jobKey jobdb.JobKey) (jobRow, error) {
-	row, err := scanJobRow(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_jobs WHERE tenant_id = ? AND job_id = ?`, jobKey.TenantId, jobKey.JobId))
+	row, err := scanJobRow(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobdb_enabled_jobs WHERE tenant_id = ? AND job_id = ?`, jobKey.TenantId, jobKey.JobId))
 	if err == sql.ErrNoRows {
 		return jobRow{}, jobdb.ErrJobNotFound
 	}
