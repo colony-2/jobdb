@@ -227,6 +227,11 @@ const (
 	Timeout TaskOutcomeTimeoutKind = "timeout"
 )
 
+// Defines values for NamedConfigurationView.
+const (
+	NamedConfigurationViewLocal NamedConfigurationView = "local"
+)
+
 // Defines values for StateFilter.
 const (
 	StateFilterACTIVE  StateFilter = "ACTIVE"
@@ -239,6 +244,11 @@ const (
 	ACTIVE  ListCellsParamsState = "ACTIVE"
 	ALL     ListCellsParamsState = "ALL"
 	RETIRED ListCellsParamsState = "RETIRED"
+)
+
+// Defines values for GetNamedCellConfigurationParamsView.
+const (
+	GetNamedCellConfigurationParamsViewLocal GetNamedCellConfigurationParamsView = "local"
 )
 
 // AddChapterRequest defines model for AddChapterRequest.
@@ -1567,6 +1577,9 @@ type LeaseTokenHeader = string
 // NameFilter Tenant-unique case-sensitive name. Current names and permanent former-name aliases share uniqueness, including retired cells. root is an ordinary name with no special privileges.
 type NameFilter = CellName
 
+// NamedConfigurationView defines model for NamedConfigurationView.
+type NamedConfigurationView string
+
 // Ordinal defines model for Ordinal.
 type Ordinal = int64
 
@@ -1609,6 +1622,12 @@ type Forbidden = ErrorResponse
 // InternalError defines model for InternalError.
 type InternalError = ErrorResponse
 
+// NamedConfigurationError defines model for NamedConfigurationError.
+type NamedConfigurationError = ErrorResponse
+
+// NamedConfigurationSnapshot defines model for NamedConfigurationSnapshot.
+type NamedConfigurationSnapshot = ConfigurationSnapshot
+
 // NotFound defines model for NotFound.
 type NotFound = ErrorResponse
 
@@ -1647,6 +1666,15 @@ type ListCellsParams struct {
 
 // ListCellsParamsState defines parameters for ListCells.
 type ListCellsParamsState string
+
+// GetNamedCellConfigurationParams defines parameters for GetNamedCellConfiguration.
+type GetNamedCellConfigurationParams struct {
+	// View Omit for the effective view; set to local for explicit cell values only.
+	View *GetNamedCellConfigurationParamsView `form:"view,omitempty" json:"view,omitempty"`
+}
+
+// GetNamedCellConfigurationParamsView defines parameters for GetNamedCellConfiguration.
+type GetNamedCellConfigurationParamsView string
 
 // UpdateCellParams defines parameters for UpdateCell.
 type UpdateCellParams struct {
@@ -2600,6 +2628,9 @@ type ClientInterface interface {
 
 	CreateCell(ctx context.Context, tenantId TenantId, body CreateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetNamedCellConfiguration request
+	GetNamedCellConfiguration(ctx context.Context, tenantId TenantId, cellName CellName, params *GetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetCell request
 	GetCell(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2892,6 +2923,18 @@ func (c *Client) CreateCellWithBody(ctx context.Context, tenantId TenantId, cont
 
 func (c *Client) CreateCell(ctx context.Context, tenantId TenantId, body CreateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateCellRequest(c.Server, tenantId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetNamedCellConfiguration(ctx context.Context, tenantId TenantId, cellName CellName, params *GetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetNamedCellConfigurationRequest(c.Server, tenantId, cellName, params)
 	if err != nil {
 		return nil, err
 	}
@@ -4172,6 +4215,69 @@ func NewCreateCellRequestWithBody(server string, tenantId TenantId, contentType 
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetNamedCellConfigurationRequest generates requests for GetNamedCellConfiguration
+func NewGetNamedCellConfigurationRequest(server string, tenantId TenantId, cellName CellName, params *GetNamedCellConfigurationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "tenantId", runtime.ParamLocationPath, tenantId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellName", runtime.ParamLocationPath, cellName)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tenants/%s/cells/by-name/%s/configuration", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.View != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "view", runtime.ParamLocationQuery, *params.View); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -7430,6 +7536,9 @@ type ClientWithResponsesInterface interface {
 
 	CreateCellWithResponse(ctx context.Context, tenantId TenantId, body CreateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCellHTTPResponse, error)
 
+	// GetNamedCellConfigurationWithResponse request
+	GetNamedCellConfigurationWithResponse(ctx context.Context, tenantId TenantId, cellName CellName, params *GetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*GetNamedCellConfigurationHTTPResponse, error)
+
 	// GetCellWithResponse request
 	GetCellWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*GetCellHTTPResponse, error)
 
@@ -7757,6 +7866,29 @@ func (r CreateCellHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r CreateCellHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetNamedCellConfigurationHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *NamedConfigurationSnapshot
+	JSONDefault  *NamedConfigurationError
+}
+
+// Status returns HTTPResponse.Status
+func (r GetNamedCellConfigurationHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetNamedCellConfigurationHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9078,6 +9210,15 @@ func (c *ClientWithResponses) CreateCellWithResponse(ctx context.Context, tenant
 	return ParseCreateCellHTTPResponse(rsp)
 }
 
+// GetNamedCellConfigurationWithResponse request returning *GetNamedCellConfigurationHTTPResponse
+func (c *ClientWithResponses) GetNamedCellConfigurationWithResponse(ctx context.Context, tenantId TenantId, cellName CellName, params *GetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*GetNamedCellConfigurationHTTPResponse, error) {
+	rsp, err := c.GetNamedCellConfiguration(ctx, tenantId, cellName, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetNamedCellConfigurationHTTPResponse(rsp)
+}
+
 // GetCellWithResponse request returning *GetCellHTTPResponse
 func (c *ClientWithResponses) GetCellWithResponse(ctx context.Context, tenantId TenantId, cellId CellId, reqEditors ...RequestEditorFn) (*GetCellHTTPResponse, error) {
 	rsp, err := c.GetCell(ctx, tenantId, cellId, reqEditors...)
@@ -10014,6 +10155,39 @@ func ParseCreateCellHTTPResponse(rsp *http.Response) (*CreateCellHTTPResponse, e
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetNamedCellConfigurationHTTPResponse parses an HTTP response from a GetNamedCellConfigurationWithResponse call
+func ParseGetNamedCellConfigurationHTTPResponse(rsp *http.Response) (*GetNamedCellConfigurationHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetNamedCellConfigurationHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NamedConfigurationSnapshot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest NamedConfigurationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
 
 	}
 
@@ -12079,6 +12253,9 @@ type ServerInterface interface {
 	// Create a cell with a generated immutable ID
 	// (POST /v1/tenants/{tenantId}/cells)
 	CreateCell(w http.ResponseWriter, r *http.Request, tenantId TenantId)
+	// Read configuration by current cell name or retained alias
+	// (GET /v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration)
+	GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellName CellName, params GetNamedCellConfigurationParams)
 	// Read one visible cell
 	// (GET /v1/tenants/{tenantId}/cells/{cellId})
 	GetCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId)
@@ -12265,6 +12442,12 @@ func (_ Unimplemented) ListCells(w http.ResponseWriter, r *http.Request, tenantI
 // Create a cell with a generated immutable ID
 // (POST /v1/tenants/{tenantId}/cells)
 func (_ Unimplemented) CreateCell(w http.ResponseWriter, r *http.Request, tenantId TenantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read configuration by current cell name or retained alias
+// (GET /v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration)
+func (_ Unimplemented) GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellName CellName, params GetNamedCellConfigurationParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -12720,6 +12903,57 @@ func (siw *ServerInterfaceWrapper) CreateCell(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateCell(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNamedCellConfiguration operation middleware
+func (siw *ServerInterfaceWrapper) GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cellName" -------------
+	var cellName CellName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cellName", chi.URLParam(r, "cellName"), &cellName, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cellName", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetNamedCellConfigurationParams
+
+	// ------------- Optional query parameter "view" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "view", r.URL.Query(), &params.View)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "view", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNamedCellConfiguration(w, r, tenantId, cellName, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -15911,6 +16145,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/cells", wrapper.CreateCell)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration", wrapper.GetNamedCellConfiguration)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}", wrapper.GetCell)
 	})
 	r.Group(func(r chi.Router) {
@@ -16119,6 +16356,18 @@ type InternalErrorJSONResponse struct {
 	Body ErrorResponse
 
 	Headers InternalErrorResponseHeaders
+}
+
+type NamedConfigurationErrorJSONResponse ErrorResponse
+
+type NamedConfigurationSnapshotResponseHeaders struct {
+	CacheControl string
+	ETag         string
+}
+type NamedConfigurationSnapshotJSONResponse struct {
+	Body ConfigurationSnapshot
+
+	Headers NamedConfigurationSnapshotResponseHeaders
 }
 
 type NotFoundResponseHeaders struct {
@@ -16370,6 +16619,41 @@ func (response CreateCell500JSONResponse) VisitCreateCellResponse(w http.Respons
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
 	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetNamedCellConfigurationRequestObject struct {
+	TenantId TenantId `json:"tenantId"`
+	CellName CellName `json:"cellName"`
+	Params   GetNamedCellConfigurationParams
+}
+
+type GetNamedCellConfigurationResponseObject interface {
+	VisitGetNamedCellConfigurationResponse(w http.ResponseWriter) error
+}
+
+type GetNamedCellConfiguration200JSONResponse struct {
+	NamedConfigurationSnapshotJSONResponse
+}
+
+func (response GetNamedCellConfiguration200JSONResponse) VisitGetNamedCellConfigurationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("ETag", fmt.Sprint(response.Headers.ETag))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetNamedCellConfigurationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetNamedCellConfigurationdefaultJSONResponse) VisitGetNamedCellConfigurationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -18979,6 +19263,9 @@ type StrictServerInterface interface {
 	// Create a cell with a generated immutable ID
 	// (POST /v1/tenants/{tenantId}/cells)
 	CreateCell(ctx context.Context, request CreateCellRequestObject) (CreateCellResponseObject, error)
+	// Read configuration by current cell name or retained alias
+	// (GET /v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration)
+	GetNamedCellConfiguration(ctx context.Context, request GetNamedCellConfigurationRequestObject) (GetNamedCellConfigurationResponseObject, error)
 	// Read one visible cell
 	// (GET /v1/tenants/{tenantId}/cells/{cellId})
 	GetCell(ctx context.Context, request GetCellRequestObject) (GetCellResponseObject, error)
@@ -19277,6 +19564,34 @@ func (sh *strictHandler) CreateCell(w http.ResponseWriter, r *http.Request, tena
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateCellResponseObject); ok {
 		if err := validResponse.VisitCreateCellResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNamedCellConfiguration operation middleware
+func (sh *strictHandler) GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellName CellName, params GetNamedCellConfigurationParams) {
+	var request GetNamedCellConfigurationRequestObject
+
+	request.TenantId = tenantId
+	request.CellName = cellName
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNamedCellConfiguration(ctx, request.(GetNamedCellConfigurationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNamedCellConfiguration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNamedCellConfigurationResponseObject); ok {
+		if err := validResponse.VisitGetNamedCellConfigurationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

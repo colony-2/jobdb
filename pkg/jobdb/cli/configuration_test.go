@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
@@ -21,6 +23,179 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"github.com/stretchr/testify/require"
 )
+
+func runListCLI(url string, args ...string) (string, string, error) {
+	cmd := NewRootCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs(append(args, "-u", url))
+	err := cmd.Execute()
+	return stdout.String(), stderr.String(), err
+}
+
+func TestConfigurationListCLI(t *testing.T) {
+	for _, backend := range []string{"sqlite", "toy"} {
+		t.Run(backend, func(t *testing.T) {
+			projects := celltest.UnrestrictedProjects{}
+			var runtime jobdb.WorkflowRuntime = toy.New(toy.WithProjects(projects))
+			if backend == "sqlite" {
+				sqliteRuntime, err := sqlite.NewFromConfig(t.Context(), sqlite.Config{Projects: projects, DBPath: filepath.Join(t.TempDir(), "jobs.db")})
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, sqliteRuntime.Close(context.Background())) })
+				runtime = sqliteRuntime
+			}
+			const tenant = "demo"
+			policy := func(id string, _ jobdb.TenantConfigurationAction) bool { return id == tenant }
+			ctx := jobdb.WithTenantConfigurationPolicy(celltest.Context(t.Context()), policy)
+			cells := runtime.(jobdb.CellRuntime)
+			cell, err := cells.CreateCell(ctx, jobdb.CreateCellRequest{TenantID: tenant, Name: "build", Repo: "example.test/build"})
+			require.NoError(t, err)
+			_, err = cells.CreateCell(ctx, jobdb.CreateCellRequest{TenantID: tenant, Name: "empty", Repo: "example.test/empty"})
+			require.NoError(t, err)
+			admin := runtime.(jobdb.ConfigurationAdmin)
+			for name, value := range map[string]string{"flag": "true", "mode": `"fast"`, "limits": `{"cpu":2,"mem":4}`, "big": "9007199254740993123456789", "space": `" a  b\n"`, "array": `["red",2]`} {
+				_, err = admin.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: name, Value: json.RawMessage(value)})
+				require.NoError(t, err)
+			}
+			local := runtime.(jobdb.CellConfigurationAdmin)
+			key := jobdb.CellKey{TenantID: tenant, CellID: cell.ID}
+			snapshot, err := local.GetCellConfiguration(ctx, key)
+			require.NoError(t, err)
+			revision := snapshot.Revision
+			for name, value := range map[string]string{"flag": "false", "mode": "null", "limits": `{"cpu":1}`, "cell": `"yes"`} {
+				revision, err = local.SetCellConfigurationValue(ctx, jobdb.SetCellConfigurationValueRequest{CellKey: key, Name: name, Value: json.RawMessage(value), ExpectedRevision: revision})
+				require.NoError(t, err)
+			}
+			core := remote.NewServer(runtime)
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer config-list-test" || !strings.HasPrefix(r.URL.Path, "/v1/projects/") {
+					w.WriteHeader(400)
+					return
+				}
+				core.ServeHTTP(w, r.WithContext(jobdb.WithTenantConfigurationPolicy(r.Context(), policy)))
+			}))
+			defer server.Close()
+			t.Setenv("JOBDB_BEARER_TOKEN", "config-list-test")
+			check := func(want string, args ...string) {
+				t.Helper()
+				before := requests.Load()
+				stdout, stderr, err := runListCLI(server.URL, append([]string{"config", "list"}, args...)...)
+				require.NoError(t, err, stderr)
+				require.Empty(t, stderr)
+				require.Equal(t, want+"\n", stdout)
+				require.Equal(t, before+1, requests.Load())
+			}
+			tenantJSON := `{"array":["red",2],"big":9007199254740993123456789,"flag":true,"limits":{"cpu":2,"mem":4},"mode":"fast","space":" a  b\n"}`
+			check(tenantJSON, "--project", tenant)
+			check(`{"array":["red",2],"big":9007199254740993123456789,"cell":"yes","flag":false,"limits":{"cpu":1},"mode":null,"space":" a  b\n"}`, "--project", tenant, "--cell", "build")
+			check(`{"cell":"yes","flag":false,"limits":{"cpu":1},"mode":null}`, "-t", tenant, "--cell", "build", "--cell-only")
+			check(tenantJSON, "--project", tenant, "--cell", "empty")
+			check(`{}`, "--project", tenant, "--cell", "empty", "--cell-only")
+			check(`{}`, "--project", "no-settings")
+			_, err = admin.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: "flag", Value: json.RawMessage(`"current"`)})
+			require.NoError(t, err)
+			_, err = local.RemoveCellConfigurationValue(ctx, jobdb.RemoveCellConfigurationValueRequest{CellKey: key, Name: "flag", ExpectedRevision: revision})
+			require.NoError(t, err)
+			check(`{"array":["red",2],"big":9007199254740993123456789,"cell":"yes","flag":"current","limits":{"cpu":1},"mode":null,"space":" a  b\n"}`, "--project", tenant, "--cell", "build")
+			bundled := httptest.NewServer(bundledRuntimeHandler(defaultListenAddr, runtime))
+			defer bundled.Close()
+			for _, flags := range [][]string{nil, {"--cell-only"}} {
+				args := append([]string{"config", "list", "--project", tenant, "--cell", "build"}, flags...)
+				stdout, _, err := runListCLI(bundled.URL, args...)
+				require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
+				require.Empty(t, stdout)
+			}
+		})
+	}
+}
+
+func TestListCLIInvalidSelectors(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(500)
+	}))
+	defer server.Close()
+	for _, cmd := range []string{"config", "secrets"} {
+		cases := [][]string{
+			nil, {"--project", "one", "--tenant", "two"}, {"--tenant", "two", "--project", "one"},
+			{"--project", "\xff"}, {"--project", ""}, {"--project", "one", "extra"},
+		}
+		if cmd == "config" {
+			cases = append(cases, []string{"-t", "one", "--cell-only"}, []string{"-t", "one", "--cell="},
+				[]string{"-t", "one", "--cell", "../build"}, []string{"-t", "one", "--cell", "\xff"},
+				[]string{"-t", "one", "--scope", "cell"}, []string{"-t", "one", "--cell-id", "opaque"})
+		}
+		for _, args := range cases {
+			stdout, _, err := runListCLI(server.URL, append([]string{cmd, "list"}, args...)...)
+			require.Error(t, err, args)
+			require.Empty(t, stdout)
+		}
+	}
+	require.Zero(t, requests.Load())
+}
+
+func TestConfigurationListFailedResponses(t *testing.T) {
+	const sentinel = "never-print-config-sentinel"
+	var requests atomic.Int32
+	for _, test := range []struct {
+		name, body string
+		status     int
+		err        error
+	}{
+		{"old server", sentinel, 404, jobdb.ErrScopedConfigurationUnsupported},
+		{"missing cell", `{"code":"configuration_target_not_found","message":"` + sentinel + `"}`, 404, jobdb.ErrCellNotFound},
+		{"unsupported backend", sentinel, 501, jobdb.ErrScopedConfigurationUnsupported},
+		{"denied", sentinel, 403, jobdb.ErrConfigurationForbidden},
+		{"redirect", sentinel, 302, jobdb.ErrConfigurationFailed},
+		{"malformed", `{"revision":"cfg-test","values":{"key":"` + sentinel + `","key":true}}`, 200, jobdb.ErrConfigurationFailed},
+		{"oversized", `{"revision":"cfg-test","values":{"key":"` + sentinel + strings.Repeat("x", 1<<20) + `"}}`, 200, jobdb.ErrConfigurationFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("ETag", `"cfg-test"`)
+				w.Header().Set("Location", "/must-not-follow")
+				w.WriteHeader(test.status)
+				_, _ = fmt.Fprint(w, test.body)
+			}))
+			defer server.Close()
+			before := requests.Load()
+			stdout, stderr, err := runListCLI(server.URL, "config", "list", "--project", "demo", "--cell", "build")
+			require.ErrorIs(t, err, test.err)
+			require.Empty(t, stdout)
+			require.NotContains(t, stderr+err.Error(), sentinel)
+			require.Equal(t, before+1, requests.Load())
+		})
+	}
+}
+
+func TestConfigurationListTimedOutResponse(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		writer.Header().Set("ETag", `"cfg-demo"`)
+		_, _ = io.WriteString(writer, `{"revision":"cfg-demo","values":{"incomplete":"private-config`)
+		writer.(http.Flusher).Flush()
+		<-request.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	cmd := NewRootCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"config", "list", "--project", "demo", "--cell", "build", "-u", server.URL})
+	err := cmd.ExecuteContext(ctx)
+	require.Error(t, err)
+	require.Empty(t, stdout.String())
+	require.NotContains(t, stderr.String()+err.Error(), "private-config")
+	require.EqualValues(t, 1, requests.Load())
+}
 
 func TestConfigurationCLI(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite"} {

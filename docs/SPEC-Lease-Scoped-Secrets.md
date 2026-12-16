@@ -452,13 +452,26 @@ body, value, key, token, or raw SQLite error text. Every response uses
 `Cache-Control: no-store`; no success or failure response echoes the value.
 Request bodies are excluded from logs and traces.
 
-There is no administrative get/list endpoint in this first version. Runners
-read through the normal lease-scoped resolution endpoint.
+`GET /dev/v1/tenants/{tenantId}/secrets/list` returns a sorted JSON array of
+case-sensitive names from the selected SQLite administration store (`[]` when
+empty). It never reads or returns values, and does not enumerate the provider
+chain. An active project is required; the check is read-only and does not seal
+the project. Missing and deleted projects return `404`; an unavailable catalog
+or unselected store returns an error, not `[]`. Oversized inventories fail
+without truncation. Responses use `Cache-Control: no-store`.
+
+The list route is disabled in the generic runtime handler. The bundled server
+enables it only when `--listen` binds a literal loopback IP. Anyone who can
+reach that listener can list names for an active project; loopback is not
+caller authentication. Do not forward or reverse-proxy this route onto public
+ingress. There is no administrative value read; runners use lease-scoped
+resolution.
 
 ### CLI
 
 Add commands under `jobdb secrets` as clients of the development administration
-API. They require a running SQLite server; they do not open
+API. They require a running server with a selected SQLite development store
+(including an explicitly selected SQLite provider on toy); they do not open
 or modify a database file directly.
 
 ```sh
@@ -468,17 +481,19 @@ jobdb secrets set github_token --tenant tenant-a \
 jobdb secrets set github_token -t tenant-a -f ./github-token.txt
 
 jobdb secrets remove github_token -t tenant-a
+jobdb secrets list --project tenant-a
 ```
 
 - `set NAME` adds or replaces a value; `add` is an alias for `set`.
 - `remove NAME` removes it, succeeding if it is already absent.
-- `--tenant` (`-t`) is required for both commands.
+- `list` prints only names and requires the trusted development listener.
+- Use the immutable ID with `--project` or its alias `--tenant` (`-t`).
 - `--url` (`-u`) defaults to `http://127.0.0.1:9047` and selects the runtime server.
 - `set` requires `--value-file PATH` (`-f PATH`); `--value-file -` or `-f -` reads
   stdin. Preserve the
   exact UTF-8 content, including newlines. Do not accept a secret value as a
   positional argument or `--value` flag, or prompt with terminal echo enabled.
-- Neither command prints the value. Success output may identify
+- None of these commands prints the value. Mutation success output may identify
   the operation, tenant, and name. Failures return a nonzero exit status and
   use sanitized errors, including when the server sends an unexpected body.
 
@@ -489,7 +504,7 @@ token nor storage configuration.
 ### OpenAPI and compatibility boundary
 
 The lease-scoped resolution endpoint belongs in the main runtime OpenAPI
-contract. The development set/remove endpoints do not.
+contract. The development set/remove/list endpoints do not.
 
 Their complete HTTP contract is in the separate
 `openapi/jobdb-dev-secrets.yaml`, with a development/prototype title, description,

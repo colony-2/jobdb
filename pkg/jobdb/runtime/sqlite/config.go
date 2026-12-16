@@ -74,14 +74,15 @@ type Runtime struct {
 
 	maxChapterApplicationPayloadBytes int64
 	*configuration.Service
-	secretProvider jobdb.SecretProvider
-	devSecrets     *sqlitesecrets.Store
-	secretLimits   jobdb.SecretLimits
-	db             *sql.DB
-	ownsDB         bool
-	chapterStore   *chapterstore.Store
-	logger         *slog.Logger
-	workerID       string
+	configurationStore *configuration.SQLStore
+	secretProvider     jobdb.SecretProvider
+	devSecrets         *sqlitesecrets.Store
+	secretLimits       jobdb.SecretLimits
+	db                 *sql.DB
+	ownsDB             bool
+	chapterStore       *chapterstore.Store
+	logger             *slog.Logger
+	workerID           string
 
 	closeOnce sync.Once
 	closeErr  error
@@ -131,6 +132,7 @@ func New(db *sql.DB, opts ...Option) (*Runtime, error) {
 		ProjectCatalog: cfg.projects, projects: cfg.projects,
 		maxChapterApplicationPayloadBytes: cfg.maxChapterApplicationPayloadBytes,
 		Service:                           &configuration.Service{Store: storeConfig, Limits: cfg.configurationLimits, Projects: cfg.projects},
+		configurationStore:                storeConfig,
 		db:                                db,
 		chapterStore:                      chapterStore,
 		logger:                            cfg.logger,
@@ -233,6 +235,7 @@ func NewFromConfig(ctx context.Context, cfg Config) (*Runtime, error) {
 		ProjectCatalog: cfg.Projects, projects: cfg.Projects,
 		maxChapterApplicationPayloadBytes: cfg.MaxChapterApplicationPayloadBytes,
 		Service:                           &configuration.Service{Store: storeConfig, Limits: cfg.ConfigurationLimits, Projects: cfg.Projects},
+		configurationStore:                storeConfig,
 		db:                                db,
 		ownsDB:                            true,
 		chapterStore:                      chapterStore,

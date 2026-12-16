@@ -23,6 +23,54 @@ func newSecretsCmd() *cobra.Command {
 	root := &cobra.Command{Use: "secrets", Short: "Manage SQLite development/prototype secrets", Args: cobra.NoArgs}
 	addProjectSelector(root, &tenant, true)
 	root.PersistentFlags().StringVarP(&baseURL, "url", "u", "http://127.0.0.1:9047", "SQLite runtime server URL")
+	root.AddCommand(&cobra.Command{
+		Use: "list", Short: "List SQLite development secret names as JSON (no values)", Args: cobra.NoArgs,
+		Long: "Print names only from the selected SQLite development store. Requires a trusted development listener; do not expose this route on public ingress.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if tenant == "" {
+				return fmt.Errorf("--project is required: %w", jobdb.ErrInvalidSecretRequest)
+			}
+			if !utf8.ValidString(tenant) {
+				return fmt.Errorf("--project must be valid UTF-8: %w", jobdb.ErrInvalidSecretRequest)
+			}
+			target, err := devSecretURL(baseURL, tenant, "list")
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if err != nil {
+				return jobdb.ErrInvalidSecretRequest
+			}
+			resp, err := devSecretHTTPClient().Do(req)
+			if err != nil {
+				return fmt.Errorf("secret list request could not complete; check --url (-u) and server availability: %w", secretsutil.SafeError(err))
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("secret listing returned HTTP %d; check the project ID, trusted listener, and SQLite administration store: %w", resp.StatusCode, secretsutil.StatusError(resp.StatusCode))
+			}
+			limit := (jobdb.SecretLimits{}).WithDefaults().MaxResponseBytes
+			raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+			if err != nil {
+				return secretsutil.SafeError(err)
+			}
+			if int64(len(raw)) > limit {
+				return jobdb.ErrSecretRequestTooLarge
+			}
+			var names []string
+			if !utf8.Valid(raw) || json.Unmarshal(raw, &names) != nil || names == nil {
+				return jobdb.ErrSecretResolutionFailed
+			}
+			for index, name := range names {
+				if name == "" || index > 0 && names[index-1] >= name {
+					return jobdb.ErrSecretResolutionFailed
+				}
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(names)
+		},
+	})
 	for _, op := range []string{"set", "remove"} {
 		var valueFile string
 		cmd := &cobra.Command{Use: op + " NAME", Short: op + " a project secret (SQLite development only)", Args: cobra.ExactArgs(1)}
@@ -71,11 +119,10 @@ func newSecretsCmd() *cobra.Command {
 			if int64(len(raw)) > (jobdb.SecretLimits{}).WithDefaults().MaxResponseBytes {
 				return jobdb.ErrSecretRequestTooLarge
 			}
-			base, err := url.Parse(baseURL)
-			if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-				return fmt.Errorf("invalid server URL")
+			target, err := devSecretURL(baseURL, tenant, op)
+			if err != nil {
+				return err
 			}
-			target := strings.TrimRight(base.String(), "/") + "/dev/v1/tenants/" + url.PathEscape(tenant) + "/secrets/" + op
 			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
@@ -83,8 +130,7 @@ func newSecretsCmd() *cobra.Command {
 				return jobdb.ErrInvalidSecretRequest
 			}
 			req.Header.Set("Content-Type", "application/json")
-			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			resp, err := client.Do(req)
+			resp, err := devSecretHTTPClient().Do(req)
 			if err != nil {
 				return fmt.Errorf("secret administration request could not complete; check --url (-u) and server availability: %w", secretsutil.SafeError(err))
 			}
@@ -98,4 +144,16 @@ func newSecretsCmd() *cobra.Command {
 		root.AddCommand(cmd)
 	}
 	return root
+}
+
+func devSecretURL(baseURL, tenant, op string) (string, error) {
+	base, err := url.Parse(baseURL)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return "", fmt.Errorf("invalid server URL")
+	}
+	return strings.TrimRight(base.String(), "/") + "/dev/v1/tenants/" + url.PathEscape(tenant) + "/secrets/" + op, nil
+}
+
+func devSecretHTTPClient() *http.Client {
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

@@ -5,6 +5,7 @@ package sqlitesecrets
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -83,6 +84,45 @@ func Open(ctx context.Context, path string, limits jobdb.SecretLimits) (*Store, 
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// ListNames returns a sorted inventory for one tenant without loading values.
+func (store *Store) ListNames(ctx context.Context, tenant string) ([]string, error) {
+	if tenant == "" || !utf8.ValidString(tenant) {
+		return nil, jobdb.ErrInvalidSecretRequest
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT name FROM secrets WHERE tenant_id = ? ORDER BY name`, tenant)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	defer rows.Close()
+	names := make([]string, 0)
+	size := int64(2)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, storeError(err)
+		}
+		if name == "" || !utf8.ValidString(name) {
+			return nil, jobdb.ErrSecretResolutionFailed
+		}
+		if int64(len(name)) > store.maxResponseBytes-size {
+			return nil, jobdb.ErrSecretRequestTooLarge
+		}
+		encoded, _ := json.Marshal(name)
+		if len(names) != 0 {
+			size++
+		}
+		size += int64(len(encoded))
+		if size > store.maxResponseBytes {
+			return nil, jobdb.ErrSecretRequestTooLarge
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, storeError(err)
+	}
+	return names, nil
+}
 
 func (s *Store) Set(ctx context.Context, tenant, name, value string) error {
 	if tenant == "" || name == "" || !utf8.ValidString(tenant) || !utf8.ValidString(name) || !utf8.ValidString(value) {

@@ -243,6 +243,11 @@ const (
 	Timeout TaskOutcomeTimeoutKind = "timeout"
 )
 
+// Defines values for NamedConfigurationView.
+const (
+	NamedConfigurationViewLocal NamedConfigurationView = "local"
+)
+
 // Defines values for StateFilter.
 const (
 	StateFilterACTIVE  StateFilter = "ACTIVE"
@@ -255,6 +260,11 @@ const (
 	ACTIVE  ProjectlistCellsParamsState = "ACTIVE"
 	ALL     ProjectlistCellsParamsState = "ALL"
 	RETIRED ProjectlistCellsParamsState = "RETIRED"
+)
+
+// Defines values for ProjectgetNamedCellConfigurationParamsView.
+const (
+	ProjectgetNamedCellConfigurationParamsViewLocal ProjectgetNamedCellConfigurationParamsView = "local"
 )
 
 // AddChapterRequest defines model for AddChapterRequest.
@@ -1640,6 +1650,9 @@ type LeaseTokenHeader = string
 // NameFilter Tenant-unique case-sensitive name. Current names and permanent former-name aliases share uniqueness, including retired cells. root is an ordinary name with no special privileges.
 type NameFilter = CellName
 
+// NamedConfigurationView defines model for NamedConfigurationView.
+type NamedConfigurationView string
+
 // Ordinal defines model for Ordinal.
 type Ordinal = int64
 
@@ -1678,6 +1691,12 @@ type Forbidden = ErrorResponse
 
 // InternalError defines model for InternalError.
 type InternalError = ErrorResponse
+
+// NamedConfigurationError defines model for NamedConfigurationError.
+type NamedConfigurationError = ErrorResponse
+
+// NamedConfigurationSnapshot defines model for NamedConfigurationSnapshot.
+type NamedConfigurationSnapshot = ConfigurationSnapshot
 
 // NotFound defines model for NotFound.
 type NotFound = ErrorResponse
@@ -1732,6 +1751,15 @@ type ProjectlistCellsParams struct {
 
 // ProjectlistCellsParamsState defines parameters for ProjectlistCells.
 type ProjectlistCellsParamsState string
+
+// ProjectgetNamedCellConfigurationParams defines parameters for ProjectgetNamedCellConfiguration.
+type ProjectgetNamedCellConfigurationParams struct {
+	// View Omit for the effective view; set to local for explicit cell values only.
+	View *ProjectgetNamedCellConfigurationParamsView `form:"view,omitempty" json:"view,omitempty"`
+}
+
+// ProjectgetNamedCellConfigurationParamsView defines parameters for ProjectgetNamedCellConfiguration.
+type ProjectgetNamedCellConfigurationParamsView string
 
 // ProjectupdateCellParams defines parameters for ProjectupdateCell.
 type ProjectupdateCellParams struct {
@@ -2694,6 +2722,9 @@ type ClientInterface interface {
 
 	ProjectcreateCell(ctx context.Context, projectId ProjectId, body ProjectcreateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ProjectgetNamedCellConfiguration request
+	ProjectgetNamedCellConfiguration(ctx context.Context, projectId ProjectId, cellName CellName, params *ProjectgetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ProjectgetCell request
 	ProjectgetCell(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3015,6 +3046,18 @@ func (c *Client) ProjectcreateCellWithBody(ctx context.Context, projectId Projec
 
 func (c *Client) ProjectcreateCell(ctx context.Context, projectId ProjectId, body ProjectcreateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewProjectcreateCellRequest(c.Server, projectId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ProjectgetNamedCellConfiguration(ctx context.Context, projectId ProjectId, cellName CellName, params *ProjectgetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProjectgetNamedCellConfigurationRequest(c.Server, projectId, cellName, params)
 	if err != nil {
 		return nil, err
 	}
@@ -4454,6 +4497,69 @@ func NewProjectcreateCellRequestWithBody(server string, projectId ProjectId, con
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewProjectgetNamedCellConfigurationRequest generates requests for ProjectgetNamedCellConfiguration
+func NewProjectgetNamedCellConfigurationRequest(server string, projectId ProjectId, cellName CellName, params *ProjectgetNamedCellConfigurationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "projectId", runtime.ParamLocationPath, projectId)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "cellName", runtime.ParamLocationPath, cellName)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/projects/%s/cells/by-name/%s/configuration", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.View != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "view", runtime.ParamLocationQuery, *params.View); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -7765,6 +7871,9 @@ type ClientWithResponsesInterface interface {
 
 	ProjectcreateCellWithResponse(ctx context.Context, projectId ProjectId, body ProjectcreateCellJSONRequestBody, reqEditors ...RequestEditorFn) (*ProjectcreateCellHTTPResponse, error)
 
+	// ProjectgetNamedCellConfigurationWithResponse request
+	ProjectgetNamedCellConfigurationWithResponse(ctx context.Context, projectId ProjectId, cellName CellName, params *ProjectgetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*ProjectgetNamedCellConfigurationHTTPResponse, error)
+
 	// ProjectgetCellWithResponse request
 	ProjectgetCellWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*ProjectgetCellHTTPResponse, error)
 
@@ -8147,6 +8256,29 @@ func (r ProjectcreateCellHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ProjectcreateCellHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ProjectgetNamedCellConfigurationHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *NamedConfigurationSnapshot
+	JSONDefault  *NamedConfigurationError
+}
+
+// Status returns HTTPResponse.Status
+func (r ProjectgetNamedCellConfigurationHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ProjectgetNamedCellConfigurationHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -9510,6 +9642,15 @@ func (c *ClientWithResponses) ProjectcreateCellWithResponse(ctx context.Context,
 	return ParseProjectcreateCellHTTPResponse(rsp)
 }
 
+// ProjectgetNamedCellConfigurationWithResponse request returning *ProjectgetNamedCellConfigurationHTTPResponse
+func (c *ClientWithResponses) ProjectgetNamedCellConfigurationWithResponse(ctx context.Context, projectId ProjectId, cellName CellName, params *ProjectgetNamedCellConfigurationParams, reqEditors ...RequestEditorFn) (*ProjectgetNamedCellConfigurationHTTPResponse, error) {
+	rsp, err := c.ProjectgetNamedCellConfiguration(ctx, projectId, cellName, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProjectgetNamedCellConfigurationHTTPResponse(rsp)
+}
+
 // ProjectgetCellWithResponse request returning *ProjectgetCellHTTPResponse
 func (c *ClientWithResponses) ProjectgetCellWithResponse(ctx context.Context, projectId ProjectId, cellId CellId, reqEditors ...RequestEditorFn) (*ProjectgetCellHTTPResponse, error) {
 	rsp, err := c.ProjectgetCell(ctx, projectId, cellId, reqEditors...)
@@ -10581,6 +10722,39 @@ func ParseProjectcreateCellHTTPResponse(rsp *http.Response) (*ProjectcreateCellH
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseProjectgetNamedCellConfigurationHTTPResponse parses an HTTP response from a ProjectgetNamedCellConfigurationWithResponse call
+func ParseProjectgetNamedCellConfigurationHTTPResponse(rsp *http.Response) (*ProjectgetNamedCellConfigurationHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ProjectgetNamedCellConfigurationHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NamedConfigurationSnapshot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest NamedConfigurationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
 
 	}
 

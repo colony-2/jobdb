@@ -34,6 +34,29 @@ strong `If-Match` made from the current local snapshot ETag on each write. A
 missing condition returns 428 and a stale condition returns 412. To store JSON
 null, send an explicit `"value": null`; omission is rejected.
 
+### Listing with the CLI
+
+```sh
+jobdb config list --project demo
+jobdb config list --project demo --cell build
+jobdb config list --project demo --cell build --cell-only
+```
+
+Use the immutable project ID (`--tenant/-t` is an alias). These commands print
+a JSON object of keys and typed values to stdout, not a revision or ETag. The
+first lists tenant defaults, the second returns the effective configuration,
+and the third lists only explicit cell values. An empty view prints `{}`.
+`--cell-only` requires `--cell`. Keep credentials in secrets, not configuration.
+
+Named reads resolve case-sensitive names and retained aliases in the selected
+project, including retired cells. The CLI makes one read of
+`/v1/projects/{projectId}/cells/by-name/{cellName}/configuration` (add
+`?view=local` for explicit settings); the equivalent `/v1/tenants` route is also
+available. SQLite and toy capture one backend read view and use the owning
+lease's merge rule, not its credentials. A missing cell, denied request, or
+unsupported server yields an error and no output, with no fallback or partial
+values. Tenant listing uses the deployment's existing tenant read controls.
+
 ### Deployment authorization
 
 Trusted deployment middleware, or trusted direct embedding code, installs
@@ -43,8 +66,10 @@ cell snapshot read, set to cell set, and remove to cell remove within that same
 tenant. Set and remove still pass project write admission. `cells.update`,
 project catalog administration, a bearer token by itself, lease claims, a type
 string, and request fields do not confer these actions. There is no standalone
-cell-config grant or tenant-admin role. The shipped server installs no policy
-binding; without verified deployment policy, cell administration is denied.
+cell-config grant or tenant-admin role. Both named views use the same verified
+tenant configuration read policy as the local read by ID and do not require
+`cells.list`. The shipped server installs no policy binding; without verified
+deployment policy, named reads and cell administration are denied.
 
 ## Wiring an external runtime adapter
 

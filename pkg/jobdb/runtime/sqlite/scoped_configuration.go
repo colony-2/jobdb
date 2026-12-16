@@ -47,6 +47,13 @@ func readConfigurationRow(row *sql.Row) (jobdb.ConfigurationSnapshot, error) {
 	if err := row.Scan(&raw); err != nil {
 		return jobdb.ConfigurationSnapshot{}, err
 	}
+	return decodeConfigurationRow(raw, len(raw))
+}
+
+func decodeConfigurationRow(raw []byte, limit int) (jobdb.ConfigurationSnapshot, error) {
+	if len(raw) > limit {
+		return jobdb.ConfigurationSnapshot{}, jobdb.ErrConfigurationReadTooLarge
+	}
 	var snapshot jobdb.ConfigurationSnapshot
 	if err := configuration.ReadJSON(bytes.NewReader(raw), len(raw), &snapshot); err != nil || snapshot.Values == nil || !configuration.ValidateRevision(snapshot.Revision) {
 		return jobdb.ConfigurationSnapshot{}, jobdb.ErrConfigurationFailed
@@ -68,6 +75,63 @@ func readCellConfiguration(ctx context.Context, query configurationQueryer, key 
 
 func (r *Runtime) GetCellConfiguration(ctx context.Context, key jobdb.CellKey) (jobdb.ConfigurationSnapshot, error) {
 	return r.cellConfiguration(ctx, key, jobdb.TenantConfigurationRead, configstate.CellChange{})
+}
+
+// GetNamedCellConfiguration reads the local or effective view by retained name.
+func (r *Runtime) GetNamedCellConfiguration(ctx context.Context, tenant, name string, localOnly bool) (jobdb.ConfigurationSnapshot, error) {
+	limits := r.ConfigurationLimits()
+	ctx, cancel := context.WithTimeout(ctxOrBackground(ctx), limits.ReadTimeout)
+	defer cancel()
+	if err := configstate.AuthorizeNamedCellRead(ctx, tenant, name, r); err != nil {
+		return jobdb.ConfigurationSnapshot{}, err
+	}
+	if !localOnly && (r.configurationStore == nil || r.Store != r.configurationStore) {
+		return jobdb.ConfigurationSnapshot{}, jobdb.ErrScopedConfigurationUnsupported
+	}
+
+	const lookup = ` FROM jobdb_cell_names AS n
+	 JOIN jobdb_cells AS c ON c.tenant_id=n.tenant_id AND c.cell_id=n.cell_id
+	 LEFT JOIN jobdb_cell_configuration AS local ON local.tenant_id=c.tenant_id AND local.cell_id=c.cell_id`
+	const filter = ` WHERE n.tenant_id=? AND n.name=?`
+	var cellID string
+	var cellRaw, tenantRaw sql.Null[[]byte]
+	var err error
+	bound := int64(limits.MaxSnapshotBytes) + 1
+	if localOnly {
+		err = r.db.QueryRowContext(ctx, `SELECT c.cell_id, substr(local.snapshot, 1, ?)`+lookup+filter,
+			bound, tenant, name).Scan(&cellID, &cellRaw)
+	} else {
+		err = r.db.QueryRowContext(ctx, `SELECT c.cell_id, substr(local.snapshot, 1, ?), substr(defaults.snapshot, 1, ?)`+lookup+
+			` LEFT JOIN jobdb_configuration AS defaults ON defaults.tenant_id=c.tenant_id`+filter,
+			bound, bound, tenant, name).Scan(&cellID, &cellRaw, &tenantRaw)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return jobdb.ConfigurationSnapshot{}, jobdb.ErrCellNotFound
+	}
+	if err != nil {
+		return jobdb.ConfigurationSnapshot{}, configuration.SafeError(err)
+	}
+	local := configstate.Empty("cell", tenant, cellID)
+	if cellRaw.Valid {
+		local, err = decodeConfigurationRow(cellRaw.V, limits.MaxSnapshotBytes)
+		if err != nil {
+			return jobdb.ConfigurationSnapshot{}, err
+		}
+	}
+	if localOnly {
+		return local, configuration.ValidateSnapshot(local, limits)
+	}
+	defaults := configuration.Empty()
+	if tenantRaw.Valid {
+		defaults, err = decodeConfigurationRow(tenantRaw.V, limits.MaxSnapshotBytes)
+		if err != nil {
+			return jobdb.ConfigurationSnapshot{}, err
+		}
+	}
+	if err := configuration.ValidateSnapshot(defaults, limits); err != nil {
+		return jobdb.ConfigurationSnapshot{}, err
+	}
+	return configstate.Effective(defaults, local, limits)
 }
 
 func (r *Runtime) SetCellConfigurationValue(ctx context.Context, req jobdb.SetCellConfigurationValueRequest) (string, error) {

@@ -414,6 +414,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration:
+    get:
+      tags: [configuration]
+      operationId: getNamedCellConfiguration
+      summary: Read configuration by current cell name or retained alias
+      description: Requires deployment-verified tenant configuration read for this tenant. Returns the effective snapshot by default, or just explicit cell values with view=local. Retired cells are readable. Lease credentials are not accepted.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/CellName'
+        - $ref: '#/components/parameters/NamedConfigurationView'
+      responses:
+        '200':
+          $ref: '#/components/responses/NamedConfigurationSnapshot'
+        default:
+          $ref: '#/components/responses/NamedConfigurationError'
   /v1/tenants/{tenantId}/cells/{cellId}/configuration:
     get:
       tags: [configuration]
@@ -2405,6 +2420,21 @@ paths:
           $ref: '#/components/responses/InternalError'
         '501':
           $ref: '#/components/responses/CellRestoreUnsupported'
+  /v1/projects/{projectId}/cells/by-name/{cellName}/configuration:
+    get:
+      tags: [projects]
+      operationId: ProjectgetNamedCellConfiguration
+      summary: Read configuration by current cell name or retained alias
+      description: Requires deployment-verified tenant configuration read for this project. Returns the effective snapshot by default, or just explicit cell values with view=local. Retired cells are readable. Lease credentials are not accepted.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/CellName'
+        - $ref: '#/components/parameters/NamedConfigurationView'
+      responses:
+        '200':
+          $ref: '#/components/responses/NamedConfigurationSnapshot'
+        default:
+          $ref: '#/components/responses/NamedConfigurationError'
   /v1/projects/{projectId}/cells/{cellId}/configuration:
     get:
       tags: [projects]
@@ -4491,6 +4521,17 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/CellId'
+    CellName:
+      name: cellName
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/CellName'
+    NamedConfigurationView:
+      name: view
+      in: query
+      schema: {type: string, enum: [local]}
+      description: Omit for the effective view; set to local for explicit cell values only.
     PageSize:
       name: pageSize
       in: query
@@ -7422,6 +7463,19 @@ components:
         type: string
       example: '"r1"'
   responses:
+    NamedConfigurationSnapshot:
+      description: Named configuration snapshot
+      headers:
+        ETag: {required: true, schema: {type: string}}
+        Cache-Control: {schema: {type: string, const: no-store}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ConfigurationSnapshot'}
+    NamedConfigurationError:
+      description: Invalid, denied, missing, unavailable or unsupported
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
     CellResult:
       description: Cell record and ETag. Matching create-request replay returns the original snapshot only while the cell remains active; use GET for current state.
       headers:

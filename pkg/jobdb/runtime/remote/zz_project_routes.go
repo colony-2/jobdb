@@ -5,6 +5,7 @@ var projectWireRoutes = []projectWireRoute{
 	{method: "POST", path: "/v1/jobs/poll", request: "PollWorkRequest", responses: map[int]string{200: "pollWork200Response"}},
 	{method: "GET", path: "/v1/tenants/{tenantId}/cells", request: "", responses: map[int]string{200: "ListCellsResponse"}},
 	{method: "POST", path: "/v1/tenants/{tenantId}/cells", request: "", responses: map[int]string{201: "Cell"}},
+	{method: "GET", path: "/v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration", request: "", responses: map[int]string{}},
 	{method: "GET", path: "/v1/tenants/{tenantId}/cells/{cellId}", request: "", responses: map[int]string{200: "Cell"}},
 	{method: "PATCH", path: "/v1/tenants/{tenantId}/cells/{cellId}", request: "", responses: map[int]string{200: "Cell"}},
 	{method: "GET", path: "/v1/tenants/{tenantId}/cells/{cellId}/configuration", request: "", responses: map[int]string{}},

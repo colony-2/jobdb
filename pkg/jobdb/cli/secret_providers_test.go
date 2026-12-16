@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 
 	secretplugin "github.com/colony-2/jobdb/pkg/jobdb/secrets/plugin"
+	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,7 +110,7 @@ func TestCLIComposesSQLiteAndPluginAndKeepsLocalAdministration(t *testing.T) {
 			logs := captureProviderLogs(t)
 			t.Setenv("JOBDB_TEST_PROVIDER_OUTPUT", "normal")
 			dir := t.TempDir()
-			cfg := providerFile{Version: 1, DevelopmentAdminProvider: "local", Providers: []providerEntry{{ID: "local", Type: "sqlite", Path: "local.db"}, cliPlugin(t)}}
+			cfg := providerFile{Version: 1, DevelopmentAdminProvider: "local", Providers: []providerEntry{{ID: "local", Type: "sqlite", Path: "local.db"}, cliPlugin(t), {ID: "unselected", Type: "sqlite", Path: "unselected.db"}}}
 			path := writeProviderFile(t, dir, cfg)
 			original := serveHTTPFunc
 			defer func() { serveHTTPFunc = original }()
@@ -123,6 +125,15 @@ func TestCLIComposesSQLiteAndPluginAndKeepsLocalAdministration(t *testing.T) {
 					require.Equal(t, 204, resp.StatusCode)
 				}
 				admin("set", `{"name":"token","value":"local"}`)
+				unselected, err := sqlitesecrets.Open(ctx, filepath.Join(dir, "unselected.db"), jobdb.SecretLimits{})
+				require.NoError(t, err)
+				require.NoError(t, unselected.Set(ctx, scope, "must-not-list", "unselected-value"))
+				require.NoError(t, unselected.Close())
+				stdout, stderr, err := runListCLI(s.URL, "secrets", "list", "--project", scope)
+				require.NoError(t, err)
+				require.Empty(t, stderr)
+				require.Equal(t, "[\"token\"]\n", stdout)
+				require.NotContains(t, logs.String(), "provider stdout during resolution")
 				runtime, err := remote.New(s.URL, s.Client())
 				require.NoError(t, err)
 				job, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: scope, JobType: "test", Data: jobdb.NewTaskDataOrPanic(1)}})
@@ -163,7 +174,7 @@ func TestCLIComposesSQLiteAndPluginAndKeepsLocalAdministration(t *testing.T) {
 			output := logs.String()
 			require.Contains(t, output, "provider=local type=sqlite priority=1 development_admin=true")
 			require.Contains(t, output, "provider=external type=plugin priority=2 development_admin=false")
-			require.Contains(t, output, "count=2 development_admin_provider=local")
+			require.Contains(t, output, "count=3 development_admin_provider=local")
 			require.Contains(t, output, "provider startup diagnostic")
 			require.Contains(t, output, "stream=stdout")
 			require.Contains(t, output, "stream=stderr")
@@ -229,10 +240,17 @@ func TestConfiguredCollectionDoesNotExposeImplicitAdmin(t *testing.T) {
 			runtime = r
 			want = 503
 		}
-		s := httptest.NewServer(celltest.Handler(remote.NewServer(c.wrap(runtime))))
+		s := httptest.NewServer(bundledRuntimeHandler(defaultListenAddr, c.wrap(runtime)))
 		resp, err := s.Client().Post(s.URL+"/dev/v1/tenants/tenant/secrets/set", "application/json", bytes.NewBufferString(`{"name":"token","value":"value"}`))
 		require.NoError(t, err)
 		require.Equal(t, want, resp.StatusCode)
+		resp.Body.Close()
+		resp, err = s.Client().Get(s.URL + "/dev/v1/tenants/tenant/secrets/list")
+		require.NoError(t, err)
+		require.Equal(t, 503, resp.StatusCode)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Contains(t, string(body), "dev_secrets_not_configured")
 		resp.Body.Close()
 		s.Close()
 	}

@@ -64,6 +64,16 @@ func NewServer(runtime jobdb.WorkflowRuntime) http.Handler {
 	return handler
 }
 
+// NewDevelopmentServer enables SQLite secret-name listing. Serve this handler
+// only on a trusted development listener; it does not authenticate list callers.
+func NewDevelopmentServer(runtime jobdb.WorkflowRuntime) http.Handler {
+	handler, err := newRuntimeServerWithDevSecretListing(runtime, newLeaseTokenSigner(), true)
+	if err != nil {
+		panic(err)
+	}
+	return handler
+}
+
 // NewServerWithOptions builds a JobDB runtime HTTP handler with explicit
 // server configuration.
 func NewServerWithOptions(runtime jobdb.WorkflowRuntime, opts ServerOptions) (http.Handler, error) {
@@ -101,6 +111,10 @@ func newServer(runtime jobdb.WorkflowRuntime, tokens *leaseTokenSigner) (http.Ha
 }
 
 func newRuntimeServer(runtime jobdb.ConsumerRuntime, tokens *leaseTokenSigner) (http.Handler, error) {
+	return newRuntimeServerWithDevSecretListing(runtime, tokens, false)
+}
+
+func newRuntimeServerWithDevSecretListing(runtime jobdb.ConsumerRuntime, tokens *leaseTokenSigner, listDevSecrets bool) (http.Handler, error) {
 	if runtime == nil {
 		return nil, errors.New("runtime is required")
 	}
@@ -212,7 +226,7 @@ func newRuntimeServer(runtime jobdb.ConsumerRuntime, tokens *leaseTokenSigner) (
 	middlewares := []runtimeapi.StrictMiddlewareFunc{strictRequestFields}
 	strict := runtimeapi.NewConsumerStrictHandlerWithOptions(server, middlewares, strictOptions)
 	handler := runtimeapi.ConsumerHandlerFromMux(strict, router)
-	devHandler := server.devSecretHandler()
+	devHandler := server.devSecretHandler(listDevSecrets)
 	return projectCatalogHandler(runtime, projectResourceHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := r.Context().Value(projectRequestKey{}).(string); ok {
 			// Preserve the original protected handler's denial before revealing

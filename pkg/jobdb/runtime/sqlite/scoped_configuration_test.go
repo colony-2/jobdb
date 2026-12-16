@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,42 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNamedCellConfigurationSQLiteSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	runtime := openScopedConfiguration(t, path)
+	defer runtime.Close(context.Background())
+	ctx := jobdb.WithTenantConfigurationPolicy(celltest.Context(t.Context()), func(string, jobdb.TenantConfigurationAction) bool { return true })
+	cell := sqliteScopedCell(t, runtime, ctx)
+	writer, err := sql.Open(sqliteDriverName, path)
+	require.NoError(t, err)
+	defer writer.Close()
+	encode := func(revision, key, value string) []byte {
+		encoded, err := json.Marshal(jobdb.ConfigurationSnapshot{Revision: revision, Values: map[string]json.RawMessage{key: json.RawMessage(value)}})
+		require.NoError(t, err)
+		return encoded
+	}
+	check := func(value string) {
+		result, err := runtime.GetNamedCellConfiguration(ctx, "tenant", cell.Name, false)
+		require.NoError(t, err)
+		require.Equal(t, map[string]json.RawMessage{"tenant": json.RawMessage(value), "cell": json.RawMessage(value)}, result.Values)
+	}
+	_, err = writer.ExecContext(ctx, `INSERT INTO jobdb_configuration VALUES(?,?)`, "tenant", encode("cfg-tenant-before", "tenant", "1"))
+	require.NoError(t, err)
+	_, err = writer.ExecContext(ctx, `INSERT INTO jobdb_cell_configuration VALUES(?,?,?)`, "tenant", cell.ID, encode("cfg-cell-before", "cell", "1"))
+	require.NoError(t, err)
+	transaction, err := writer.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer transaction.Rollback()
+	_, err = transaction.ExecContext(ctx, `UPDATE jobdb_configuration SET snapshot=? WHERE tenant_id=?`, encode("cfg-tenant-after", "tenant", "2"), "tenant")
+	require.NoError(t, err)
+	check("1")
+	_, err = transaction.ExecContext(ctx, `UPDATE jobdb_cell_configuration SET snapshot=? WHERE tenant_id=? AND cell_id=?`, encode("cfg-cell-after", "cell", "2"), "tenant", cell.ID)
+	require.NoError(t, err)
+	check("1")
+	require.NoError(t, transaction.Commit())
+	check("2")
+}
 
 func openScopedConfiguration(t *testing.T, path string) *Runtime {
 	t.Helper()

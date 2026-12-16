@@ -25,6 +25,53 @@ func (r *Runtime) GetCellConfiguration(ctx context.Context, key jobdb.CellKey) (
 	return r.cellConfiguration(ctx, key, jobdb.TenantConfigurationRead, configstate.CellChange{})
 }
 
+// GetNamedCellConfiguration reads the local or effective view by retained name.
+func (r *Runtime) GetNamedCellConfiguration(ctx context.Context, tenant, name string, localOnly bool) (jobdb.ConfigurationSnapshot, error) {
+	limits := r.ConfigurationLimits()
+	ctx, cancel := configurationContext(ctx, limits.ReadTimeout)
+	defer cancel()
+	if err := configstate.AuthorizeNamedCellRead(ctx, tenant, name, r); err != nil {
+		return jobdb.ConfigurationSnapshot{}, err
+	}
+	local, defaults, err := r.captureNamedCellConfiguration(ctx, tenant, name, localOnly)
+	if err != nil {
+		return jobdb.ConfigurationSnapshot{}, configuration.SafeError(err)
+	}
+	if localOnly {
+		return local, configuration.ValidateSnapshot(local, limits)
+	}
+	if err := configuration.ValidateSnapshot(defaults, limits); err != nil {
+		return jobdb.ConfigurationSnapshot{}, err
+	}
+	return configstate.Effective(defaults, local, limits)
+}
+
+func (r *Runtime) captureNamedCellConfiguration(ctx context.Context, tenant, name string, localOnly bool) (local, defaults jobdb.ConfigurationSnapshot, err error) {
+	r.engine.mu.Lock()
+	defer r.engine.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	cells := r.engine.cells[tenant]
+	if cells == nil {
+		return local, defaults, jobdb.ErrCellNotFound
+	}
+	cell, ok := cells.ByName(name)
+	if !ok {
+		return local, defaults, jobdb.ErrCellNotFound
+	}
+	local = configuration.Clone(r.engine.readCellConfigurationLocked(jobdb.CellKey{TenantID: tenant, CellID: cell.ID}))
+	if localOnly {
+		return local, defaults, nil
+	}
+	store, ok := r.Store.(*configuration.MemoryStore)
+	if !ok || store == nil {
+		return local, defaults, jobdb.ErrScopedConfigurationUnsupported
+	}
+	defaults, err = store.Read(ctx, tenant)
+	return
+}
+
 func (r *Runtime) SetCellConfigurationValue(ctx context.Context, req jobdb.SetCellConfigurationValueRequest) (string, error) {
 	snapshot, err := r.cellConfiguration(ctx, req.CellKey, jobdb.TenantConfigurationSet, configstate.CellChange{Name: req.Name, Value: req.Value, ExpectedRevision: req.ExpectedRevision})
 	return snapshot.Revision, err

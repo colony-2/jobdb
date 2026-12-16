@@ -87,8 +87,15 @@ type devSecretAdmin interface {
 	RemoveDevSecret(context.Context, string, string) error
 }
 
-func (s *proxyServer) devSecretHandler() http.Handler {
+type devSecretNameLister interface {
+	ListDevSecretNames(context.Context, string) ([]string, error)
+}
+
+func (s *proxyServer) devSecretHandler(listDevSecrets bool) http.Handler {
 	mux := http.NewServeMux()
+	if listDevSecrets {
+		mux.HandleFunc("GET /dev/v1/tenants/{tenantId}/secrets/list", s.listDevSecretNames)
+	}
 	admin, ok := s.runtime.(devSecretAdmin)
 	if !ok {
 		return mux
@@ -144,6 +151,49 @@ func (s *proxyServer) devSecretHandler() http.Handler {
 		})
 	}
 	return mux
+}
+
+func (s *proxyServer) listDevSecretNames(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	tenant := r.PathValue("tenantId")
+	if tenant == "" || !utf8.ValidString(tenant) || r.URL.RawQuery != "" {
+		secretsutil.WriteError(w, jobdb.ErrInvalidSecretRequest)
+		return
+	}
+	lister, ok := s.runtime.(devSecretNameLister)
+	if !ok {
+		secretsutil.WriteError(w, jobdb.ErrDevSecretsNotConfigured)
+		return
+	}
+	limits := s.secretLimits()
+	ctx, cancel := context.WithTimeout(r.Context(), limits.LookupTimeout)
+	defer cancel()
+	names, err := lister.ListDevSecretNames(ctx, tenant)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		if isProjectError(err) {
+			projectError(w, err)
+		} else {
+			secretsutil.WriteError(w, err)
+		}
+		return
+	}
+	if names == nil {
+		names = []string{}
+	}
+	raw, err := json.Marshal(names)
+	if err != nil || int64(len(raw)) > limits.MaxResponseBytes {
+		secretsutil.WriteError(w, jobdb.ErrSecretRequestTooLarge)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
 }
 
 // ResolveSecrets calls the lease-scoped API without exposing raw transport errors

@@ -19,6 +19,8 @@ type ConsumerServerInterface interface {
 
 	CreateCell(w http.ResponseWriter, r *http.Request, tenantId TenantId)
 
+	GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellName CellName, params GetNamedCellConfigurationParams)
+
 	GetCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId)
 
 	UpdateCell(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellId CellId, params UpdateCellParams)
@@ -245,6 +247,51 @@ func (siw *ConsumerServerInterfaceWrapper) CreateCell(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateCell(w, r, tenantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+func (siw *ConsumerServerInterfaceWrapper) GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	var cellName CellName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cellName", chi.URLParam(r, "cellName"), &cellName, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cellName", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	var params GetNamedCellConfigurationParams
+
+	err = runtime.BindQueryParameter("form", true, false, "view", r.URL.Query(), &params.View)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "view", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNamedCellConfiguration(w, r, tenantId, cellName, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3116,6 +3163,9 @@ func ConsumerHandlerWithOptions(si ConsumerServerInterface, options ChiServerOpt
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/cells", wrapper.CreateCell)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/cells/by-name/{cellName}/configuration", wrapper.GetNamedCellConfiguration)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/tenants/{tenantId}/cells/{cellId}", wrapper.GetCell)
 	})
 	r.Group(func(r chi.Router) {
@@ -3286,6 +3336,8 @@ type ConsumerStrictServerInterface interface {
 	ListCells(ctx context.Context, request ListCellsRequestObject) (ListCellsResponseObject, error)
 
 	CreateCell(ctx context.Context, request CreateCellRequestObject) (CreateCellResponseObject, error)
+
+	GetNamedCellConfiguration(ctx context.Context, request GetNamedCellConfigurationRequestObject) (GetNamedCellConfigurationResponseObject, error)
 
 	GetCell(ctx context.Context, request GetCellRequestObject) (GetCellResponseObject, error)
 
@@ -3519,6 +3571,33 @@ func (sh *consumerStrictHandler) CreateCell(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateCellResponseObject); ok {
 		if err := validResponse.VisitCreateCellResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+func (sh *consumerStrictHandler) GetNamedCellConfiguration(w http.ResponseWriter, r *http.Request, tenantId TenantId, cellName CellName, params GetNamedCellConfigurationParams) {
+	var request GetNamedCellConfigurationRequestObject
+
+	request.TenantId = tenantId
+	request.CellName = cellName
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNamedCellConfiguration(ctx, request.(GetNamedCellConfigurationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNamedCellConfiguration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNamedCellConfigurationResponseObject); ok {
+		if err := validResponse.VisitGetNamedCellConfigurationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

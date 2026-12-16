@@ -80,6 +80,17 @@ func (r *Runtime) RemoveDevSecret(ctx context.Context, tenant, name string) erro
 	return r.devSecrets.Remove(ctx, tenant, name)
 }
 
+// ListDevSecretNames lists only the runtime's selected development store.
+func (r *Runtime) ListDevSecretNames(ctx context.Context, tenant string) ([]string, error) {
+	if r.devSecrets == nil {
+		return nil, jobdb.ErrDevSecretsNotConfigured
+	}
+	if err := r.CheckProject(ctx, tenant); err != nil {
+		return nil, err
+	}
+	return r.devSecrets.ListNames(ctx, tenant)
+}
+
 // Ask SQLite for the actual main file so URI DSNs and caller-owned handles
 // follow the same naming rule. In-memory and temporary databases have no file.
 func openDefaultSecrets(ctx context.Context, db *sql.DB, limits jobdb.SecretLimits) (*sqlitesecrets.Store, error) {

@@ -38,10 +38,7 @@ func Effective(tenant, cell jobdb.ConfigurationSnapshot, limits jobdb.Configurat
 }
 
 func AuthorizeCell(ctx context.Context, key jobdb.CellKey, action jobdb.TenantConfigurationAction, projects jobdb.ProjectAdmission) error {
-	if _, leased := leaseauth.ClaimsFromContext(ctx); leased {
-		return jobdb.ErrConfigurationForbidden
-	}
-	if err := jobdb.AuthorizeTenantConfigurationAction(ctx, key.TenantID, action); err != nil {
+	if err := authorize(ctx, key.TenantID, action); err != nil {
 		return err
 	}
 	if configuration.ValidateTenant(key.TenantID) != nil || key.CellID == "" || !utf8.ValidString(key.CellID) {
@@ -51,6 +48,23 @@ func AuthorizeCell(ctx context.Context, key jobdb.CellKey, action jobdb.TenantCo
 		return jobdb.RequireProjectWrite(ctx, projects, key.TenantID)
 	}
 	return nil
+}
+
+func AuthorizeNamedCellRead(ctx context.Context, tenant, name string, projects jobdb.ProjectExistence) error {
+	if err := authorize(ctx, tenant, jobdb.TenantConfigurationRead); err != nil {
+		return err
+	}
+	if configuration.ValidateTenant(tenant) != nil || jobdb.ValidateCellName(name) != nil {
+		return jobdb.ErrInvalidConfigurationRequest
+	}
+	return configuration.SafeError(projects.CheckProject(ctx, tenant))
+}
+
+func authorize(ctx context.Context, tenant string, action jobdb.TenantConfigurationAction) error {
+	if _, leased := leaseauth.ClaimsFromContext(ctx); leased {
+		return jobdb.ErrConfigurationForbidden
+	}
+	return jobdb.AuthorizeTenantConfigurationAction(ctx, tenant, action)
 }
 
 type CellChange struct {

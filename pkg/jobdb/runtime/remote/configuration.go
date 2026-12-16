@@ -21,7 +21,12 @@ func isConfigurationPath(path string) bool {
 	}
 	return (len(p) == 5 || len(p) == 6) && p[4] == "configuration" ||
 		(len(p) == 7 || len(p) == 8) && p[4] == "cells" && p[6] == "configuration" ||
+		isNamedCellConfigurationPath(p) ||
 		len(p) == 9 && p[4] == "jobs" && p[6] == "leases" && p[8] == "configuration"
+}
+
+func isNamedCellConfigurationPath(parts []string) bool {
+	return len(parts) == 8 && parts[4] == "cells" && parts[5] == "by-name" && parts[7] == "configuration"
 }
 func (s *proxyServer) configurationLimits() jobdb.ConfigurationLimits {
 	if r, ok := s.runtime.(interface {
@@ -38,13 +43,26 @@ func (s *proxyServer) prepareConfigurationRequest(w http.ResponseWriter, r *http
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(err error) bool { configuration.WriteError(w, err); return false }
 	parts := strings.Split(r.URL.EscapedPath(), "/")
+	namedCell := isNamedCellConfigurationPath(parts)
 	if parts[4] == "cells" {
 		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if namedCell {
+			for _, auth := range r.Header.Values("Authorization") {
+				fields := strings.Fields(auth)
+				if len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") && (isDelegationToken(fields[1]) || strings.HasPrefix(fields[1], ownerTokenPrefix)) {
+					return fail(jobdb.ErrConfigurationForbidden)
+				}
+			}
+		}
 		if len(r.Header.Values("X-JobDB-Lease-Token")) != 0 || isDelegationToken(bearer) || strings.HasPrefix(bearer, ownerTokenPrefix) {
 			return fail(jobdb.ErrConfigurationForbidden)
 		}
 	}
-	if len(r.URL.Query()) != 0 {
+	if namedCell {
+		if r.Method != http.MethodGet || r.URL.ForceQuery || r.URL.RawQuery != "" && r.URL.RawQuery != "view=local" {
+			return fail(jobdb.ErrInvalidConfigurationRequest)
+		}
+	} else if len(r.URL.Query()) != 0 {
 		return fail(jobdb.ErrInvalidConfigurationRequest)
 	}
 	if len(r.Header.Values("If-Match")) > 1 {
@@ -308,6 +326,16 @@ func (r *Runtime) configurationRequest(ctx context.Context, req *http.Request, r
 		want = http.StatusOK
 	}
 	if resp.StatusCode != want {
+		parts := strings.Split(req.URL.EscapedPath(), "/")
+		if resp.StatusCode == http.StatusNotFound && len(parts) >= 8 && isNamedCellConfigurationPath(parts[len(parts)-8:]) {
+			var body struct {
+				Code string `json:"code"`
+			}
+			if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body) != nil || body.Code != "configuration_target_not_found" && body.Code != "project_not_found" {
+				return fail(jobdb.ErrScopedConfigurationUnsupported)
+			}
+			return fail(jobdb.ErrCellNotFound)
+		}
 		return fail(configuration.ResponseError(resp.StatusCode, resp.Body))
 	}
 	revision, err := configuration.ParseETag(resp.Header.Get("ETag"))

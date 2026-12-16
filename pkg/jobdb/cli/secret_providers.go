@@ -199,6 +199,22 @@ func (r toyAdminRuntime) RemoveDevSecret(ctx context.Context, tenant, name strin
 	}
 	return secretsutil.SafeError(r.admin.Remove(ctx, tenant, name))
 }
+
+func listLocalSecretNames(ctx context.Context, projects jobdb.ProjectExistence, store *sqlitesecrets.Store, tenant string) ([]string, error) {
+	if err := projects.CheckProject(ctx, tenant); err != nil {
+		return nil, err
+	}
+	return store.ListNames(ctx, tenant)
+}
+
+func (r sqliteAdminRuntime) ListDevSecretNames(ctx context.Context, tenant string) ([]string, error) {
+	return listLocalSecretNames(ctx, r.Runtime, r.admin, tenant)
+}
+
+func (r toyAdminRuntime) ListDevSecretNames(ctx context.Context, tenant string) ([]string, error) {
+	return listLocalSecretNames(ctx, r.Runtime, r.admin, tenant)
+}
+
 func (c *configuredSecrets) wrap(runtime jobdb.WorkflowRuntime) jobdb.WorkflowRuntime {
 	if c.admin == nil {
 		return runtime

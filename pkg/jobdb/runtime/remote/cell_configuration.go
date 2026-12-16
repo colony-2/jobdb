@@ -11,6 +11,50 @@ import (
 
 var _ jobdb.CellConfigurationAdmin = (*Runtime)(nil)
 
+type namedCellConfigurationReader interface {
+	GetNamedCellConfiguration(context.Context, string, string, bool) (jobdb.ConfigurationSnapshot, error)
+}
+
+func (result configurationResponse) VisitGetNamedCellConfigurationResponse(writer http.ResponseWriter) error {
+	return result.write(writer)
+}
+
+func (s *proxyServer) GetNamedCellConfiguration(ctx context.Context, req runtimeapi.GetNamedCellConfigurationRequestObject) (runtimeapi.GetNamedCellConfigurationResponseObject, error) {
+	if err := jobdb.AuthorizeTenantConfigurationAction(ctx, req.TenantId, jobdb.TenantConfigurationRead); err != nil {
+		return configurationResponse{err: err}, nil
+	}
+	if configuration.ValidateTenant(req.TenantId) != nil || jobdb.ValidateCellName(req.CellName) != nil {
+		return configurationResponse{err: jobdb.ErrInvalidConfigurationRequest}, nil
+	}
+	reader, ok := s.runtime.(namedCellConfigurationReader)
+	if !ok {
+		return configurationResponse{err: jobdb.ErrScopedConfigurationUnsupported}, nil
+	}
+	result, err := reader.GetNamedCellConfiguration(ctx, req.TenantId, req.CellName, req.Params.View != nil)
+	if err == nil {
+		err = configuration.ValidateSnapshot(result, s.configurationLimits())
+	}
+	return configurationResponse{snapshot: &result, revision: result.Revision, err: err}, nil
+}
+
+// GetNamedCellConfiguration reads one local or effective snapshot through the admin API.
+func (r *Runtime) GetNamedCellConfiguration(ctx context.Context, tenant, name string, localOnly bool) (jobdb.ConfigurationSnapshot, error) {
+	if configuration.ValidateTenant(tenant) != nil || jobdb.ValidateCellName(name) != nil {
+		return jobdb.ConfigurationSnapshot{}, jobdb.ErrInvalidConfigurationRequest
+	}
+	params := &runtimeapi.GetNamedCellConfigurationParams{}
+	if localOnly {
+		local := runtimeapi.GetNamedCellConfigurationParamsViewLocal
+		params.View = &local
+	}
+	req, err := runtimeapi.NewGetNamedCellConfigurationRequest(r.raw.Server, tenant, name, params)
+	if err != nil {
+		return jobdb.ConfigurationSnapshot{}, configuration.SafeError(err)
+	}
+	snapshot, _, err := r.configurationRequest(ctx, req, true)
+	return snapshot, err
+}
+
 func (r configurationResponse) VisitGetCellConfigurationResponse(w http.ResponseWriter) error {
 	return r.write(w)
 }

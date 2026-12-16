@@ -12,6 +12,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestStoreListNames(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "secrets.db"), jobdb.SecretLimits{})
+	require.NoError(t, err)
+	defer store.Close()
+	check := func(tenant string, want []string) {
+		t.Helper()
+		names, err := store.ListNames(ctx, tenant)
+		require.NoError(t, err)
+		require.Equal(t, want, names)
+	}
+	check("one", []string{})
+	for _, name := range []string{"z", "alpha", "Alpha", "alpha\n\""} {
+		require.NoError(t, store.Set(ctx, "one", name, "sentinel"))
+	}
+	require.NoError(t, store.Set(ctx, "two", "alpha", "different"))
+	require.NoError(t, store.Set(ctx, "two", "outside", "different"))
+	require.NoError(t, store.Set(ctx, "one", "alpha", "rotated"))
+	check("one", []string{"Alpha", "alpha", "alpha\n\"", "z"})
+	check("two", []string{"alpha", "outside"})
+	require.NoError(t, store.Remove(ctx, "one", "alpha"))
+	check("one", []string{"Alpha", "alpha\n\"", "z"})
+	store.maxResponseBytes = 10
+	names, err := store.ListNames(ctx, "one")
+	require.ErrorIs(t, err, jobdb.ErrSecretRequestTooLarge)
+	require.Nil(t, names)
+}
+
 func TestStoreIsolationRotationAndReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "nested", "secrets ?#.db")

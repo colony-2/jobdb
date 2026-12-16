@@ -26,6 +26,55 @@ Use --json (-j) to parse JSON, such as false or {"region":"eu-west-1"}.
 Set JOBDB_BEARER_TOKEN if your deployment requires bearer authentication.`}
 	addProjectSelector(root, &tenant, true)
 	root.PersistentFlags().StringVarP(&baseURL, "url", "u", "http://127.0.0.1:9047", "runtime server URL")
+	var cellName string
+	var cellOnly bool
+	list := &cobra.Command{
+		Use: "list", Short: "List configuration keys and values as JSON", Args: cobra.NoArgs,
+		Long: "Print typed JSON configuration values to stdout. Use --cell for effective configuration (tenant defaults with cell overrides), or add --cell-only for explicit cell settings. Named cell reads require deployment-verified configuration read access. Keep credentials in secrets, not configuration.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if tenant == "" {
+				return fmt.Errorf("--project is required: %w", jobdb.ErrInvalidConfigurationRequest)
+			}
+			if err := configuration.ValidateTenant(tenant); err != nil {
+				return fmt.Errorf("--project must be valid UTF-8: %w", err)
+			}
+			namedCell := cmd.Flags().Changed("cell")
+			if !namedCell && cmd.Flags().Changed("cell-only") {
+				return fmt.Errorf("--cell-only requires --cell NAME")
+			}
+			if namedCell && jobdb.ValidateCellName(cellName) != nil {
+				return fmt.Errorf("--cell must be a valid cell name: %w", jobdb.ErrInvalidConfigurationRequest)
+			}
+			runtime, err := configurationClient(baseURL)
+			if err != nil {
+				return err
+			}
+			var snapshot jobdb.ConfigurationSnapshot
+			if namedCell {
+				snapshot, err = runtime.GetNamedCellConfiguration(cmd.Context(), tenant, cellName, cellOnly)
+			} else {
+				snapshot, err = runtime.GetTenantConfiguration(cmd.Context(), tenant)
+			}
+			if err != nil {
+				switch safe := configuration.SafeError(err); safe {
+				case jobdb.ErrScopedConfigurationUnsupported:
+					return fmt.Errorf("named cell configuration is unavailable; check server version and backend support: %w", safe)
+				case jobdb.ErrConfigurationForbidden:
+					return fmt.Errorf("configuration read denied; check the deployment's read policy for the selected project: %w", safe)
+				case jobdb.ErrCellNotFound:
+					return fmt.Errorf("configuration target not found; check the project ID and cell name: %w", safe)
+				case jobdb.ErrConfigurationUnavailable:
+					return fmt.Errorf("configuration read could not complete; check --url (-u) and server availability: %w", safe)
+				default:
+					return fmt.Errorf("configuration read failed: %w", safe)
+				}
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(snapshot.Values)
+		},
+	}
+	list.Flags().StringVar(&cellName, "cell", "", "read effective configuration for this name or retained alias")
+	list.Flags().BoolVar(&cellOnly, "cell-only", false, "read only explicit cell configuration (requires --cell)")
+	root.AddCommand(list)
 	for _, op := range []string{"set", "remove"} {
 		var valueFile, etag string
 		var jsonValue bool
@@ -66,14 +115,9 @@ Set JOBDB_BEARER_TOKEN if your deployment requires bearer authentication.`}
 				}
 				expected = &revision
 			}
-			base, err := url.Parse(baseURL)
-			if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-				return fmt.Errorf("--url (-u) must be an HTTP(S) server URL without credentials, query, or fragment")
-			}
-			client := &http.Client{Transport: configurationAuthTransport{token: os.Getenv("JOBDB_BEARER_TOKEN")}}
-			runtime, err := remote.NewProjectRuntime(strings.TrimRight(base.String(), "/"), client)
+			runtime, err := configurationClient(baseURL)
 			if err != nil {
-				return configuration.SafeError(err)
+				return err
 			}
 			var revision string
 			if op == "set" {
@@ -132,6 +176,16 @@ Set JOBDB_BEARER_TOKEN if your deployment requires bearer authentication.`}
 		root.AddCommand(cmd)
 	}
 	return root
+}
+
+func configurationClient(baseURL string) (*remote.Runtime, error) {
+	base, err := url.Parse(baseURL)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return nil, fmt.Errorf("--url (-u) must be an HTTP(S) server URL without credentials, query, or fragment")
+	}
+	client := &http.Client{Transport: configurationAuthTransport{token: os.Getenv("JOBDB_BEARER_TOKEN")}}
+	runtime, err := remote.NewProjectRuntime(strings.TrimRight(base.String(), "/"), client)
+	return runtime, configuration.SafeError(err)
 }
 
 type configurationAuthTransport struct{ token string }
