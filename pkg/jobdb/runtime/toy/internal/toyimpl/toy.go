@@ -16,6 +16,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 )
@@ -46,6 +47,7 @@ func WithJobIDGenerator(gen JobIDGenerator) Option {
 
 // ToyEngine holds the in-memory state backing the toy WorkflowRuntime.
 type ToyEngine struct {
+	workHints      workwait.Broker
 	clock          func() time.Time
 	resourceSample func() float64
 	projects       jobdb.ProjectControl
@@ -856,7 +858,9 @@ func (e *ToyEngine) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jo
 	}
 
 	records := make([]jobdb.JobSummary, 0)
-	e.mu.Lock()
+	if err := lockProbe(ctx, &e.mu); err != nil {
+		return jobdb.ListJobsResponse{}, err
+	}
 	allowedCells := map[string]bool{}
 	for _, tenant := range req.TenantIds {
 		ids, err := e.cellsLocked(tenant).Select(ctx, tenant, req.CellNames, "jobs.list")
@@ -893,12 +897,20 @@ func (e *ToyEngine) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jo
 
 	now := e.now()
 	for key, rec := range e.jobRecords {
-		rec.mu.Lock()
+		if err := lockProbe(ctx, &rec.mu); err != nil {
+			e.mu.Unlock()
+			return jobdb.ListJobsResponse{}, err
+		}
 		if rec.hidden && !req.IncludeHidden {
 			rec.mu.Unlock()
 			continue
 		}
-		status := e.availableStatusLocked(key.TenantId, now, rec)
+		status, err := e.availableStatusWithContextLocked(ctx, key.TenantId, now, rec)
+		if err != nil {
+			rec.mu.Unlock()
+			e.mu.Unlock()
+			return jobdb.ListJobsResponse{}, err
+		}
 		store := jobdb.JobStoreActive
 		if status == jobdb.JobStatusCompleted {
 			store = jobdb.JobStoreArchived
@@ -1058,8 +1070,14 @@ func (e *ToyEngine) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jo
 	}
 
 	for index := range filtered {
+		if err := ctx.Err(); err != nil {
+			return jobdb.ListJobsResponse{}, err
+		}
 		row := &filtered[index]
 		row.Superseded = goalstate.ProjectSuperseded(ctx, row.JobKey, row.Superseded, e.VisibleJob)
+	}
+	if err := ctx.Err(); err != nil {
+		return jobdb.ListJobsResponse{}, err
 	}
 	return jobdb.ListJobsResponse{Jobs: filtered, NextPageToken: nextToken}, nil
 }

@@ -38,7 +38,7 @@ func (r *Runtime) DeleteJobs(ctx context.Context, req jobdb.DeleteJobsRequest) (
 
 	ids := stringSet(req.JobIDs)
 	var out jobdb.DeleteJobsResponse
-	err = r.withTx(ctx, func(tx *sql.Tx) error {
+	err = r.withWorkTx(ctx, req.TenantID, jobdb.Route{}, func(tx *sql.Tx) error {
 		query := `SELECT job_id, metadata FROM jobdb_enabled_jobs WHERE tenant_id = ? AND hidden_at_ns IS NULL`
 		args := []any{req.TenantID}
 		if req.CreatedBefore != nil {

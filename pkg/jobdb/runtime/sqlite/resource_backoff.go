@@ -55,7 +55,7 @@ func (r *Runtime) resourceBackoff(ctx context.Context, key jobdb.JobKey, leaseID
 	if req.Resume.TaskWait != nil {
 		inputChapter, inputErr = r.GetChapter(ctx, jobdb.ChapterRef{JobKey: key, Ordinal: req.Resume.TaskWait.InputOrdinal})
 	}
-	err = r.withTx(ctx, func(tx *sql.Tx) error {
+	err = r.withWorkTx(ctx, key.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		var version int
 		if e := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil {
 			return e

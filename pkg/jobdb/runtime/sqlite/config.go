@@ -18,6 +18,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/blobstore"
 	sqliterowstore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/sqlite"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
 	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
 	"github.com/segmentio/ksuid"
@@ -64,6 +65,7 @@ type Config struct {
 // Runtime is a SQLite WorkflowRuntime that composes scheduler rows, chapter
 // rows, and Go CDK blob artifact storage.
 type Runtime struct {
+	workHints      workwait.Broker
 	clock          func() time.Time
 	resourceSample func() float64
 	resourceFault  func(string) error

@@ -199,7 +199,7 @@ func (r *Runtime) CompleteJobWithLeaseByID(ctx context.Context, jobKey jobdb.Job
 	}
 	status := completionStatusFromRequest(req.Status)
 	now := r.now()
-	return r.withTx(ctx, func(tx *sql.Tx) error {
+	return r.withWorkTx(ctx, jobKey.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		row, err := r.loadJobRowTx(ctx, tx, jobKey)
 		if err != nil {
 			return err
@@ -281,7 +281,11 @@ func (r *Runtime) RescheduleJobWithLeaseByID(ctx context.Context, jobKey jobdb.J
 		alternateJob, alternateTask = req.AlternateRoute.JobType, req.AlternateRoute.TaskType
 		alternateAt = timeToNS(now.Add(after))
 	}
-	return r.withTx(ctx, func(tx *sql.Tx) error {
+	route := req.NextRoute
+	if req.AlternateRoute != nil {
+		route = jobdb.Route{}
+	}
+	return r.withWorkTx(ctx, jobKey.TenantId, route, func(tx *sql.Tx) error {
 		row, err := r.loadJobRowTx(ctx, tx, jobKey)
 		if err != nil {
 			return err

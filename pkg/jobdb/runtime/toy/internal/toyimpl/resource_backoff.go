@@ -52,6 +52,7 @@ func (r *Runtime) resourceBackoff(ctx context.Context, key jobdb.JobKey, leaseID
 	if err = jobdb.RequireProjectWrite(ctx, r.projects, key.TenantId); err != nil {
 		return receipt, err
 	}
+	defer r.engine.hintOnSuccess(&err, key.TenantId, jobdb.Route{})
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
 	rec := r.engine.jobRecords[key]

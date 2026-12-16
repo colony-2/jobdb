@@ -59,8 +59,14 @@ func (s appendScheduler) CreateJob(ctx context.Context, q runtimecore.CreateJobR
 	if err != nil {
 		return runtimecore.StoredJob{}, err
 	}
+	published := false
 	s.engine.mu.Lock()
-	defer s.engine.mu.Unlock()
+	defer func() {
+		s.engine.mu.Unlock()
+		if published {
+			s.engine.hintWork(q.JobKey.TenantId, jobdb.Route{JobType: q.JobType})
+		}
+	}()
 	if r := s.engine.jobRecords[q.JobKey]; r != nil {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -81,6 +87,7 @@ func (s appendScheduler) CreateJob(ctx context.Context, q runtimecore.CreateJobR
 		delete(s.engine.jobRecords, q.JobKey)
 		return runtimecore.StoredJob{}, err
 	}
+	published = true
 	return appendStored(q.JobKey, r, s.now()), nil
 }
 func (s appendScheduler) ClaimAppend(ctx context.Context, q runtimecore.ClaimAppendRequest) (runtimecore.LeaseIdentity, error) {
@@ -111,8 +118,14 @@ func (s appendScheduler) ClaimAppend(ctx context.Context, q runtimecore.ClaimApp
 	return runtimecore.LeaseIdentity{JobKey: q.JobKey, LeaseID: r.leaseID, WorkerID: r.leaseWorkerID, ExpiresAt: r.leaseExpiresAt}, nil
 }
 func (s appendScheduler) ReleaseAppend(ctx context.Context, q runtimecore.LeaseIdentity) error {
+	var released bool
 	s.engine.mu.Lock()
-	defer s.engine.mu.Unlock()
+	defer func() {
+		s.engine.mu.Unlock()
+		if released {
+			s.engine.hintWork(q.JobKey.TenantId, jobdb.Route{})
+		}
+	}()
 	r := s.engine.jobRecords[q.JobKey]
 	if r == nil {
 		return nil
@@ -124,6 +137,7 @@ func (s appendScheduler) ReleaseAppend(ctx context.Context, q runtimecore.LeaseI
 		r.leaseID = ""
 		r.leaseWorkerID = ""
 		r.leaseExpiresAt = time.Time{}
+		released = true
 	}
 	return nil
 }

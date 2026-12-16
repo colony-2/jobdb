@@ -23,6 +23,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/segmentio/ksuid"
@@ -245,7 +246,9 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 	}
 	r.engine.runtimeChapters[jobKey][0] = stored
 	r.engine.recordProvenanceLocked(jobKey, stored)
+	route := record.route
 	r.engine.mu.Unlock()
+	r.engine.hintWork(jobKey.TenantId, route)
 
 	return record.cell.Handle(jobKey), nil
 }
@@ -412,8 +415,14 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		return jobdb.JobHandle{}, err
 	}
 
+	var publishedRoute jobdb.Route
 	r.engine.mu.Lock()
-	defer r.engine.mu.Unlock()
+	defer func() {
+		r.engine.mu.Unlock()
+		if publishedRoute.JobType != "" {
+			r.engine.hintWork(jobKey.TenantId, publishedRoute)
+		}
+	}()
 
 	sourceChapters := r.engine.runtimeChapters[req.Job.PriorJobKey]
 	if sourceChapters == nil {
@@ -523,6 +532,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 	for key, data := range targetArtifacts {
 		r.engine.runtimeArtifacts[key] = data
 	}
+	publishedRoute = record.route
 	return record.cell.Handle(jobKey), nil
 }
 
@@ -590,8 +600,11 @@ func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) err
 		}
 	}
 	r.engine.mu.Lock()
-	defer r.engine.mu.Unlock()
 	_, err := r.engine.cancelJobLocked(req)
+	r.engine.mu.Unlock()
+	if err == nil {
+		r.engine.hintWork(req.JobKey.TenantId, jobdb.Route{})
+	}
 	return err
 }
 
@@ -619,11 +632,22 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 		var projectZero0 []jobdb.ExecutionLease
 		return projectZero0, projectErr
 	}
+	if len(req.Routes) == 0 {
+		return nil, nil
+	}
+	return workwait.Run(ctx, req.LongPollUntil, []string{req.TenantId}, req.Routes, r.now, toyWorkSource{r.engine}, func(ctx context.Context) ([]jobdb.ExecutionLease, bool, error) {
+		leases, err := r.pollOnce(ctx, req, metadataPredicates)
+		return leases, len(leases) > 0, err
+	})
+}
 
-	r.engine.mu.Lock()
+func (r *Runtime) pollOnce(ctx context.Context, req jobdb.PollWorkRequest, metadataPredicates []normalizedMetadataPredicate) ([]jobdb.ExecutionLease, error) {
+	if err := lockProbe(ctx, &r.engine.mu); err != nil {
+		return nil, err
+	}
+	defer r.engine.mu.Unlock()
 	allowed, e := r.engine.cellsLocked(req.TenantId).Select(ctx, req.TenantId, req.CellNames, "jobs.acquire")
 	if e != nil {
-		r.engine.mu.Unlock()
 		return nil, e
 	}
 
@@ -637,15 +661,28 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 			capSet[route] = struct{}{}
 		}
 	}
-	now := r.now()
 	out := make([]jobdb.ExecutionLease, 0, limit)
+	interrupted := func(err error) ([]jobdb.ExecutionLease, error) {
+		if len(out) > 0 {
+			return out, nil
+		}
+		return nil, err
+	}
 	for key, record := range r.engine.jobRecords {
+		if err := workwait.ProbeErr(ctx); err != nil {
+			return interrupted(err)
+		}
 		if key.TenantId != req.TenantId || !allowed[record.cell.CellID] || r.engine.cellsLocked(req.TenantId).Cells[record.cell.CellID].State != jobdb.CellActive {
 			continue
 		}
-		record.mu.Lock()
-		now = r.now()
-		r.advanceRecordStateLocked(key.TenantId, now, record)
+		if err := lockProbe(ctx, &record.mu); err != nil {
+			return interrupted(err)
+		}
+		now := r.now()
+		if err := r.advanceRecordStateWithContextLocked(ctx, key.TenantId, now, record); err != nil {
+			record.mu.Unlock()
+			return interrupted(err)
+		}
 		if record.leased || record.status != jobdb.JobStatusReady {
 			record.mu.Unlock()
 			continue
@@ -658,13 +695,16 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 			match, err := metadataMatches(record.metadata, metadataPredicates)
 			if err != nil {
 				record.mu.Unlock()
-				r.engine.mu.Unlock()
 				return nil, err
 			}
 			if !match {
 				record.mu.Unlock()
 				continue
 			}
+		}
+		if err := workwait.ProbeErr(ctx); err != nil {
+			record.mu.Unlock()
+			return interrupted(err)
 		}
 		if record.alternateRoute != nil && !now.Before(record.alternateAt) {
 			record.route = *record.alternateRoute
@@ -699,7 +739,6 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 			break
 		}
 	}
-	r.engine.mu.Unlock()
 	return out, nil
 }
 
@@ -887,7 +926,13 @@ func (r *Runtime) GetJobRun(ctx context.Context, req jobdb.GetJobRunRequest) (jo
 }
 
 func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobdb.ListJobsResponse, error) {
-	return r.engine.ListJobs(ctx, req)
+	if err := req.ValidateRoutes(); err != nil {
+		return jobdb.ListJobsResponse{}, err
+	}
+	return workwait.Run(ctx, req.LongPollUntil, req.TenantIds, req.AvailableRoutes, r.now, toyWorkSource{r.engine}, func(ctx context.Context) (jobdb.ListJobsResponse, bool, error) {
+		page, err := r.engine.ListJobs(ctx, req)
+		return page, err == nil && len(page.Jobs) > 0, err
+	})
 }
 
 func (r *Runtime) GetChapter(ctx context.Context, ref jobdb.ChapterRef) (jobdb.Chapter, error) {
@@ -1268,12 +1313,19 @@ func (r *Runtime) taskDataFromChapter(jobKey jobdb.JobKey, chapter jobdb.Chapter
 }
 
 func (r *Runtime) advanceRecordStateLocked(tenantId string, now time.Time, record *jobRecord) {
+	_ = r.advanceRecordStateWithContextLocked(context.Background(), tenantId, now, record)
+}
+
+func (r *Runtime) advanceRecordStateWithContextLocked(ctx context.Context, tenantId string, now time.Time, record *jobRecord) error {
 	// An append claim only overlays the lease. Polling must not replace the
 	// underlying pending status or clear the predecessor wait while it is live.
 	if record.leased && runtimecore.IsAppendWorker(record.leaseWorkerID) && record.leaseExpiresAt.After(now) {
-		return
+		return nil
 	}
-	status := r.engine.availableStatusLocked(tenantId, now, record)
+	status, err := r.engine.availableStatusWithContextLocked(ctx, tenantId, now, record)
+	if err != nil {
+		return err
+	}
 	if record.leased && !record.leaseExpiresAt.After(now) && record.archived == nil && !record.cancelled {
 		record.leased = false
 	}
@@ -1282,25 +1334,31 @@ func (r *Runtime) advanceRecordStateLocked(tenantId string, now time.Time, recor
 		record.waitFor = nil
 	}
 	record.status = status
+	return nil
 }
 
 // availableStatusLocked projects scheduler eligibility without mutating the job.
 // The caller holds the engine and record locks, as in lease acquisition.
 func (e *ToyEngine) availableStatusLocked(tenantId string, now time.Time, record *jobRecord) jobdb.JobStatus {
+	status, _ := e.availableStatusWithContextLocked(context.Background(), tenantId, now, record)
+	return status
+}
+
+func (e *ToyEngine) availableStatusWithContextLocked(ctx context.Context, tenantId string, now time.Time, record *jobRecord) (jobdb.JobStatus, error) {
 	status := record.currentStatus(now)
 	if record.archived == nil && !record.cancelled && !(record.leased && record.leaseExpiresAt.After(now)) && record.resourceDeadlineDue(now) {
-		return jobdb.JobStatusReady
+		return jobdb.JobStatusReady, nil
 	}
 	if record.archived == nil && !record.cancelled && !(record.leased && record.leaseExpiresAt.After(now)) && record.resourceNotBefore.After(now) {
-		return jobdb.JobStatusAwaitingFuture
+		return jobdb.JobStatusAwaitingFuture, nil
 	}
 	if status == jobdb.JobStatusCrashConcern {
-		return status
+		return status, nil
 	}
 	if record.archived == nil && !record.cancelled && !(record.leased && record.leaseExpiresAt.After(now)) {
 		ready, err := e.dependencyReadyLocked(record, now)
 		if err != nil || !ready {
-			return jobdb.JobStatusPendingJobs
+			return jobdb.JobStatusPendingJobs, nil
 		}
 		if record.dependencyWaitID != "" && status == jobdb.JobStatusPendingJobs {
 			if record.availableAt.After(now) {
@@ -1321,7 +1379,9 @@ func (e *ToyEngine) availableStatusLocked(tenantId string, now time.Time, record
 			if dep == nil {
 				continue
 			}
-			dep.mu.Lock()
+			if err := lockProbe(ctx, &dep.mu); err != nil {
+				return "", err
+			}
 			status := dep.status
 			dep.mu.Unlock()
 			if status != jobdb.JobStatusCompleted && status != jobdb.JobStatusCancelled {
@@ -1337,10 +1397,10 @@ func (e *ToyEngine) availableStatusLocked(tenantId string, now time.Time, record
 			}
 		}
 	}
-	return status
+	return status, nil
 }
 
-func (r *Runtime) completeLease(ctx context.Context, jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.CompleteExecutionRequest) error {
+func (r *Runtime) completeLease(ctx context.Context, jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.CompleteExecutionRequest) (retErr error) {
 	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, jobKey.TenantId); projectErr != nil {
 		return projectErr
 	}
@@ -1375,6 +1435,7 @@ func (r *Runtime) completeLease(ctx context.Context, jobKey jobdb.JobKey, leaseI
 		return err
 	}
 
+	defer r.engine.hintOnSuccess(&retErr, jobKey.TenantId, jobdb.Route{})
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
 	record.mu.Lock()
@@ -1465,7 +1526,7 @@ func (r *Runtime) existingRuntimeChapter(jobKey jobdb.JobKey, ordinal int64) (jo
 	return cloneChapter(chapter), true
 }
 
-func (r *Runtime) rescheduleLease(jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.RescheduleExecutionRequest) error {
+func (r *Runtime) rescheduleLease(jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.RescheduleExecutionRequest) (retErr error) {
 	if projectErr := jobdb.RequireProjectWrite(context.Background(), r.projects, jobKey.TenantId); projectErr != nil {
 		return projectErr
 	}
@@ -1474,6 +1535,11 @@ func (r *Runtime) rescheduleLease(jobKey jobdb.JobKey, leaseID string, workerID 
 	if record == nil {
 		return jobdb.ErrJobNotFound
 	}
+	route := req.NextRoute
+	if req.AlternateRoute != nil {
+		route = jobdb.Route{}
+	}
+	defer r.engine.hintOnSuccess(&retErr, jobKey.TenantId, route)
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
 	record.mu.Lock()
@@ -1810,8 +1876,15 @@ func (r *Runtime) CompleteTaskIfWaiting(ctx context.Context, req jobdb.CompleteT
 
 	// Publication and the scheduler transition share one critical section. A
 	// losing completion must not leave either a chapter or overwritten artifacts.
+	var wake bool
+	var wakeRoute jobdb.Route
 	r.engine.mu.Lock()
-	defer r.engine.mu.Unlock()
+	defer func() {
+		r.engine.mu.Unlock()
+		if wake {
+			r.engine.hintWork(req.JobKey.TenantId, wakeRoute)
+		}
+	}()
 	record = r.engine.jobRecords[req.JobKey]
 	if record == nil {
 		return jobdb.ErrJobNotFound
@@ -1867,6 +1940,7 @@ func (r *Runtime) CompleteTaskIfWaiting(ctx context.Context, req jobdb.CompleteT
 		if err := (waitstate.Engine{Store: r.engine.goalStoreLocked(), Now: now}).Complete(req.JobKey); err != nil {
 			return err
 		}
+		wake = true
 		return sizeFailure
 	}
 	assignToyArtifactKeys(artifacts, req.JobKey.JobId, wait.OutputStep)
@@ -1885,6 +1959,7 @@ func (r *Runtime) CompleteTaskIfWaiting(ctx context.Context, req jobdb.CompleteT
 	record.crashBudgetRemaining = 5
 	record.resourceNotBefore = time.Time{}
 	record.resourceResume = nil
+	wake, wakeRoute = true, record.route
 	return nil
 }
 
@@ -2136,13 +2211,14 @@ func (r *Runtime) ChapterApplicationPayloadLimit() int64 {
 	return r.engine.maxChapterApplicationPayloadBytes
 }
 
-func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, leaseID, workerID string, req jobdb.CompleteExecutionRequest) error {
+func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, leaseID, workerID string, req jobdb.CompleteExecutionRequest) (retErr error) {
 	if len(req.ArtifactUploads) > 0 || req.ClientPayloadUpdate != nil {
 		return fmt.Errorf("payload failure cannot carry uploads or client updates")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	defer r.engine.hintOnSuccess(&retErr, key.TenantId, jobdb.Route{})
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
 	record := r.engine.jobRecords[key]

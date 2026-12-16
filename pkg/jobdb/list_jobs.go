@@ -81,9 +81,12 @@ type JobTaskFilter struct {
 // ListJobsRequest filters and paginates the union of active + archived jobs.
 // TenantIds must contain at least one tenant ID.
 type ListJobsRequest struct {
-	AppendKeys []string
-	CellNames  []string
-	GoalIDs    []string
+	// LongPollUntil waits for a nonempty available-routes page, without leasing it.
+	// It requires AvailableRoutes and an empty PageToken. Servers may cap the wait.
+	LongPollUntil *time.Time `json:",omitempty"`
+	AppendKeys    []string
+	CellNames     []string
+	GoalIDs       []string
 	// IncludeHidden includes jobs hidden by DeleteJobs. Direct history lookups
 	// use this option so deletion does not break thin clones or references.
 	IncludeHidden bool

@@ -11,6 +11,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/segmentio/ksuid"
@@ -57,7 +58,7 @@ func (s appendScheduler) CreateJob(ctx context.Context, q runtimecore.CreateJobR
 		update = &jobdb.ClientPayloadUpdate{Mode: "reset", Value: q.ClientPayload}
 	}
 	ctx = context.WithValue(ctx, appendFactsKey{}, q)
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
+	err = s.withWorkTx(ctx, q.JobKey.TenantId, jobdb.Route{JobType: q.JobType}, func(tx *sql.Tx) error {
 		if _, e := s.loadJobRowTx(ctx, tx, q.JobKey); e == nil {
 			return nil
 		} else if !errors.Is(e, jobdb.ErrJobNotFound) {
@@ -118,6 +119,9 @@ func (s appendScheduler) ClaimAppend(ctx context.Context, q runtimecore.ClaimApp
 }
 func (s appendScheduler) ReleaseAppend(ctx context.Context, q runtimecore.LeaseIdentity) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE jobdb_jobs SET lease_id=NULL,lease_worker_id=NULL,lease_expires_at_ns=NULL WHERE tenant_id=? AND job_id=? AND lease_id=?`, q.JobKey.TenantId, q.JobKey.JobId, q.LeaseID)
+	if err == nil {
+		s.workHints.Publish(workwait.Hint{TenantID: q.JobKey.TenantId})
+	}
 	return err
 }
 func (c appendChapters) Get(ctx context.Context, key runtimecore.ChapterLogKey, n int64) (runtimecore.EncodedChapter, error) {

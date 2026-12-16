@@ -263,7 +263,7 @@ func (r *Runtime) submitJobWithParent(ctx context.Context, req jobdb.SubmitJobRe
 		}
 		assignArtifactKeys(data.Artifacts, key.JobId, 0)
 		cleanupArtifacts(data.Artifacts, r.logger)
-		err = r.withTx(ctx, func(tx *sql.Tx) error {
+		err = r.withWorkTx(ctx, key.TenantId, jobdb.Route{JobType: req.Job.JobType}, func(tx *sql.Tx) error {
 			if explicit {
 				current, err := readCreation(ctx, tx, key)
 				if err != nil {

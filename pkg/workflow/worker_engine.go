@@ -234,10 +234,19 @@ func (e *workerEngine) Run(ctx context.Context) {
 	active := make(chan struct{}, limit)
 	leaseDone := make(chan struct{}, limit)
 
-	backoff := 50 * time.Millisecond
-	const maxBackoff = 30 * time.Second
+	const (
+		minPollInterval = 50 * time.Millisecond
+		maxBackoff      = 30 * time.Second
+		singleGroupWait = 20 * time.Second
+		multiGroupWait  = 200 * time.Millisecond
+	)
+	backoff := minPollInterval
+	nextGroup := 0
 
 	for {
+		if ctx.Err() != nil {
+			break
+		}
 		for len(active) >= limit {
 			select {
 			case <-ctx.Done():
@@ -248,30 +257,37 @@ func (e *workerEngine) Run(ctx context.Context) {
 		}
 
 		workerID := e.nextWorkerID(workerSeq.Add(1))
-		foundLease := false
-		hadPollError := false
-		for _, group := range e.pollGroupsSnapshot() {
+		groups := e.pollGroupsSnapshot()
+		if len(groups) == 0 {
+			if !sleepWithContext(ctx, multiGroupWait) {
+				break
+			}
+			continue
+		}
+		nextGroup %= len(groups)
+		started := time.Now()
+		pollErrors := 0
+		poll := func(index int, until *time.Time) bool {
+			group := groups[index]
 			leases, err := e.runtime.PollWork(ctx, PollWorkRequest{
 				TenantId:       e.pollTenantId,
 				WorkerID:       workerID,
 				Routes:         group.routes,
 				Limit:          1,
+				LongPollUntil:  until,
 				MetadataEquals: cloneMetadataPredicates(group.metadataEquals),
 			})
 			if err != nil {
-				if ctx.Err() != nil {
-					hadPollError = false
-					break
+				if ctx.Err() == nil {
+					pollErrors++
+					e.logger.Error("poll work failed", "worker", workerID, "error", err)
 				}
-				hadPollError = true
-				e.logger.Error("poll work failed", "worker", workerID, "error", err)
-				continue
+				return false
 			}
 			if len(leases) == 0 {
-				continue
+				return false
 			}
 
-			backoff = 50 * time.Millisecond
 			active <- struct{}{}
 			wg.Add(1)
 			go func(lease ExecutionLease, workerID string) {
@@ -285,31 +301,55 @@ func (e *workerEngine) Run(ctx context.Context) {
 				}()
 				e.runLease(ctx, lease, workerID)
 			}(leases[0], workerID)
-			foundLease = true
-			break
+			nextGroup = (index + 1) % len(groups)
+			return true
+		}
+		foundLease := false
+		allFailed := false
+		if len(groups) == 1 {
+			until := started.Add(singleGroupWait)
+			foundLease = poll(0, &until)
+			allFailed = pollErrors != 0
+		} else {
+			waitIndex := -1
+			for offset := range groups {
+				if ctx.Err() != nil {
+					break
+				}
+				index := (nextGroup + offset) % len(groups)
+				previousErrors := pollErrors
+				if poll(index, nil) {
+					foundLease = true
+					break
+				}
+				if waitIndex < 0 && pollErrors == previousErrors {
+					waitIndex = index
+				}
+			}
+			allFailed = pollErrors == len(groups)
+			if !foundLease && waitIndex >= 0 && ctx.Err() == nil {
+				until := time.Now().Add(multiGroupWait)
+				foundLease = poll(waitIndex, &until)
+				nextGroup = (waitIndex + 1) % len(groups)
+			}
 		}
 		if ctx.Err() != nil {
 			break
 		}
-		if hadPollError {
+		if foundLease {
+			backoff = minPollInterval
+			continue
+		}
+		if allFailed {
 			if !sleepWithContext(ctx, backoff) {
 				break
 			}
 			backoff = minDuration(backoff*2, maxBackoff)
 			continue
 		}
-		if !foundLease {
-			select {
-			case <-leaseDone:
-				backoff = 50 * time.Millisecond
-				continue
-			default:
-			}
-			if !sleepWithContext(ctx, backoff) {
-				break
-			}
-			backoff = minDuration(backoff*2, maxBackoff)
-			continue
+		backoff = minPollInterval
+		if remaining := minPollInterval - time.Since(started); remaining > 0 && !sleepWithContext(ctx, remaining) {
+			break
 		}
 	}
 

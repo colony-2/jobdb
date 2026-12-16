@@ -418,6 +418,9 @@ func (s *proxyServer) ListJobs(ctx context.Context, request runtimeapi.ListJobsR
 	if request.Body == nil {
 		return nil, badRequest("list jobs body is required")
 	}
+	if request.Body.LongPollUntil != nil && (request.Body.AvailableRoutes == nil || len(*request.Body.AvailableRoutes) == 0 || request.Body.PageToken != nil) {
+		return nil, badRequest("longPollUntil requires availableRoutes and no pageToken")
+	}
 	metadataFilter, err := metadataFilterFromAPI(request.Body.MetadataPredicates)
 	if err != nil {
 		return nil, badRequest(err.Error())
@@ -430,6 +433,7 @@ func (s *proxyServer) ListJobs(ctx context.Context, request runtimeapi.ListJobsR
 		CreatedBefore:  request.Body.CreatedBefore,
 		PageSize:       derefInt(request.Body.PageSize),
 		PageToken:      stringValue(request.Body.PageToken),
+		LongPollUntil:  request.Body.LongPollUntil,
 	}
 	if request.Body.ParentJobIds != nil {
 		req.ParentJobIDs = append(req.ParentJobIDs, (*request.Body.ParentJobIds)...)

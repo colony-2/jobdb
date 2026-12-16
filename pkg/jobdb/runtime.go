@@ -114,11 +114,13 @@ type CancelJobRequest struct {
 }
 
 type PollWorkRequest struct {
-	CellNames      []string
-	TenantId       string
-	WorkerID       string
-	Routes         []Route
-	Limit          int
+	CellNames []string
+	TenantId  string
+	WorkerID  string
+	Routes    []Route
+	Limit     int
+	// LongPollUntil bounds the wait for a nonempty acquisition. Nil or past is immediate.
+	// A server may apply a shorter cap and return an empty result.
 	LongPollUntil  *time.Time
 	LeaseDuration  time.Duration
 	MetadataEquals []MetadataPredicate

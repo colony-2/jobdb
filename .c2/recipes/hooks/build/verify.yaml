@@ -161,6 +161,10 @@ state:
           go generate ./pkg/jobdb/internal/runtimeapi ./pkg/jobdb/internal/projectapi ./pkg/jobdb/runtime/remote
           sha256sum -c "$scratch/generated.sha256"
           go run ./cmd/jobdb-api-snapshot -packages api/packages.txt -check api/jobdb.public.txt
+          printf '%s\n' "Command: go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/remote ./pkg/workflow -run '^(TestLongPollPhase(A|B)|TestCoreLongPoll|TestLongPoll.*HTTP|TestWorkerLongPoll.*|TestLastLeaseUpdateFormat14Upgrade)$'"
+          go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/remote ./pkg/workflow -run '^(TestLongPollPhase(A|B)|TestCoreLongPoll|TestLongPoll.*HTTP|TestWorkerLongPoll.*|TestLastLeaseUpdateFormat14Upgrade)$'
+          printf '%s\n' "Command: go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/internal/workwait ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/internal/toyimpl -run '^TestLongPoll(PhaseBHintClosure|HintClosureUsesFallback|PreservesCommittedLease|SQLiteContention|ToyContention)$'"
+          go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/internal/workwait ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/internal/toyimpl -run '^TestLongPoll(PhaseBHintClosure|HintClosureUsesFallback|PreservesCommittedLease|SQLiteContention|ToyContention)$'
           printf '%s\n' "Command: go test -count=1 -p=1 -timeout=3m -v ./pkg/jobdb/metadataconformance -run '^TestJobExtendedMetadata(HTTP(AttestedProjection|UnsupportedBackend|LegacyPeer)|ReadScope)\$'"
           go test -count=1 -p=1 -timeout=3m -v ./pkg/jobdb/metadataconformance -run '^TestJobExtendedMetadata(HTTP(AttestedProjection|UnsupportedBackend|LegacyPeer)|ReadScope)$'
           printf '%s\n' "Command: go test -count=1 -p=2 -timeout=5m -v -tags=integration ./pkg/jobdb/jobid ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/remote ./pkg/jobdb/runtime/toy/... ./pkg/workflow -run '^(TestJobID.*|TestAppend.*|TestStartOrAppendConformance|TestGoalMigrationConvertsPreservingRetainedState|TestMigratedSQLiteFailureHTTPInspection)$'"
@@ -343,6 +347,8 @@ state:
           # allow 25m for the initial sweep and record elapsed stage times.
           printf '%s\n' "Command: go test -count=1 -timeout=25m -p=1 -parallel=2 -v -race ./pkg/workflow ./pkg/jobdb/secrets/... ./pkg/jobdb/cli ./examples/secret-provider ./pkg/jobdb/runtime/remote ./pkg/jobdb ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/... ./pkg/jobdb/runtimetest ./pkg/jobdb/projectcatalog ./pkg/jobdb/internal/projectwire ./pkg/jobdb/internal/projectapi"
           time go test -count=1 -timeout=25m -p=1 -parallel=2 -v -race ./pkg/workflow ./pkg/jobdb/secrets/... ./pkg/jobdb/cli ./examples/secret-provider ./pkg/jobdb/runtime/remote ./pkg/jobdb ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/... ./pkg/jobdb/runtimetest ./pkg/jobdb/projectcatalog ./pkg/jobdb/internal/projectwire ./pkg/jobdb/internal/projectapi
+          printf '%s\n' "Command: go test -race -count=3 -p=2 -timeout=3m -v ./pkg/jobdb/internal/workwait ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/internal/toyimpl -run '^TestLongPoll(PhaseBHintClosure|HintClosureUsesFallback|PreservesCommittedLease|SQLiteContention|ToyContention)$'"
+          go test -race -count=3 -p=2 -timeout=3m -v ./pkg/jobdb/internal/workwait ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/internal/toyimpl -run '^TestLongPoll(PhaseBHintClosure|HintClosureUsesFallback|PreservesCommittedLease|SQLiteContention|ToyContention)$'
           # Repeat real resource transition, immutable replay, countdown reclaim,
           # injected transaction/barrier, migration/reopen and HTTP authority cases.
           printf '%s\n' "Command: go test -json -race -count=3 -p=1 -timeout=10m -run TestResourceBackoff ./pkg/workflow ./pkg/jobdb/runtime/... ./pkg/jobdb/runtimetest"

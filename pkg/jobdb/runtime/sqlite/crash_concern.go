@@ -20,7 +20,7 @@ func (r *Runtime) ClearCrashConcern(ctx context.Context, req jobdb.ClearCrashCon
 		return projectErr
 	}
 
-	return r.withTx(ctx, func(tx *sql.Tx) error {
+	return r.withWorkTx(ctx, req.JobKey.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		var archived, hidden, expires sql.NullInt64
 		var cancelled bool
 		var consecutive int64

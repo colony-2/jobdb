@@ -115,6 +115,7 @@ func RunWorkflowRuntimeConformance(t *testing.T, harnesses ...Harness) {
 		runListChaptersRange(t, harnesses)
 	})
 	t.Run("available_routes", func(t *testing.T) { RunAvailableRoutesConformance(t, harnesses...) })
+	t.Run("long_poll", func(t *testing.T) { RunLongPollConformance(t, harnesses...) })
 	t.Run("typed_routes", func(t *testing.T) { RunRouteConformance(t, harnesses...) })
 	t.Run("lease_events", func(t *testing.T) {
 		for _, h := range harnesses {

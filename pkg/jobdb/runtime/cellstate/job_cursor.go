@@ -15,6 +15,7 @@ import (
 // resolved selectors. It is not a credential: backends must reapply authorization
 // on every page. Page size may change while continuing a query.
 func JobQueryBinding(ctx context.Context, req jobdb.ListJobsRequest, selected []string) string {
+	req.LongPollUntil = nil
 	req.PageToken = ""
 	req.PageSize = 0
 	req.CellNames = nil

@@ -6,6 +6,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/segmentio/ksuid"
 )
 
@@ -66,7 +67,7 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 	} else if pageSize > jobdb.MaxListJobsPageSize {
 		pageSize = jobdb.MaxListJobsPageSize
 	}
-	stored, err := r.scheduler.ListJobs(ctx, ListJobsRequest{AppendKeys: req.AppendKeys, CellNames: req.CellNames,
+	query := ListJobsRequest{AppendKeys: req.AppendKeys, CellNames: req.CellNames,
 		IncludeHidden:   req.IncludeHidden,
 		TenantIds:       append([]string(nil), req.TenantIds...),
 		Statuses:        append([]jobdb.JobStatus(nil), req.Statuses...),
@@ -74,13 +75,22 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 		JobTypes:        append([]string(nil), req.JobTypes...),
 		JobTasks:        append([]jobdb.JobTaskFilter(nil), req.JobTasks...),
 		AvailableRoutes: append([]jobdb.Route(nil), req.AvailableRoutes...),
-		Now:             r.now(),
 		JobKeys:         append([]jobdb.JobKey(nil), req.JobKeys...),
 		ParentJobIDs:    append([]string(nil), req.ParentJobIDs...),
 		RootOnly:        req.RootOnly, MetadataEquals: predicates,
 		CreatedAfter: req.CreatedAfter, CreatedBefore: req.CreatedBefore,
 		PageSize: pageSize, PageToken: req.PageToken,
+	}
+	source, _ := r.scheduler.(WorkHintSource)
+	return workwait.Run(ctx, req.LongPollUntil, req.TenantIds, req.AvailableRoutes, r.now, source, func(ctx context.Context) (jobdb.ListJobsResponse, bool, error) {
+		query.Now = r.now()
+		page, err := r.listJobsOnce(ctx, query)
+		return page, err == nil && len(page.Jobs) > 0, err
 	})
+}
+
+func (r *Runtime) listJobsOnce(ctx context.Context, query ListJobsRequest) (jobdb.ListJobsResponse, error) {
+	stored, err := r.scheduler.ListJobs(ctx, query)
 	if err != nil {
 		return jobdb.ListJobsResponse{}, err
 	}

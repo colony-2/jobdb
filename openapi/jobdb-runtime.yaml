@@ -5628,6 +5628,7 @@ components:
         longPollUntil:
           type: string
           format: date-time
+          description: Wait for the first successful acquisition until this time or an earlier server cap, then return an empty lease list. Omitted or past means immediate.
         leaseDuration:
           type: string
           description: Duration string controlling how long acquired leases should be held.
@@ -6251,6 +6252,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        longPollUntil:
+          type: string
+          format: date-time
+          description: Wait for a nonempty first page until this time or the server cap. Requires nonempty availableRoutes and no pageToken. Does not acquire leases.
         appendKeys:
           type: array
           items:
@@ -7159,6 +7164,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        longPollUntil:
+          type: string
+          format: date-time
+          description: Wait for a nonempty first page until this time or the server cap. Requires nonempty availableRoutes and no pageToken. Does not acquire leases.
         appendKeys:
           type: array
           items:
@@ -7277,6 +7286,7 @@ components:
         longPollUntil:
           type: string
           format: date-time
+          description: Wait for the first successful acquisition until this time or an earlier server cap, then return an empty lease list. Omitted or past means immediate.
         leaseDuration:
           type: string
           description: Duration string controlling how long acquired leases should be held.

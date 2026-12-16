@@ -41,6 +41,13 @@ Lease history requires `LeaseEventReader` on `WorkflowRuntime` and
 canonical `LeaseEvent` snapshots. Implementations missing the method intentionally
 fail compilation; custom adapters must implement real reads and wrappers must
 forward them. See [coordinated migration](MIGRATION-MANDATORY-LEASE-HISTORY.md).
+
+`PollWorkRequest.LongPollUntil` enables bounded acquisition; the additive
+`ListJobsRequest.LongPollUntil` enables advisory first-page discovery.
+`runtimecore.WorkHintSource` is optional and does not change `Scheduler`.
+See [ready-work polling](GUIDE-READY-WORK-POLLING.md) for the provider contract
+and the reusable Phase A and Phase B gates.
+
 Supplied SQLite and toy runtimes record lease events automatically with existing
 constructors and CLI invocations. See [lease history](GUIDE-LEASE-EVENTS.md) for
 filters, cursor behavior, manual database upgrades and backend integration.

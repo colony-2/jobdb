@@ -65,6 +65,9 @@ func ValidateAlternateRoute(route *Route, after *time.Duration, task *TaskWait) 
 
 // ValidateRoutes checks the identifiers used by listing filters.
 func (req ListJobsRequest) ValidateRoutes() error {
+	if req.LongPollUntil != nil && (len(req.AvailableRoutes) == 0 || req.PageToken != "") {
+		return fmt.Errorf("longPollUntil requires availableRoutes and no pageToken")
+	}
 	if len(req.GoalIDs) != 0 {
 		return ErrJobGoalSemanticsUnsupported
 	}

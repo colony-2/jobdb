@@ -13,6 +13,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/segmentio/ksuid"
 )
 
@@ -44,6 +45,14 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 	if limit <= 0 {
 		limit = 1
 	}
+	source, _ := r.scheduler.(WorkHintSource)
+	return workwait.Run(ctx, req.LongPollUntil, []string{req.TenantId}, req.Routes, r.now, source, func(ctx context.Context) ([]jobdb.ExecutionLease, bool, error) {
+		leases, err := r.pollOnce(ctx, req, selector, workerID, limit)
+		return leases, len(leases) > 0, err
+	})
+}
+
+func (r *Runtime) pollOnce(ctx context.Context, req jobdb.PollWorkRequest, selector WorkSelector, workerID string, limit int) ([]jobdb.ExecutionLease, error) {
 	out := make([]jobdb.ExecutionLease, 0, limit)
 	for len(out) < limit {
 		snapshots, err := r.scheduler.AcquireWork(ctx, WorkRequest{CellNames: req.CellNames,
@@ -52,6 +61,9 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 			MetadataEquals: req.MetadataEquals, Now: r.now(),
 		})
 		if err != nil {
+			if ctx.Err() != nil && len(out) > 0 {
+				return out, nil
+			}
 			return nil, err
 		}
 		if len(snapshots) == 0 {

@@ -113,7 +113,7 @@ func (store handoffStore) VisibleJob(ctx context.Context, key jobdb.JobKey) erro
 
 func (store handoffStore) CancelHandoff(ctx context.Context, receipt goalstate.HandoffReceipt) (status jobdb.SupersedeStatus, err error) {
 	previous := jobdb.JobKey{TenantId: receipt.Key.TenantId, JobId: receipt.Intent.PreviousJobID}
-	err = store.withTx(ctx, func(tx *sql.Tx) error {
+	err = store.withWorkTx(ctx, previous.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		current, err := loadCreationHandoff(ctx, tx, receipt.Key)
 		bound := current.Key.JobId != ""
 		if err == nil && !bound {

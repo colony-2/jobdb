@@ -7,7 +7,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb"
 )
 
-func (r *Runtime) ClearCrashConcern(ctx context.Context, req jobdb.ClearCrashConcernRequest) error {
+func (r *Runtime) ClearCrashConcern(ctx context.Context, req jobdb.ClearCrashConcernRequest) (retErr error) {
 	if err := req.Validate(); err != nil {
 		return err
 	}
@@ -20,6 +20,7 @@ func (r *Runtime) ClearCrashConcern(ctx context.Context, req jobdb.ClearCrashCon
 		return projectErr
 	}
 
+	defer r.engine.hintOnSuccess(&retErr, req.JobKey.TenantId, jobdb.Route{})
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
 	record := r.engine.jobRecords[req.JobKey]

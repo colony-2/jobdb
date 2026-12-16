@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
@@ -19,6 +20,7 @@ import (
 )
 
 type Runtime struct {
+	legacyListPolling   atomic.Bool
 	delegations         *delegationTransport
 	configurationLimits jobdb.ConfigurationLimits
 	raw                 *runtimeapi.Client
@@ -235,7 +237,7 @@ func (r *Runtime) pollWorkOnce(ctx context.Context, req jobdb.PollWorkRequest) (
 		WorkerId:       req.WorkerID,
 		Routes:         routesToAPI(req.Routes),
 		Limit:          req.Limit,
-		LongPollUntil:  req.LongPollUntil,
+		LongPollUntil:  r.longPollDeadline(req.LongPollUntil),
 		LeaseDuration:  toAPIDurationPointer(req.LeaseDuration),
 		MetadataEquals: metadataEquals,
 	}
@@ -339,6 +341,9 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 		PageToken:          stringPtrOrNil(req.PageToken),
 		PageSize:           intPtr(req.PageSize),
 	}
+	if !r.legacyListPolling.Load() {
+		body.LongPollUntil = r.longPollDeadline(req.LongPollUntil)
+	}
 	if len(req.ParentJobIDs) > 0 {
 		parentJobIDs := append([]string(nil), req.ParentJobIDs...)
 		body.ParentJobIds = &parentJobIDs
@@ -390,6 +395,14 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 	}
 
 	resp, err := r.client.ListJobsWithResponse(ctx, req.TenantIds[0], body)
+	if err == nil && body.LongPollUntil != nil && resp.StatusCode() == http.StatusBadRequest {
+		body.LongPollUntil = nil
+		fallback, fallbackErr := r.client.ListJobsWithResponse(ctx, req.TenantIds[0], body)
+		if fallbackErr == nil && fallback.StatusCode() == http.StatusOK && fallback.JSON200 != nil {
+			r.legacyListPolling.Store(true)
+			resp = fallback
+		}
+	}
 	if err != nil {
 		return jobdb.ListJobsResponse{}, jobdb.ClassifyRuntimeIO(err, "http_response", nil, nil)
 	}
@@ -407,6 +420,19 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 		out.Jobs = append(out.Jobs, converted)
 	}
 	return out, nil
+}
+
+func (r *Runtime) longPollDeadline(until *time.Time) *time.Time {
+	if until == nil {
+		return nil
+	}
+	if timeout := r.delegations.original.Timeout; timeout > 0 {
+		margin := min(100*time.Millisecond, timeout/5)
+		if cap := time.Now().Add(timeout - margin); cap.Before(*until) {
+			return &cap
+		}
+	}
+	return until
 }
 
 func (r *Runtime) RegisterJobSchema(ctx context.Context, req jobdb.RegisterJobSchemaRequest) (jobdb.JobSchemaInfo, error) {

@@ -1004,6 +1004,9 @@ type ListJobsRequest struct {
 	JobTasks      *[]JobTaskFilter `json:"jobTasks,omitempty"`
 	JobTypes      *[]string        `json:"jobTypes,omitempty"`
 
+	// LongPollUntil Wait for a nonempty first page until this time or the server cap. Requires nonempty availableRoutes and no pageToken. Does not acquire leases.
+	LongPollUntil *time.Time `json:"longPollUntil,omitempty"`
+
 	// MetadataPredicates Wire-format projection of `MetadataFilter`. Each predicate is a
 	// top-level equality match; multiple `values` on one predicate mean OR
 	// on the same field.
@@ -1142,8 +1145,10 @@ type PollWorkRequest struct {
 	CellNames *[]CellName `json:"cellNames,omitempty"`
 
 	// LeaseDuration Duration string controlling how long acquired leases should be held.
-	LeaseDuration *string    `json:"leaseDuration,omitempty"`
-	Limit         int        `json:"limit"`
+	LeaseDuration *string `json:"leaseDuration,omitempty"`
+	Limit         int     `json:"limit"`
+
+	// LongPollUntil Wait for the first successful acquisition until this time or an earlier server cap, then return an empty lease list. Omitted or past means immediate.
 	LongPollUntil *time.Time `json:"longPollUntil,omitempty"`
 
 	// MetadataEquals Metadata equality predicates applied during polling. Multiple

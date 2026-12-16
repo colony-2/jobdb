@@ -73,7 +73,7 @@ func listJSON(v driver.Value) []byte {
 	}
 }
 
-func (r *Runtime) listCompactJobs(ctx context.Context, req jobdb.ListJobsRequest, pageSize int) (jobdb.ListJobsResponse, error) {
+func (r *Runtime) listCompactJobs(ctx context.Context, db queryer, req jobdb.ListJobsRequest, pageSize int) (jobdb.ListJobsResponse, error) {
 	predicates, err := jobdb.MetadataPredicates(req.MetadataFilter)
 	if err != nil {
 		return jobdb.ListJobsResponse{}, err
@@ -110,7 +110,7 @@ func (r *Runtime) listCompactJobs(ctx context.Context, req jobdb.ListJobsRequest
 	if req.CellNames != nil {
 		allowedCells := []string{}
 		for _, tenant := range req.TenantIds {
-			state, e := loadCells(ctx, r.db, tenant)
+			state, e := loadCells(ctx, db, tenant)
 			if e != nil {
 				return jobdb.ListJobsResponse{}, e
 			}
@@ -258,7 +258,7 @@ SELECT COALESCE(append_key,''),tenant_id,job_id,cell_id,(SELECT name FROM jobdb_
  CASE WHEN pending_wait THEN dependency_wait_id ELSE '' END,
  CASE WHEN pending_wait THEN json_extract(CAST(wait_payload AS TEXT),'$.deadline') ELSE NULL END, record_kind, goal_failure, crash_budget_remaining, resource_resume, ` + currentJobMetadataSQL + `, ` + supersededProjectionSQL + `
 FROM page p ORDER BY created_at_ns DESC,list_key DESC`
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return jobdb.ListJobsResponse{}, err
 	}

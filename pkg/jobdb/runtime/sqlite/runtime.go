@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
@@ -26,6 +25,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/google/uuid"
@@ -364,7 +364,7 @@ func (r *Runtime) submitRestartJobWithParent(ctx context.Context, req jobdb.Subm
 		return jobdb.JobHandle{}, err
 	}
 	var cloneConflict bool
-	err = r.withTx(ctx, func(tx *sql.Tx) error {
+	err = r.withWorkTx(ctx, jobKey.TenantId, jobdb.Route{JobType: jobType}, func(tx *sql.Tx) error {
 		if err := staged.Publish(sctx, sqliterowstore.InTransaction(tx)); err != nil {
 			cloneConflict = errors.Is(err, core.ErrConflict)
 			return err
@@ -409,7 +409,7 @@ func (r *Runtime) CancelJob(ctx context.Context, req jobdb.CancelJobRequest) err
 			return err
 		}
 	}
-	return r.withTx(ctx, func(tx *sql.Tx) error {
+	return r.withWorkTx(ctx, req.JobKey.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		_, err := r.cancelJobTx(ctx, tx, req)
 		return err
 	})
@@ -494,19 +494,10 @@ func (r *Runtime) PollWork(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 		return projectZero0, projectErr
 	}
 
-	for {
+	return workwait.Run(ctx, req.LongPollUntil, []string{req.TenantId}, req.Routes, r.now, sqliteWorkSource{r}, func(ctx context.Context) ([]jobdb.ExecutionLease, bool, error) {
 		leases, err := r.pollOnce(ctx, req)
-		if err != nil || len(leases) > 0 || req.LongPollUntil == nil || !time.Now().Before(*req.LongPollUntil) {
-			return leases, err
-		}
-		timer := time.NewTimer(50 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-	}
+		return leases, len(leases) > 0, err
+	})
 }
 
 func (r *Runtime) pollOnce(ctx context.Context, req jobdb.PollWorkRequest) ([]jobdb.ExecutionLease, error) {
@@ -531,6 +522,9 @@ func (r *Runtime) pollOnce(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 	for len(out) < limit {
 		lease, err := r.acquireOneLease(ctx, req, capSet, metadataPredicates)
 		if err != nil {
+			if len(out) > 0 && workwait.ProbeErr(ctx) != nil {
+				return out, nil
+			}
 			return nil, err
 		}
 		if lease == nil {
@@ -542,8 +536,17 @@ func (r *Runtime) pollOnce(ctx context.Context, req jobdb.PollWorkRequest) ([]jo
 }
 
 func (r *Runtime) acquireOneLease(ctx context.Context, req jobdb.PollWorkRequest, capSet map[jobdb.Route]struct{}, metadataPredicates []normalizedMetadataPredicate) (*executionLease, error) {
+	return probeSQLite(ctx, r.db, func(db probeDB) (*executionLease, error) {
+		return r.acquireOneLeaseOn(ctx, db, req, capSet, metadataPredicates)
+	})
+}
+
+func (r *Runtime) acquireOneLeaseOn(ctx context.Context, db probeDB, req jobdb.PollWorkRequest, capSet map[jobdb.Route]struct{}, metadataPredicates []normalizedMetadataPredicate) (*executionLease, error) {
 	var lease *executionLease
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	err := sqliteTx(ctx, db, func(tx *sql.Tx) error {
+		if err := workwait.ProbeErr(ctx); err != nil {
+			return err
+		}
 		state, err := loadCells(ctx, tx, req.TenantId)
 		if err != nil {
 			return err
@@ -651,7 +654,7 @@ WHERE tenant_id = ? AND job_id = ?`,
 			}
 			break
 		}
-		return nil
+		return workwait.ProbeErr(ctx)
 	})
 	return lease, err
 }
@@ -902,7 +905,12 @@ func (r *Runtime) ListJobs(ctx context.Context, req jobdb.ListJobsRequest) (jobd
 	} else if pageSize > jobdb.MaxListJobsPageSize {
 		pageSize = jobdb.MaxListJobsPageSize
 	}
-	return r.listCompactJobs(ctx, req, pageSize)
+	return workwait.Run(ctx, req.LongPollUntil, req.TenantIds, req.AvailableRoutes, r.now, sqliteWorkSource{r}, func(ctx context.Context) (jobdb.ListJobsResponse, bool, error) {
+		page, err := probeSQLite(ctx, r.db, func(db probeDB) (jobdb.ListJobsResponse, error) {
+			return r.listCompactJobs(ctx, db, req, pageSize)
+		})
+		return page, err == nil && len(page.Jobs) > 0, err
+	})
 }
 
 func (r *Runtime) GetChapter(ctx context.Context, ref jobdb.ChapterRef) (result jobdb.Chapter, failure error) {

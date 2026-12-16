@@ -1007,6 +1007,7 @@ type ListJobSchemasRequest struct
 type ListJobSchemasResponse struct
   field Schemas []JobSchemaInfo
 type ListJobsRequest struct
+  field LongPollUntil *time.Time `json:",omitempty"`
   field AppendKeys []string
   field CellNames []string
   field GoalIDs []string
@@ -1613,6 +1614,8 @@ func RunClientPayloadConformance func(t *testing.T, harnesses ...Harness)
 func RunCompactListConformance func(t *testing.T, harnesses ...Harness)
 func RunConfigurationConformance func(t *testing.T, rt github.com/colony-2/jobdb/pkg/jobdb.ConsumerRuntime)
 func RunLeaseEventConformance func(t *testing.T, harnesses ...Harness)
+func RunLongPollConformance func(t *testing.T, harnesses ...Harness)
+func RunLongPollTimerConformance func(t *testing.T, harnesses ...Harness)
 func RunParentIdentityConformance func(t *testing.T, harnesses ...Harness)
 func RunResourceBackoffConformance func(t *testing.T, h ResourceBackoffHarness)
 func RunRouteConformance func(t *testing.T, harnesses ...Harness)
@@ -2024,6 +2027,10 @@ func ValidateSubmissionApplicationPayload func(ctx context.Context, job github.c
 type WaitingTaskSnapshot struct
   field JobType string
   field Task TaskWork
+type WorkHint = github.com/colony-2/jobdb/pkg/jobdb/internal/workwait.Hint
+type WorkHintSource interface
+  method NextEligibleAt func(ctx context.Context, tenantID string, routes []github.com/colony-2/jobdb/pkg/jobdb.Route, now time.Time) (at time.Time, ok bool, err error)
+  method SubscribeWorkHints func(ctx context.Context) (<-chan WorkHint, error)
 type WorkKind string
 const WorkKindJob WorkKind = "JOB"
 const WorkKindTask WorkKind = "TASK"

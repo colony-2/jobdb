@@ -11,7 +11,7 @@ import (
 
 var _ jobdb.JobDeletionRuntime = (*Runtime)(nil)
 
-func (r *Runtime) DeleteJobs(ctx context.Context, req jobdb.DeleteJobsRequest) (jobdb.DeleteJobsResponse, error) {
+func (r *Runtime) DeleteJobs(ctx context.Context, req jobdb.DeleteJobsRequest) (response jobdb.DeleteJobsResponse, retErr error) {
 	if err := req.Validate(); err != nil {
 		return jobdb.DeleteJobsResponse{}, err
 	}
@@ -40,6 +40,11 @@ func (r *Runtime) DeleteJobs(ctx context.Context, req jobdb.DeleteJobsRequest) (
 	for _, id := range req.JobIDs {
 		ids[id] = true
 	}
+	defer func() {
+		if retErr == nil && response.DeletedCount > 0 {
+			r.engine.hintWork(req.TenantID, jobdb.Route{})
+		}
+	}()
 	r.engine.mu.Lock()
 	defer r.engine.mu.Unlock()
 	var matches []*jobRecord

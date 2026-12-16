@@ -23,7 +23,9 @@ func (e *ToyEngine) LoadHandoff(ctx context.Context, key jobdb.JobKey, requestID
 }
 
 func (e *ToyEngine) VisibleJob(ctx context.Context, key jobdb.JobKey) error {
-	e.mu.Lock()
+	if err := lockProbe(ctx, &e.mu); err != nil {
+		return err
+	}
 	defer e.mu.Unlock()
 	return e.visibleJobLocked(key)
 }
@@ -37,8 +39,14 @@ func (e *ToyEngine) visibleJobLocked(key jobdb.JobKey) error {
 }
 
 func (e *ToyEngine) CancelHandoff(ctx context.Context, receipt goalstate.HandoffReceipt) (jobdb.SupersedeStatus, error) {
+	var changed bool
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer func() {
+		e.mu.Unlock()
+		if changed {
+			e.hintWork(receipt.Key.TenantId, jobdb.Route{})
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -56,6 +64,7 @@ func (e *ToyEngine) CancelHandoff(ctx context.Context, receipt goalstate.Handoff
 	}
 	current.Status = status
 	e.handoffs[receipt.Key] = current
+	changed = true
 	return status, nil
 }
 

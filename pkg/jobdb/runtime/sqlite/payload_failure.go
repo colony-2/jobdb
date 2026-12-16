@@ -21,7 +21,7 @@ func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, 
 		return err
 	}
 	outcome := ch.Body.(jobdb.JobAttemptOutcomeChapter).Outcome.(jobdb.AppErrorOutcome)
-	return r.withTx(ctx, func(tx *sql.Tx) error {
+	return r.withWorkTx(ctx, key.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		row, err := r.loadJobRowTx(ctx, tx, key)
 		if err != nil {
 			return err
