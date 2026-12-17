@@ -227,7 +227,7 @@ func newRuntimeServerWithDevSecretListing(runtime jobdb.ConsumerRuntime, tokens 
 	strict := runtimeapi.NewConsumerStrictHandlerWithOptions(server, middlewares, strictOptions)
 	handler := runtimeapi.ConsumerHandlerFromMux(strict, router)
 	devHandler := server.devSecretHandler(listDevSecrets)
-	return projectCatalogHandler(runtime, projectResourceHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	main := projectCatalogHandler(runtime, projectResourceHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := r.Context().Value(projectRequestKey{}).(string); ok {
 			// Preserve the original protected handler's denial before revealing
 			// catalog state. Successful reads require an active installation;
@@ -303,7 +303,8 @@ func newRuntimeServerWithDevSecretListing(runtime jobdb.ConsumerRuntime, tokens 
 			}
 		}
 		handler.ServeHTTP(w, r)
-	}))), nil
+	})))
+	return cellSecretAdminHandler(runtime, main), nil
 }
 
 func rejectLegacyPollWorkFields(r *http.Request) error {

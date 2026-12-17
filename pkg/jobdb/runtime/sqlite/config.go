@@ -42,9 +42,11 @@ type Config struct {
 	MaxChapterApplicationPayloadBytes int64
 	ConfigurationLimits               jobdb.ConfigurationLimits
 	// SecretProvider is independent of job storage and remains caller-owned.
-	// If nil, a development store opens at <main database>.secrets.db (or in memory).
+	// If nil and no binding is supplied, a development store opens at <main database>.secrets.db (or in memory).
 	SecretProvider jobdb.SecretProvider
-	SecretLimits   jobdb.SecretLimits
+	// CellSecretBinding is an alternative to SecretProvider. Its members are caller-owned.
+	CellSecretBinding *CellSecretBinding
+	SecretLimits      jobdb.SecretLimits
 	// DSN is passed to modernc.org/sqlite. If empty, DBPath is used.
 	DSN string
 	// DBPath is the durable SQLite database path used when DSN is empty.
@@ -77,6 +79,7 @@ type Runtime struct {
 	configurationStore *configuration.SQLStore
 	secretProvider     jobdb.SecretProvider
 	devSecrets         *sqlitesecrets.Store
+	cellSecretStore    *sqlitesecrets.Store
 	secretLimits       jobdb.SecretLimits
 	db                 *sql.DB
 	ownsDB             bool
@@ -101,6 +104,9 @@ func New(db *sql.DB, opts ...Option) (*Runtime, error) {
 	}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if err := validateCellSecretBinding(cfg.secretProvider, cfg.cellSecretBinding); err != nil {
+		return nil, err
 	}
 	if cfg.maxChapterApplicationPayloadBytes < 0 {
 		return nil, fmt.Errorf("chapter application payload limit cannot be negative")
@@ -140,14 +146,14 @@ func New(db *sql.DB, opts ...Option) (*Runtime, error) {
 		secretProvider:                    cfg.secretProvider,
 		secretLimits:                      cfg.secretLimits,
 	}
-	if rt.secretProvider == nil {
+	if cfg.secretProvider == nil && cfg.cellSecretBinding == nil {
 		rt.devSecrets, err = openDefaultSecrets(context.Background(), db, cfg.secretLimits)
 		if err != nil {
 			_ = chapterStore.Close(context.Background())
 			return nil, err
 		}
-		rt.secretProvider = rt.devSecrets
 	}
+	rt.bindCellSecrets(cfg.cellSecretBinding)
 	return rt, nil
 }
 
@@ -156,6 +162,9 @@ func New(db *sql.DB, opts ...Option) (*Runtime, error) {
 func NewFromConfig(ctx context.Context, cfg Config) (*Runtime, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := validateCellSecretBinding(cfg.SecretProvider, cfg.CellSecretBinding); err != nil {
+		return nil, err
 	}
 	if cfg.MaxChapterApplicationPayloadBytes < 0 {
 		return nil, fmt.Errorf("chapter application payload limit cannot be negative")
@@ -207,7 +216,7 @@ func NewFromConfig(ctx context.Context, cfg Config) (*Runtime, error) {
 		workerID = defaultWorkerID()
 	}
 	var store *sqlitesecrets.Store
-	if cfg.SecretProvider == nil {
+	if cfg.SecretProvider == nil && cfg.CellSecretBinding == nil {
 		store, err = openDefaultSecrets(ctx, db, cfg.SecretLimits)
 		if err != nil {
 			_ = chapterStore.Close(ctx)
@@ -245,9 +254,7 @@ func NewFromConfig(ctx context.Context, cfg Config) (*Runtime, error) {
 		secretProvider:                    cfg.SecretProvider,
 		secretLimits:                      cfg.SecretLimits,
 	}
-	if store != nil {
-		rt.secretProvider = store
-	}
+	rt.bindCellSecrets(cfg.CellSecretBinding)
 	return rt, nil
 }
 
@@ -282,6 +289,7 @@ type runtimeOptions struct {
 	maxChapterApplicationPayloadBytes int64
 	configurationLimits               jobdb.ConfigurationLimits
 	secretProvider                    jobdb.SecretProvider
+	cellSecretBinding                 *CellSecretBinding
 	secretLimits                      jobdb.SecretLimits
 	logger                            *slog.Logger
 	workerID                          string

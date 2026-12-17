@@ -22,6 +22,7 @@ import (
 type providerFile struct {
 	Version                  int             `json:"version"`
 	MaxParallel              int             `json:"max_parallel"`
+	CellSecretAdminProvider  string          `json:"cell_secret_admin_provider"`
 	DevelopmentAdminProvider string          `json:"development_admin_provider"`
 	LogSelections            bool            `json:"log_selections"`
 	Providers                []providerEntry `json:"providers"`
@@ -42,6 +43,7 @@ func (e providerEntry) processConfig() secretplugin.ProcessConfig {
 
 type configuredSecrets struct {
 	provider jobdb.SecretProvider
+	binding  *sqliteruntime.CellSecretBinding
 	admin    *sqlitesecrets.Store
 	closers  []func() error
 }
@@ -55,7 +57,7 @@ func (c *configuredSecrets) close() error {
 	return errors.Join(errs...)
 }
 
-func openSecretProviders(ctx context.Context, path string) (*configuredSecrets, error) {
+func openSecretProviders(ctx context.Context, path string, sqliteRuntime ...bool) (*configuredSecrets, error) {
 	out := &configuredSecrets{}
 	if path == "" {
 		return out, nil
@@ -101,6 +103,9 @@ func openSecretProviders(ctx context.Context, path string) (*configuredSecrets, 
 	if cfg.DevelopmentAdminProvider != "" && seen[cfg.DevelopmentAdminProvider] != "sqlite" {
 		return nil, bad
 	}
+	if id := cfg.CellSecretAdminProvider; id != "" && (len(sqliteRuntime) == 0 || !sqliteRuntime[0] || cfg.Providers[0].ID != id || seen[id] != "sqlite") {
+		return nil, bad
+	}
 	ok := false
 	defer func() {
 		if !ok {
@@ -141,7 +146,11 @@ func openSecretProviders(ctx context.Context, path string) (*configuredSecrets, 
 			slog.Info("secret provider selected", "tenant", s.TenantID, "job", s.JobID, "name", s.Name, "provider", s.ProviderID)
 		}
 	}
-	out.provider, err = secretproviders.New(members, options)
+	if cfg.CellSecretAdminProvider != "" {
+		out.binding, err = sqliteruntime.NewCellSecretBinding(cfg.CellSecretAdminProvider, members, options)
+	} else {
+		out.provider, err = secretproviders.New(members, options)
+	}
 	if err != nil {
 		return nil, err
 	}

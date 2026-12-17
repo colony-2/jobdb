@@ -27,22 +27,29 @@ func TestPluginCollectionThroughRuntimeAndWorkflow(t *testing.T) {
 		for _, transport := range []string{"embedded", "http"} {
 			t.Run(backend+"/"+transport, func(t *testing.T) {
 				ctx := celltest.Context(context.Background())
+				caller := jobdb.WithCellSecretAdminCaller(ctx, "admin")
+				edit := jobdb.WithCellSecretAdministration(caller, "admin", "tenant", jobdb.CellSecretEdit)
 				external := fixture(t)
 				local, err := sqlitesecrets.Open(ctx, filepath.Join(t.TempDir(), "secrets.db"), jobdb.SecretLimits{})
 				require.NoError(t, err)
 				t.Cleanup(func() { local.Close() })
 				require.NoError(t, local.Set(ctx, "tenant", "password", "local-password"))
 				require.NoError(t, local.Set(ctx, "tenant", "token", "local-override"))
-				collection, err := secretproviders.New([]secretproviders.Member{{ID: "local", Provider: local}, {ID: "external", Provider: external}}, secretproviders.Options{})
+				members := []secretproviders.Member{{ID: "local", Provider: local}, {ID: "external", Provider: external}}
+				collection, err := secretproviders.New(members, secretproviders.Options{})
 				require.NoError(t, err)
 				var runtime jobdb.WorkflowRuntime
+				var cellAdmin jobdb.CellSecretAdmin
 				if backend == "toy" {
 					runtime = toy.New(toy.WithSecretProvider(collection), toy.WithProjects(celltest.UnrestrictedProjects{}))
 				} else {
-					r, err := sqliteruntime.NewFromConfig(ctx, sqliteruntime.Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db"), SecretProvider: collection})
+					binding, err := sqliteruntime.NewCellSecretBinding("local", members, secretproviders.Options{})
+					require.NoError(t, err)
+					r, err := sqliteruntime.NewFromConfig(ctx, sqliteruntime.Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db"), CellSecretBinding: binding})
 					require.NoError(t, err)
 					t.Cleanup(func() { r.Close(ctx) })
 					runtime = r
+					cellAdmin = r
 				}
 				if transport == "http" {
 					s := httptest.NewServer(celltest.Handler(remote.NewServer(runtime)))
@@ -52,6 +59,16 @@ func TestPluginCollectionThroughRuntimeAndWorkflow(t *testing.T) {
 				}
 				job, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobType: "test", Metadata: json.RawMessage(`{"lease":{"AuthorizedNotAfter":"2099-01-01T00:00:00Z","Cell":{"cellId":"forged","cell":"forged","cellRepo":"example.test/forged"}}}`), Data: jobdb.NewTaskDataOrPanic(1)}})
 				require.NoError(t, err)
+				key := jobdb.CellKey{TenantID: "tenant", CellID: job.CellID}
+				newName, newRepo := "test", "example.test/test"
+				if cellAdmin != nil {
+					registry := runtime.(jobdb.CellRuntime)
+					cell, err := registry.GetCell(ctx, key)
+					require.NoError(t, err)
+					newName, newRepo = "renamed", "example.test/renamed"
+					_, err = registry.UpdateCell(ctx, jobdb.UpdateCellRequest{CellKey: key, IfMatch: `"` + cell.Revision + `"`, Name: &newName, Repo: &newRepo})
+					require.NoError(t, err)
+				}
 				lease, err := runtime.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: job.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "test"}}, LeaseDuration: time.Minute})
 				require.NoError(t, err)
 				require.NotNil(t, lease)
@@ -69,6 +86,17 @@ func TestPluginCollectionThroughRuntimeAndWorkflow(t *testing.T) {
 				require.Nil(t, echoed.Principal)
 				old := lease.(jobdb.RenewableExecutionLease)
 				require.Equal(t, old.LeaseExpiry(), echoed.Lease.AuthorizedNotAfter)
+				if cellAdmin != nil {
+					item, err := cellAdmin.SetCellSecretOverride(edit, jobdb.SetCellSecretOverrideRequest{CellKey: key, Name: "token", IfAbsent: true})
+					require.NoError(t, err)
+					result, err := lease.ResolveSecrets(ctx, []string{"token"})
+					require.NoError(t, err)
+					require.Equal(t, jobdb.SecretValue{ProviderID: "local"}, result.Secrets["token"])
+					require.NoError(t, cellAdmin.RemoveCellSecretOverride(edit, jobdb.RemoveCellSecretOverrideRequest{CellKey: key, Name: "token", ExpectedRevision: item.Revision}))
+					result, err = lease.ResolveSecrets(ctx, []string{"token"})
+					require.NoError(t, err)
+					require.Equal(t, jobdb.SecretValue{ProviderID: "local", Value: "local-override"}, result.Secrets["token"])
+				}
 				require.NoError(t, local.Remove(ctx, "tenant", "token"))
 				r, err = lease.ResolveSecrets(ctx, []string{"password", "token"})
 				require.NoError(t, err)
@@ -121,7 +149,7 @@ func TestPluginCollectionThroughRuntimeAndWorkflow(t *testing.T) {
 					require.True(t, fresh.Secrets["token"].LeaseBound)
 					return jobdb.NewTaskDataOrPanic("done"), nil
 				}}
-				job, err = celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobType: worker.Name(), Data: jobdb.NewTaskDataOrPanic(1)}})
+				job, err = celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: newName, CellRepo: newRepo, TenantId: "tenant", JobType: worker.Name(), Data: jobdb.NewTaskDataOrPanic(1)}})
 				require.NoError(t, err)
 				runnable, err := workflow.GetJobForRun(ctx, runtime, workflow.GetJobForRunRequest{JobKey: job.JobKey, JobWorker: worker, LeaseDuration: time.Minute})
 				require.NoError(t, err)

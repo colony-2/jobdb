@@ -22,6 +22,8 @@ info:
 servers:
   - url: https://jobdb-runtime.example.com
 tags:
+  - name: cell-secret-administration
+    description: Protected optional SQLite administration. Every response is Cache-Control no-store.
   - name: configuration
     description: Tenant configuration administration and lease-authorized reads.
   - name: jobs
@@ -37,6 +39,95 @@ tags:
 security:
   - bearerAuth: []
 paths:
+  /v1/projects/{projectId}/cells/{cellId}/secret-overrides:
+    parameters:
+      - {name: projectId, in: path, required: true, schema: {type: string}}
+      - {name: cellId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [cell-secret-administration]
+      operationId: listCellSecretOverrides
+      description: Requires a trusted inventory decision for the project. Lists explicit overrides only, never stored values or inherited names.
+      responses:
+        '200':
+          description: Metadata ordered by override name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [overrides]
+                properties:
+                  overrides:
+                    type: array
+                    items: {$ref: '#/components/schemas/CellSecretOverride'}
+        '400': {description: Invalid request}
+        '403': {description: No trusted inventory decision for this project; lease credentials cannot grant access}
+        '404': {description: Unknown project or cell not a member of this project}
+        '413': {description: Inventory exceeds the metadata limit}
+        '500': {description: Storage operation failed}
+        '501': {description: No bound SQLite override store}
+        '503': {description: Storage unavailable}
+  /v1/projects/{projectId}/cells/{cellId}/secret-overrides/{name}:
+    parameters:
+      - {name: projectId, in: path, required: true, schema: {type: string}}
+      - {name: cellId, in: path, required: true, schema: {type: string}}
+      - name: name
+        in: path
+        required: true
+        description: Secret name, encoded as one path segment and decoded once.
+        schema: {type: string, minLength: 1}
+    put:
+      tags: [cell-secret-administration]
+      operationId: setCellSecretOverride
+      description: Requires a trusted edit decision for this project. With neither conditional header, creates or replaces unconditionally.
+      parameters:
+        - name: If-None-Match
+          in: header
+          description: Use an asterisk for atomic create-if-absent. Cannot be combined with If-Match.
+          schema: {type: string, enum: ['*']}
+        - {$ref: '#/components/parameters/CellSecretIfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              additionalProperties: false
+              properties:
+                value: {type: string, writeOnly: true, description: An empty string is a present override.}
+      responses:
+        '200':
+          description: Committed metadata, without the value.
+          headers:
+            ETag: {description: Strong quoted opaque revision for this override., schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CellSecretOverride'}
+        '400': {description: Invalid input or malformed or conflicting preconditions}
+        '403': {description: No trusted edit decision for this project; lease credentials cannot grant access}
+        '404': {description: Unknown project or cell not a member of this project}
+        '408': {description: The request body did not arrive before the read deadline; no change was made}
+        '412': {description: Valid precondition not satisfied; no change was made}
+        '413': {description: Request or metadata exceeds the limit}
+        '500': {description: Storage operation failed}
+        '501': {description: No bound SQLite override store}
+        '503': {description: Storage unavailable or the server could not enforce the body read deadline}
+    delete:
+      tags: [cell-secret-administration]
+      operationId: removeCellSecretOverride
+      description: Requires a trusted edit decision for this project. With no If-Match, removal is idempotent.
+      parameters:
+        - {$ref: '#/components/parameters/CellSecretIfMatch'}
+      responses:
+        '204': {description: Override removed or already absent on unconditional removal}
+        '400': {description: Invalid input or unsupported precondition}
+        '403': {description: No trusted edit decision for this project; lease credentials cannot grant access}
+        '404': {description: Unknown project or cell not a member of this project}
+        '412': {description: Missing override or revision mismatch; no change was made}
+        '413': {description: Input exceeds the limit}
+        '500': {description: Storage operation failed}
+        '501': {description: No bound SQLite override store}
+        '503': {description: Storage unavailable}
   /v1/capabilities/job-supersession:
     get:
       operationId: getJobSupersessionCapability
@@ -4444,6 +4535,11 @@ components:
       name: X-JobDB-Lease-Token
       description: Cell name is required and must resolve to an explicitly created, active cell in the tenant. Optional cellRepo asserts the repository mapping; it never creates a cell. Missing cells return not_found. Normal leases may submit to all registered active cells in their tenant; an explicit delegation cellNames list narrows the allowed targets. Delegation restrictions always apply. Cell names, including root, grant no special authority. Job IDs remain unique across the tenant. Existing jobs and restarts retain their repository snapshots.
   parameters:
+    CellSecretIfMatch:
+      name: If-Match
+      in: header
+      description: Single strong quoted opaque override revision. Weak tags, wildcards, lists and repeated headers are not accepted.
+      schema: {type: string}
     TenantId:
       name: tenantId
       in: path
@@ -4582,6 +4678,15 @@ components:
       schema:
         type: string
   schemas:
+    CellSecretOverride:
+      type: object
+      required: [projectId, cellId, name, revision]
+      additionalProperties: false
+      properties:
+        projectId: {type: string}
+        cellId: {type: string}
+        name: {type: string}
+        revision: {type: string, description: Opaque value-independent revision.}
     LeaseEventType:
       type: string
       enum: [lease_acquired, lease_renewed]

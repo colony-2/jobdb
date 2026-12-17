@@ -19,19 +19,23 @@ import (
 )
 
 func newSecretsCmd() *cobra.Command {
-	var tenant, baseURL string
-	root := &cobra.Command{Use: "secrets", Short: "Manage SQLite development/prototype secrets", Args: cobra.NoArgs}
+	var tenant, baseURL, cellID string
+	root := &cobra.Command{Use: "secrets", Short: "Manage SQLite development secrets or authorized cell overrides", Args: cobra.NoArgs}
 	addProjectSelector(root, &tenant, true)
+	root.PersistentFlags().StringVar(&cellID, "cell-id", "", "immutable cell ID for protected secret override administration")
 	root.PersistentFlags().StringVarP(&baseURL, "url", "u", "http://127.0.0.1:9047", "SQLite runtime server URL")
 	root.AddCommand(&cobra.Command{
 		Use: "list", Short: "List SQLite development secret names as JSON (no values)", Args: cobra.NoArgs,
-		Long: "Print names only from the selected SQLite development store. Requires a trusted development listener; do not expose this route on public ingress.",
+		Long: "With --cell-id, print explicit override names, scope and revisions; requires trusted deployment authorization. Without --cell-id, print project default names only from a trusted development listener; do not expose that route on public ingress.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if tenant == "" {
 				return fmt.Errorf("--project is required: %w", jobdb.ErrInvalidSecretRequest)
 			}
 			if !utf8.ValidString(tenant) {
 				return fmt.Errorf("--project must be valid UTF-8: %w", jobdb.ErrInvalidSecretRequest)
+			}
+			if cmd.Flags().Changed("cell-id") {
+				return runCellSecretAdmin(cmd, baseURL, jobdb.CellKey{TenantID: tenant, CellID: cellID}, "list", "", "", false, "")
 			}
 			target, err := devSecretURL(baseURL, tenant, "list")
 			if err != nil {
@@ -72,9 +76,13 @@ func newSecretsCmd() *cobra.Command {
 		},
 	})
 	for _, op := range []string{"set", "remove"} {
-		var valueFile string
-		cmd := &cobra.Command{Use: op + " NAME", Short: op + " a project secret (SQLite development only)", Args: cobra.ExactArgs(1)}
+		var valueFile, expectedRevision string
+		var ifAbsent bool
+		cmd := &cobra.Command{Use: op + " NAME", Short: op + " a development project secret or a protected cell override", Args: cobra.ExactArgs(1)}
+		cmd.Flags().StringVar(&expectedRevision, "if-match", "", "require this override revision (requires --cell-id)")
 		if op == "set" {
+			cmd.Flags().BoolVar(&ifAbsent, "if-absent", false, "only create a new override (requires --cell-id)")
+			cmd.MarkFlagsMutuallyExclusive("if-match", "if-absent")
 			cmd.Aliases = []string{"add"}
 			cmd.Flags().StringVarP(&valueFile, "value-file", "f", "", "UTF-8 value file, or - for stdin (required)")
 		}
@@ -87,6 +95,15 @@ func newSecretsCmd() *cobra.Command {
 			}
 			if args[0] == "" || !utf8.ValidString(args[0]) {
 				return fmt.Errorf("secret name must be nonempty UTF-8: %w", jobdb.ErrInvalidSecretRequest)
+			}
+			if cmd.Flags().Changed("cell-id") {
+				if cmd.Flags().Changed("if-match") && !secretsutil.CellAdminRevision(expectedRevision) {
+					return fmt.Errorf("--if-match requires an opaque revision from the cell secret API: %w", jobdb.ErrInvalidSecretRequest)
+				}
+				return runCellSecretAdmin(cmd, baseURL, jobdb.CellKey{TenantID: tenant, CellID: cellID}, op, args[0], valueFile, ifAbsent, expectedRevision)
+			}
+			if cmd.Flags().Changed("if-match") || cmd.Flags().Changed("if-absent") {
+				return fmt.Errorf("secret override preconditions require --cell-id: %w", jobdb.ErrInvalidSecretRequest)
 			}
 			body := map[string]string{"name": args[0]}
 			if op == "set" {

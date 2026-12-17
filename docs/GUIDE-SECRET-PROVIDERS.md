@@ -25,6 +25,7 @@ type SecretResolveRequest struct {
 }
 
 type SecretLeaseContext struct {
+    Cell               jobdb.ResolvedCell
     LeaseID            string
     WorkerID           string
     LeaseExpiresAt     time.Time
@@ -35,6 +36,15 @@ type SecretLeaseContext struct {
 The broker supplies verified tenant, job, principal, and lease identity. Job
 application metadata comes from the stored job and can contain submitter-provided
 data; it cannot extend lease authority. The provider never receives a lease token.
+
+In protocol v1, `lease.cell` carries the verified job's stored owning-cell ID
+(`cell_id`) and name (`name`). The existing `repo` field still carries the
+job's stored repository unchanged. These are ownership fields from the job
+snapshot, not caller hints, app metadata, or a fresh registry lookup. Registry
+renames and repository edits do not change them for an existing job. There is
+no protocol or handshake bump: older v1 plugins can ignore the additive cell
+field, and older hosts may omit it. Do not assume that a request without a
+cell ID supplies cell-specific authority.
 
 Return only requested names you authorize. Omit denied or unknown names, return
 an empty map if none apply, and preserve empty strings as valid values. Backend
@@ -232,6 +242,74 @@ split into chunks; partial lines are emitted immediately once received.
 These are operator logs, not job history or secret-resolution responses. Returned
 errors remain sanitized, and JobDB does not log secret response values or plugin
 arguments/environment. A plugin's own diagnostic text is forwarded as written.
+
+## SQLite cell secret overrides
+
+A fresh authorized lease read checks the job's immutable project and owning-cell
+IDs for an explicit override. A present empty value wins. Removing an override
+reveals the same project's default on the next fresh read, with no restart or
+cache invalidation. If neither exists, the selected SQLite provider omits the
+name and the rest of the provider collection can supply it as before. Reads
+without a cell ID check defaults only. These changes do not alter workflow
+attempt caching, lease checks, or the collection's failure behavior.
+
+The built-in SQLite sidecar supports overrides without a config change. If using
+a provider file, set `"cell_secret_admin_provider": "local"` only when `local`
+is the **first** configured member and is of type `sqlite`. This enables override
+reads and binds administration to that same store without reordering providers.
+Invalid opt-ins fail startup. Without the setting, configured collections stay
+defaults-only; toy cannot opt in. `development_admin_provider` is independent
+and continues to govern only the legacy project-default development routes.
+The override table is added without rewriting existing defaults. The sidecar is
+plaintext: protect the file, its directory, and backups as you would any secret
+store.
+
+### Authorization and clients
+
+Neither the bundled SQLite server nor its development listener grants access by
+itself. After authenticating the caller, trusted middleware or embedding code
+records the verified subject with `jobdb.WithCellSecretAdminCaller`. Separately,
+it uses `jobdb.WithCellSecretAdministration` to record a positive decision for
+that subject, the exact project ID, and the `inventory` or `edit` operation.
+JobDB requires both context entries and matches the subject exactly before
+checking project and cell state. On denial or evaluator failure, do not attach
+a decision. Never populate either entry from a client assertion, job lease,
+or cell registry or configuration permission. Retired cells can be managed by
+their retained IDs; an override never transfers to a different ID. Publishing
+or upgrading JobDB does not configure this deployment authorization.
+
+```sh
+jobdb secrets list --project PROJECT_ID --cell-id CELL_ID --url https://jobdb.example
+jobdb secrets set TOKEN --project PROJECT_ID --cell-id CELL_ID --url https://jobdb.example --value-file ./token --if-absent
+jobdb secrets remove TOKEN --project PROJECT_ID --cell-id CELL_ID --url https://jobdb.example --if-match REVISION
+```
+
+The CLI forwards `JOBDB_BEARER_TOKEN` to the configured endpoint. A deployment
+must verify the credential; the CLI cannot grant authority. Use a UTF-8 value
+file or `--value-file -` for stdin, including zero bytes. Set accepts either
+`--if-absent` or `--if-match`, and remove accepts `--if-match`; omitting them is
+unconditional. Without `--cell-id`, the legacy development CLI and routes are
+unchanged.
+
+The [HTTP contract](../openapi/jobdb-runtime.yaml) lists metadata under
+`GET /v1/projects/{projectId}/cells/{cellId}/secret-overrides`. `PUT` and `DELETE`
+address a name as one encoded path segment. Use `If-None-Match: *` to create only
+if absent, or a single strong `If-Match` (quote the opaque revision) to replace or
+remove only that revision. A stale precondition returns `412` without changing
+the row. The successful `PUT` returns the committed metadata and strong `ETag`.
+Inventory includes only explicit names, scope and revisions; there is no API to
+read stored values for administration. The HTTP routes always return `no-store`.
+The protected `PUT` bounds body reads by the request deadline and returns
+`408` if it expires. Middleware that wraps the HTTP response writer must expose
+`SetReadDeadline` or `Unwrap`; otherwise the protected write is rejected with
+`503` before JobDB reads the body.
+
+Go clients can use the optional `jobdb.CellSecretAdmin` on an embedded SQLite
+runtime or `remote.Runtime`. `IfAbsent` and `ExpectedRevision` are optional;
+pass raw, unquoted revisions. A stale precondition is
+`jobdb.ErrCellSecretPreconditionFailed`. Go embedders of a configured collection
+can use `sqlite.NewCellSecretBinding` with `Config.CellSecretBinding` or
+`WithCellSecretBinding` instead of injecting a plain `SecretProvider`.
 
 ## Embed a collection in another host
 

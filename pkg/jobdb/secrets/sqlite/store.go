@@ -79,6 +79,11 @@ func Open(ctx context.Context, path string, limits jobdb.SecretLimits) (*Store, 
 	if _, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS secrets (tenant_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(tenant_id,name))`); err != nil {
 		return nil, fail
 	}
+	if _, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS cell_secret_overrides (
+		tenant_id TEXT NOT NULL, cell_id TEXT NOT NULL, name TEXT NOT NULL,
+		value TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(tenant_id,cell_id,name))`); err != nil {
+		return nil, fail
+	}
 	ok = true
 	return &Store{db: db, maxResponseBytes: limits.WithDefaults().MaxResponseBytes}, nil
 }
@@ -140,6 +145,19 @@ func (s *Store) Remove(ctx context.Context, tenant, name string) error {
 }
 
 func (s *Store) ResolveSecrets(ctx context.Context, req jobdb.SecretResolveRequest) (jobdb.SecretResolveResult, error) {
+	return s.resolveSecrets(ctx, req, false)
+}
+
+// OverrideProvider returns a view that resolves cell overrides before defaults.
+func (s *Store) OverrideProvider() jobdb.SecretProvider { return overrideProvider{s} }
+
+type overrideProvider struct{ store *Store }
+
+func (provider overrideProvider) ResolveSecrets(ctx context.Context, req jobdb.SecretResolveRequest) (jobdb.SecretResolveResult, error) {
+	return provider.store.resolveSecrets(ctx, req, true)
+}
+
+func (s *Store) resolveSecrets(ctx context.Context, req jobdb.SecretResolveRequest, overrides bool) (jobdb.SecretResolveResult, error) {
 	result := jobdb.SecretResolveResult{Secrets: map[string]jobdb.SecretValue{}}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -149,7 +167,13 @@ func (s *Store) ResolveSecrets(ctx context.Context, req jobdb.SecretResolveReque
 	var size int64
 	for _, name := range req.Names {
 		var value string
-		err := tx.QueryRowContext(ctx, "SELECT value FROM secrets WHERE tenant_id=? AND name=?", req.TenantID, name).Scan(&value)
+		err := sql.ErrNoRows
+		if overrides && req.Lease.Cell.CellID != "" {
+			err = tx.QueryRowContext(ctx, `SELECT value FROM cell_secret_overrides WHERE tenant_id=? AND cell_id=? AND name=?`, req.TenantID, req.Lease.Cell.CellID, name).Scan(&value)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			err = tx.QueryRowContext(ctx, "SELECT value FROM secrets WHERE tenant_id=? AND name=?", req.TenantID, name).Scan(&value)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

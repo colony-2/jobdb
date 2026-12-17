@@ -179,13 +179,21 @@ Set JOBDB_BEARER_TOKEN if your deployment requires bearer authentication.`}
 }
 
 func configurationClient(baseURL string) (*remote.Runtime, error) {
-	base, err := url.Parse(baseURL)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, fmt.Errorf("--url (-u) must be an HTTP(S) server URL without credentials, query, or fragment")
+	base, err := administrationServerURL(baseURL)
+	if err != nil {
+		return nil, err
 	}
 	client := &http.Client{Transport: configurationAuthTransport{token: os.Getenv("JOBDB_BEARER_TOKEN")}}
-	runtime, err := remote.NewProjectRuntime(strings.TrimRight(base.String(), "/"), client)
+	runtime, err := remote.NewProjectRuntime(base, client)
 	return runtime, configuration.SafeError(err)
+}
+
+func administrationServerURL(baseURL string) (string, error) {
+	base, err := url.Parse(baseURL)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return "", fmt.Errorf("--url (-u) must be an HTTP(S) server URL without credentials, query, or fragment")
+	}
+	return strings.TrimRight(base.String(), "/"), nil
 }
 
 type configurationAuthTransport struct{ token string }

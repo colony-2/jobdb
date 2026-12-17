@@ -129,12 +129,14 @@ func runToy(ctx context.Context, listenAddr string, providersFile string, limits
 }
 
 func runSQLite(ctx context.Context, listenAddr string, cfg sqliteruntime.Config, providersFile string) error {
-	providers, err := openSecretProviders(ctx, providersFile)
+	providers, err := openSecretProviders(ctx, providersFile, true)
 	if err != nil {
 		return err
 	}
 	defer providers.close()
-	if providers.provider != nil {
+	if providers.binding != nil {
+		cfg.CellSecretBinding = providers.binding
+	} else if providers.provider != nil {
 		cfg.SecretProvider = providers.provider
 	}
 	runtime, err := sqliteruntime.NewFromConfig(ctx, cfg)
@@ -143,7 +145,7 @@ func runSQLite(ctx context.Context, listenAddr string, cfg sqliteruntime.Config,
 	}
 	// Also closes resources when listener creation fails before ServeHTTP cleanup.
 	defer runtime.Close(context.Background())
-	if providers.provider == nil {
+	if providers.provider == nil && providers.binding == nil && cfg.SecretProvider == nil && cfg.CellSecretBinding == nil {
 		slog.Info("secret provider ready", "provider", "sqlite", "type", "sqlite", "automatic", true, "development_admin", true)
 	}
 	log.Printf("using SQLite runtime")

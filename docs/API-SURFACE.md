@@ -30,6 +30,12 @@ retained HTTP constructors and exact function-type changes.
 [scoped configuration](GUIDE-Scoped-Configuration.md) for authorization and
 revision behavior.
 
+`CellSecretAdmin` is an optional metadata-only API supported by the SQLite
+runtime and its remote client. It does not add methods to `ConsumerRuntime`
+or provide permission to read secret values. For trusted decision wiring,
+conditional writes and the matching CLI and HTTP contracts, see
+[SQLite cell secret overrides](GUIDE-SECRET-PROVIDERS.md#sqlite-cell-secret-overrides).
+
 The shared `runtimecore.GoalScheduler` and `runtimetest` consumer inputs likewise
 require retained operations only. Core's temporary legacy attachment method
 forwards through optional `GoalCandidateMutator`; absence returns an error

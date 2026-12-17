@@ -45,7 +45,11 @@ func TestCellWireCompatibility(t *testing.T) {
 			LeaseID: "lease", WorkerID: "worker", LeaseExpiresAt: expiry, AuthorizedNotAfter: expiry,
 		},
 	}
-	raw, err := proto.Marshal(encodeRequest(req))
+	encoded := encodeRequest(req)
+	require.Equal(t, req.Lease.Cell.CellID, encoded.GetLease().GetCell().GetCellId())
+	require.Equal(t, req.Lease.Cell.Cell, encoded.GetLease().GetCell().GetName())
+	require.Equal(t, req.Lease.Cell.CellRepo, encoded.GetLease().GetCell().GetRepo())
+	raw, err := proto.Marshal(encoded)
 	require.NoError(t, err)
 	require.NoError(t, (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, legacy))
 
