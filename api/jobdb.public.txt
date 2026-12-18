@@ -65,6 +65,7 @@ type ArtifactUpload struct
 func AsDuration func(t time.Duration) *Duration
 func AssignArtifactKey func(art Artifact, key ArtifactKey)
 func AuthorizeCell func(ctx context.Context, tenant string, id string, permission string) error
+func AuthorizeCommentWrite func(ctx context.Context, key JobKey) (string, error)
 func AuthorizeDependencyRead func(ctx context.Context, key JobKey) error
 func AuthorizeJobCancellation func(ctx context.Context, key JobKey) error
 func AuthorizeJobRead func(ctx context.Context, key JobKey) error
@@ -187,6 +188,9 @@ type ChapterMetadataValue struct
   field Map map[string]ChapterMetadataValue
 type ChapterOutcome interface
 func ChapterPayloadFailure func(ch Chapter) bool
+type ChapterPositionV2 struct
+  field Ordinal int64 `json:"ordinal"`
+  field Position int64 `json:"position"`
 type ChapterRef struct
   field LeaseID string
   field LeaseToken string
@@ -208,6 +212,40 @@ func CloneExecutionState func(s ExecutionState) ExecutionState
 func CloneGoalFailure func(f *GoalFailure) *GoalFailure
 func CloneResourceBackoffRequest func(r ResourceBackoffRequest) (ResourceBackoffRequest, error)
 func CloneRoute func(route *Route) *Route
+type CommentAudience string
+const CommentHumanOnly CommentAudience = "human-only"
+const CommentInformTask CommentAudience = "inform-task"
+type CommentPageV2 struct
+  field Comments []CommentV2 `json:"comments"`
+  field Through int64 `json:"through"`
+  field NextAfter *int64 `json:"nextAfter,omitempty"`
+type CommentReadV2 struct
+  field JobKey JobKey
+  field Task *CommentTaskAccess
+type CommentStartupV2 struct
+  field LastResultOrdinal *int64 `json:"lastResultOrdinal,omitempty"`
+  field Through int64 `json:"through"`
+type CommentTaskAccess struct
+  field JobKey JobKey
+  field LeaseID string
+  field WorkerID string
+  field LeaseToken string
+type CommentV2 struct
+  field ID string `json:"id"`
+  field Sequence int64 `json:"sequence"`
+  field Anchor int64 `json:"anchor"`
+  field RecordedAt time.Time `json:"recordedAt"`
+  field Audience CommentAudience `json:"audience"`
+  field Payload []byte `json:"payloadBase64"`
+  field Artifacts []StoredArtifact `json:"artifacts,omitempty"`
+type CommentsV2 interface
+  method CommentStartupV2 func(context.Context, CommentTaskAccess) (CommentStartupV2, error)
+  method GetCommentV2 func(context.Context, GetCommentV2Request) (CommentV2, error)
+  method ListCommentsV2 func(context.Context, ListCommentsV2Request) (CommentPageV2, error)
+  method ListMixedChaptersV2 func(context.Context, ListMixedChaptersV2Request) (MixedChapterPageV2, error)
+  method ListStartupCommentsV2 func(context.Context, CommentTaskAccess, CommentStartupV2, int64, int) (CommentPageV2, error)
+  method OpenCommentArtifactV2 func(context.Context, OpenCommentArtifactV2Request) (ArtifactReader, error)
+  method PostCommentV2 func(context.Context, PostCommentV2Request) (CommentV2, error)
 type CompleteExecutionRequest struct
   field ClientPayloadUpdate *ClientPayloadUpdate
   field Status string
@@ -298,6 +336,7 @@ type DelegationOrdinalRange struct
   field Start int64 `json:"start"`
   field End int64 `json:"end"`
 type DelegationPermissions struct
+  field ReadComments bool `json:"comments.read,omitempty"`
   field ResourceBackoff bool `json:"resource.backoff,omitempty"`
   field CreateCells *DelegationNames `json:"cells.create,omitempty"`
   field Submit *DelegationSubmitPermission `json:"jobs.submit,omitempty"`
@@ -407,6 +446,12 @@ var ErrCellSecretAdminUnsupported error
 var ErrCellSecretPreconditionFailed error
 var ErrChapterApplicationPayloadTooLarge error
 var ErrChapterNotFound error
+var ErrCommentJobTerminal error
+var ErrCommentNotFound error
+var ErrCommentNotReady error
+var ErrCommentRetryConflict error
+var ErrCommentStaleAnchor error
+var ErrCommentsUnsupported error
 var ErrConfigurationConditionRequired error
 var ErrConfigurationFailed error
 var ErrConfigurationForbidden error
@@ -428,6 +473,7 @@ var ErrGoalNotFound error
 var ErrInvalidAppendRequest error
 var ErrInvalidCell *CellError
 var ErrInvalidCellPageToken *CellError
+var ErrInvalidComment error
 var ErrInvalidConfigurationRequest error
 var ErrInvalidCrashConcernRequest error
 var ErrInvalidDependency error
@@ -634,6 +680,9 @@ type FailGoalRequest struct
   field Message string `json:"message"`
 method FailGoalRequest.Validate func() error
 type FieldName string
+type GetCommentV2Request struct
+  embedded CommentReadV2 CommentReadV2
+  field ID string
 type GetConfigurationRequest struct
   field JobKey JobKey
   field LeaseID string
@@ -991,6 +1040,11 @@ type ListChaptersRequest struct
   field JobKey JobKey
   field StartOrdinal int64
   field EndOrdinal *int64
+type ListCommentsV2Request struct
+  embedded CommentReadV2 CommentReadV2
+  field After int64
+  field Through *int64
+  field Limit int
 type ListDependencyWaitsRequest struct
   field TenantId string `json:"tenantId"`
   field ConsumerJobID string `json:"consumerJobId,omitempty"`
@@ -1067,6 +1121,12 @@ method ListLeaseEventsRequest.UnmarshalJSON func(raw []byte) error
 type ListLeaseEventsResponse struct
   field Events []LeaseEvent `json:"events"`
   field NextPageToken string `json:"nextPageToken,omitempty"`
+type ListMixedChaptersV2Request struct
+  field JobKey JobKey
+  field StartOrdinal int64
+  field After *ChapterPositionV2
+  field Snapshot *MixedChapterSnapshotV2
+  field Limit int
 type ListProjectsRequest struct
   field Name string
   field PageToken string
@@ -1088,6 +1148,17 @@ func MetadataPredicates func(filter MetadataFilter) ([]MetadataPredicate, error)
 type MetadataVersion int64
 method MetadataVersion.MarshalJSON func() ([]byte, error)
 method MetadataVersion.UnmarshalJSON func(raw []byte) error
+type MixedChapterPageV2 struct
+  field Snapshot MixedChapterSnapshotV2
+  field Items []MixedChapterV2
+  field Next *ChapterPositionV2
+type MixedChapterSnapshotV2 struct
+  field ThroughOrdinal int64 `json:"throughOrdinal"`
+  field ThroughSequence int64 `json:"throughSequence"`
+type MixedChapterV2 struct
+  embedded ChapterPositionV2 ChapterPositionV2
+  field Chapter *Chapter
+  field Interlude *CommentV2
 type ModuleBuildInfo struct
   field Path string
   field Version string
@@ -1112,6 +1183,9 @@ type NonRetryableError interface
 func NormalizeCellRepo func(s string) (string, error)
 func NormalizeJSON func(raw encoding/json.RawMessage) encoding/json.RawMessage
 func NormalizeLeaseEventRequest func(r ListLeaseEventsRequest) (ListLeaseEventsRequest, error)
+type OpenCommentArtifactV2Request struct
+  embedded GetCommentV2Request GetCommentV2Request
+  field Name string
 func ParseJobKey func(s string) (JobKey, error)
 type PayloadContribution struct
   field Location string `json:"location"`
@@ -1127,6 +1201,13 @@ type PollWorkRequest struct
   field LongPollUntil *time.Time
   field LeaseDuration time.Duration
   field MetadataEquals []MetadataPredicate
+type PostCommentV2Request struct
+  field JobKey JobKey
+  field Anchor int64
+  field RetryKey string
+  field Payload []byte
+  field Audience CommentAudience
+  field ArtifactUploads []ArtifactUpload
 type PrimaryGoalSelectionAuthorizer func(context.Context, GoalKey, ResolvedCell) error
 type Project struct
   field ID string `json:"id"`
@@ -1563,6 +1644,7 @@ func ValidateResourceTaskCheckpoint func(checkpoint Chapter, declaration Chapter
 func WithCellAuthority func(ctx context.Context, a CellAuthority) context.Context
 func WithCellSecretAdminCaller func(ctx context.Context, subject string) context.Context
 func WithCellSecretAdministration func(ctx context.Context, subject string, projectID string, operation CellSecretAdminOperation) context.Context
+func WithCommentWriteAuthorizer func(ctx context.Context, authorize func(context.Context, JobKey) (string, error)) context.Context
 func WithJobCancellationAuthorizer func(ctx context.Context, authorize JobCancellationAuthorizer) context.Context
 func WithJobReadAuthorizer func(ctx context.Context, authorize JobReadAuthorizer) context.Context
 func WithPrimaryGoalSelectionAuthorizer func(ctx context.Context, authorize PrimaryGoalSelectionAuthorizer) context.Context
@@ -1587,6 +1669,7 @@ type Store struct
 method Store.Append func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey, chapter github.com/colony-2/jobdb/pkg/jobdb/runtime/core.EncodedChapter) error
 method Store.ClonePrefix func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ClonePrefixRequest) error
 method Store.Close func(ctx context.Context) error
+method Store.CommentViewInTx func(ctx context.Context, tx *database/sql.Tx, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, terminal bool, write bool) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.CommentView, error)
 method Store.Count func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey) (int64, error)
 method Store.Create func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey, initial github.com/colony-2/jobdb/pkg/jobdb/runtime/core.EncodedChapter) error
 method Store.ExecutionProvenanceCeiling func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey) (*int64, error)
@@ -1734,6 +1817,54 @@ type ClonePrefixRequest struct
   field DestinationKey ChapterLogKey
   field LastOrdinal int64
   field Append *EncodedChapter
+type CommentFile struct
+  field Descriptor github.com/colony-2/jobdb/pkg/jobdb.StoredArtifact
+  field Data []byte
+method CommentFile.Reader func() github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader
+type CommentGuard interface
+  method WithCommentView func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.CommentReadV2, bool, func(CommentView) error) error
+type CommentInvocationAction uint8
+type CommentInvocationBinding struct
+  field JobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey
+  field LeaseID string
+  field WorkerID string
+  field Namespace string
+  field ID string
+type CommentInvocationStore interface
+  method UpdateCommentInvocationV2 func(context.Context, CommentInvocationBinding, CommentInvocationAction, time.Time) error
+  method ValidateCommentInvocationV2 func(context.Context, CommentInvocationBinding) error
+type CommentRange struct
+  field After int64
+  field Through int64
+  field MinAnchor int64
+  field MaxAnchor *int64
+  field TaskOnly bool
+  field Limit int
+type CommentService struct
+  field Guard CommentGuard
+  field Projects github.com/colony-2/jobdb/pkg/jobdb.ProjectAdmission
+  field PayloadLimit int64
+  field Now func() time.Time
+method CommentService.CommentStartupV2 func(ctx context.Context, task github.com/colony-2/jobdb/pkg/jobdb.CommentTaskAccess) (github.com/colony-2/jobdb/pkg/jobdb.CommentStartupV2, error)
+method CommentService.GetCommentV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.GetCommentV2Request) (comment github.com/colony-2/jobdb/pkg/jobdb.CommentV2, err error)
+method CommentService.ListCommentsV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.ListCommentsV2Request) (github.com/colony-2/jobdb/pkg/jobdb.CommentPageV2, error)
+method CommentService.ListMixedChaptersV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.ListMixedChaptersV2Request) (github.com/colony-2/jobdb/pkg/jobdb.MixedChapterPageV2, error)
+method CommentService.ListStartupCommentsV2 func(ctx context.Context, task github.com/colony-2/jobdb/pkg/jobdb.CommentTaskAccess, snapshot github.com/colony-2/jobdb/pkg/jobdb.CommentStartupV2, after int64, limit int) (github.com/colony-2/jobdb/pkg/jobdb.CommentPageV2, error)
+method CommentService.OpenCommentArtifactV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.OpenCommentArtifactV2Request) (artifact github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, err error)
+method CommentService.PostCommentV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.PostCommentV2Request) (github.com/colony-2/jobdb/pkg/jobdb.CommentV2, error)
+type CommentState struct
+  field Tail int64
+  field Through int64
+  field Terminal bool
+type CommentView interface
+  method Append func(comment github.com/colony-2/jobdb/pkg/jobdb.CommentV2, key string, fingerprint string, files []CommentFile) error
+  method Get func(id string, taskOnly bool) (github.com/colony-2/jobdb/pkg/jobdb.CommentV2, error)
+  method LastResultOrdinal func() (*int64, error)
+  method List func(CommentRange) ([]github.com/colony-2/jobdb/pkg/jobdb.CommentV2, error)
+  method ListNumbered func(start int64, through int64, limit int) ([]github.com/colony-2/jobdb/pkg/jobdb.Chapter, error)
+  method Open func(id string, name string) (github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, error)
+  method Retry func(key string) (comment github.com/colony-2/jobdb/pkg/jobdb.CommentV2, fingerprint string, err error)
+  method State func() (CommentState, error)
 type CompletionMutation struct
   field ClientPayloadUpdate *github.com/colony-2/jobdb/pkg/jobdb.ClientPayloadUpdate
   field Identity LeaseIdentity
@@ -1757,6 +1888,7 @@ type Config struct
   field SecretLimits github.com/colony-2/jobdb/pkg/jobdb.SecretLimits
   field Scheduler Scheduler
   field Chapters ChapterLog
+  field Comments CommentGuard
   field Schemas SchemaStore
   field Now func() time.Time
 type CreateJobRequest struct
@@ -1801,6 +1933,7 @@ func ExecutionCompletion func(ctx context.Context, r executionHistoryReader, req
 type HandoffIntent = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffIntent
 type HandoffReceipt = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffReceipt
 func IsAppendWorker func(worker string) bool
+func IsCommentTaskResult func(chapter github.com/colony-2/jobdb/pkg/jobdb.Chapter) (bool, error)
 type JobDeletionScheduler interface
   method DeleteJobs func(context.Context, DeleteJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.DeleteJobsResponse, error)
 type JobLeaseRequest struct
@@ -1865,6 +1998,8 @@ type ListJobsRequest struct
 type ListJobsResponse struct
   field Jobs []StoredJob
   field NextPageToken string
+const MaxCommentArtifactBytes untyped int = 33554432
+const MaxCommentArtifacts untyped int = 32
 func NewRuntime func(cfg Config) (*Runtime, error)
 func NewSchemaRegistry func(cfg SchemaRegistryConfig) (*SchemaRegistry, error)
 type PreparedJob = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.Prepared
@@ -1886,6 +2021,8 @@ type ProvenanceChapterSource interface
   method ExecutionProvenanceCeiling func(context.Context, ChapterLogKey) (*int64, error)
   method ReadProvenanceChapterPage func(context.Context, ProvenanceChapterPageRequest) (ProvenanceChapterPage, error)
 func ReadExecutionProvenance func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ReadExecutionProvenanceRequest, authorize func(context.Context) error, source ProvenanceChapterSource) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionProvenance, error)
+const RefreshCommentInvocation CommentInvocationAction = 2
+const RegisterCommentInvocation CommentInvocationAction = 1
 type RescheduleMutation struct
   field DependencyWait *github.com/colony-2/jobdb/pkg/jobdb.DependencyWait
   field Identity LeaseIdentity
@@ -1906,6 +2043,7 @@ type ResourceBackoffScheduler interface
   method ReplayResourceBackoffReceipt func(context.Context, ResourceBackoffMutation) (github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffReceipt, error)
   method RescheduleResourceBackoff func(context.Context, ResourceBackoffMutation) (github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffReceipt, error)
   method ResourceBackoffCapability func(context.Context) (github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffCapability, error)
+const RevokeCommentInvocation CommentInvocationAction = 3
 type Runtime struct
   embedded ProjectCatalog github.com/colony-2/jobdb/pkg/jobdb.ProjectCatalog
   embedded Service *github.com/colony-2/jobdb/pkg/jobdb/configuration.Service
@@ -2496,6 +2634,10 @@ type TaskCall struct
   field Policy RunPolicy `json:"policy"`
   field Catch []CatchRule `json:"-"`
   field Alternate *TaskAlternateAfter `json:"alternate,omitempty"`
+type TaskCommentSubscriptionV2 struct
+  field Startup []github.com/colony-2/jobdb/pkg/jobdb.CommentV2
+  field Snapshot github.com/colony-2/jobdb/pkg/jobdb.CommentStartupV2
+method TaskCommentSubscriptionV2.Listen func(ctx context.Context, callback func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.CommentV2) error) (context.CancelFunc, error)
 type TaskCompletion struct
   field JobKey JobKey
   field Step int64
@@ -2514,10 +2656,14 @@ method TaskContext.ClientPayload func() encoding/json.RawMessage
 method TaskContext.ClientPayloadRevision func() int64
 method TaskContext.Context func() context.Context
 method TaskContext.CreateDelegation func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.CreateDelegationRequest) (github.com/colony-2/jobdb/pkg/jobdb.RenewableExecutionLease, error)
+method TaskContext.GetCommentV2 func(ctx context.Context, id string) (github.com/colony-2/jobdb/pkg/jobdb.CommentV2, error)
 method TaskContext.GetConfiguration func(ctx context.Context) (ConfigurationSnapshot, error)
 method TaskContext.Job func() JobHandle
+method TaskContext.ListCommentsV2 func(ctx context.Context, after int64, through *int64, limit int) (github.com/colony-2/jobdb/pkg/jobdb.CommentPageV2, error)
+method TaskContext.OpenCommentArtifactV2 func(ctx context.Context, id string, name string) (github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, error)
 method TaskContext.ResolveSecrets func(ctx context.Context, names []string) (SecretResolveResult, error)
 method TaskContext.ResolveSecretsFresh func(ctx context.Context, names []string) (SecretResolveResult, error)
+method TaskContext.StartCommentsV2 func(ctx context.Context) (*TaskCommentSubscriptionV2, error)
 method TaskContext.StartOrAppendJob func(ctx context.Context, req StartOrAppendJob) (JobHandle, error)
 method TaskContext.SubmitJob func(ctx context.Context, submit SubmitJob) (JobHandle, error)
 method TaskContext.SubmitRestartJob func(ctx context.Context, restart SubmitRestartJobRequest) (JobHandle, error)
@@ -2679,6 +2825,7 @@ type Runtime struct
 method Runtime.ArchiveJobSchema func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobSchemaKey) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
 method Runtime.CancelJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.CancelJobRequest) error
 method Runtime.ClearCrashConcern func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ClearCrashConcernRequest) error
+method Runtime.CommentStartupV2 func(ctx context.Context, task github.com/colony-2/jobdb/pkg/jobdb.CommentTaskAccess) (result github.com/colony-2/jobdb/pkg/jobdb.CommentStartupV2, err error)
 method Runtime.CompleteTaskIfWaiting func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.CompleteTaskIfWaitingRequest) error
 method Runtime.CreateCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CreateCellRequest) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.CreateDelegation func(ctx context.Context, parent github.com/colony-2/jobdb/pkg/jobdb.ExecutionLease, req github.com/colony-2/jobdb/pkg/jobdb.CreateDelegationRequest) (github.com/colony-2/jobdb/pkg/jobdb.RenewableExecutionLease, error)
@@ -2689,6 +2836,7 @@ method Runtime.EditJobMetadata func(ctx context.Context, key github.com/colony-2
 method Runtime.GetCell func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.Cell, error)
 method Runtime.GetCellConfiguration func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetChapter func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ChapterRef) (github.com/colony-2/jobdb/pkg/jobdb.Chapter, error)
+method Runtime.GetCommentV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.GetCommentV2Request) (result github.com/colony-2/jobdb/pkg/jobdb.CommentV2, err error)
 method Runtime.GetConfiguration func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.GetConfigurationRequest) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method Runtime.GetDependencyWait func(ctx context.Context, k github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitKey) (github.com/colony-2/jobdb/pkg/jobdb.DependencyWaitInfo, error)
 method Runtime.GetJob func(ctx context.Context, jobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey) (github.com/colony-2/jobdb/pkg/jobdb.JobInfo, error)
@@ -2701,13 +2849,19 @@ method Runtime.ImportLease func(ctx context.Context, capability LeaseCapability)
 method Runtime.ListCellSecretOverrides func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.CellKey) ([]github.com/colony-2/jobdb/pkg/jobdb.CellSecretOverride, error)
 method Runtime.ListCells func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ListCellsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListCellsResponse, error)
 method Runtime.ListChapters func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListChaptersRequest) ([]github.com/colony-2/jobdb/pkg/jobdb.Chapter, error)
+method Runtime.ListCommentsV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.ListCommentsV2Request) (result github.com/colony-2/jobdb/pkg/jobdb.CommentPageV2, err error)
 method Runtime.ListDependencyWaits func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListDependencyWaitsResponse, error)
 method Runtime.ListJobSchemas func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobSchemasRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobSchemasResponse, error)
 method Runtime.ListJobs func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListJobsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListJobsResponse, error)
 method Runtime.ListLeaseEvents func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListLeaseEventsResponse, error)
+method Runtime.ListMixedChaptersV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.ListMixedChaptersV2Request) (github.com/colony-2/jobdb/pkg/jobdb.MixedChapterPageV2, error)
 method Runtime.ListProjects func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ListProjectsRequest) (github.com/colony-2/jobdb/pkg/jobdb.ListProjectsResponse, error)
+method Runtime.ListStartupCommentsV2 func(ctx context.Context, task github.com/colony-2/jobdb/pkg/jobdb.CommentTaskAccess, snapshot github.com/colony-2/jobdb/pkg/jobdb.CommentStartupV2, after int64, limit int) (result github.com/colony-2/jobdb/pkg/jobdb.CommentPageV2, err error)
 method Runtime.OpenArtifact func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ArtifactRef) (github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, error)
+method Runtime.OpenCommentArtifactV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.OpenCommentArtifactV2Request) (github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, error)
+method Runtime.OpenCommentInvocationV2 func(ctx context.Context, task github.com/colony-2/jobdb/pkg/jobdb.CommentTaskAccess, currentToken func() string) (context.Context, func() error, error)
 method Runtime.PollWork func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.PollWorkRequest) ([]github.com/colony-2/jobdb/pkg/jobdb.ExecutionLease, error)
+method Runtime.PostCommentV2 func(ctx context.Context, request github.com/colony-2/jobdb/pkg/jobdb.PostCommentV2Request) (result github.com/colony-2/jobdb/pkg/jobdb.CommentV2, err error)
 method Runtime.PutChapter func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.PutChapterRequest) error
 method Runtime.ReadExecutionProvenance func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ReadExecutionProvenanceRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionProvenance, error)
 method Runtime.RegisterJobSchema func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RegisterJobSchemaRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
@@ -2894,6 +3048,8 @@ method Runtime.SubmitRestartJob func(ctx context.Context, req github.com/colony-
 method Runtime.SubmitRestartJobWithLeaseByID func(ctx context.Context, parentJobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SupportsJobSupersession func() bool
 method Runtime.UpdateCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.UpdateCellRequest) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
+method Runtime.UpdateCommentInvocationV2 func(ctx context.Context, binding github.com/colony-2/jobdb/pkg/jobdb/runtime/core.CommentInvocationBinding, action github.com/colony-2/jobdb/pkg/jobdb/runtime/core.CommentInvocationAction, expiry time.Time) error
+method Runtime.ValidateCommentInvocationV2 func(ctx context.Context, binding github.com/colony-2/jobdb/pkg/jobdb/runtime/core.CommentInvocationBinding) error
 method Runtime.ValidateExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string) (github.com/colony-2/jobdb/pkg/jobdb.LeaseValidity, error)
 func StartEmbeddedRuntime func(ctx context.Context, opts ...Option) (*EmbeddedRuntime, error)
 func WithBlobStoreURI func(uri string) Option

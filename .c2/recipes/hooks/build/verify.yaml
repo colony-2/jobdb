@@ -161,6 +161,8 @@ state:
           go generate ./pkg/jobdb/internal/runtimeapi ./pkg/jobdb/internal/projectapi ./pkg/jobdb/runtime/remote
           sha256sum -c "$scratch/generated.sha256"
           go run ./cmd/jobdb-api-snapshot -packages api/packages.txt -check api/jobdb.public.txt
+          printf '%s\n' 'Command: go test -race -count=1 -p=2 -timeout=5m -v -exec <non-root launcher> ./pkg/jobdb/chapterstore/postgres ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/remote ./pkg/workflow -run ^TestCommentsV2'
+          go test -race -count=1 -p=2 -timeout=5m -v -exec "python3 $PWD/scripts/verify-test-exec.py" ./pkg/jobdb/chapterstore/postgres ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/remote ./pkg/workflow -run '^TestCommentsV2'
           printf '%s\n' "Command: go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/remote ./pkg/workflow -run '^(TestLongPollPhase(A|B)|TestCoreLongPoll|TestLongPoll.*HTTP|TestWorkerLongPoll.*|TestLastLeaseUpdateFormat14Upgrade)$'"
           go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/remote ./pkg/workflow -run '^(TestLongPollPhase(A|B)|TestCoreLongPoll|TestLongPoll.*HTTP|TestWorkerLongPoll.*|TestLastLeaseUpdateFormat14Upgrade)$'
           printf '%s\n' "Command: go test -count=1 -p=2 -timeout=3m -v ./pkg/jobdb/internal/workwait ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/internal/toyimpl -run '^TestLongPoll(PhaseBHintClosure|HintClosureUsesFallback|PreservesCommittedLease|SQLiteContention|ToyContention)$'"

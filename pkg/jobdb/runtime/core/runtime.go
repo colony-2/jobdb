@@ -14,6 +14,7 @@ import (
 // backend ports. Its methods are being moved here from concrete runtimes.
 type Runtime struct {
 	jobdb.ProjectCatalog
+	commentOperations
 	projects jobdb.ProjectAdmission
 
 	maxChapterApplicationPayloadBytes int64
@@ -26,6 +27,8 @@ type Runtime struct {
 	schemas            *SchemaRegistry
 	now                func() time.Time
 }
+
+type commentOperations = CommentService
 
 var _ jobdb.WorkflowRuntime = (*Runtime)(nil)
 
@@ -43,6 +46,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	}
 	return &Runtime{
 		ProjectCatalog: cfg.Projects, projects: cfg.Projects,
+		commentOperations:                 CommentService{Guard: cfg.Comments, Projects: cfg.Projects, PayloadLimit: cfg.MaxChapterApplicationPayloadBytes, Now: cfg.Now},
 		maxChapterApplicationPayloadBytes: cfg.MaxChapterApplicationPayloadBytes,
 		Service:                           &configuration.Service{Store: cfg.Configurations, Limits: cfg.ConfigurationLimits, Projects: cfg.Projects},
 		cellConfigurations:                cfg.CellConfigurations,

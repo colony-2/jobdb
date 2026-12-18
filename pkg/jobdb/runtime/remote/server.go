@@ -255,6 +255,9 @@ func newRuntimeServerWithDevSecretListing(runtime jobdb.ConsumerRuntime, tokens 
 		if !prepareCellRequest(w, r) {
 			return
 		}
+		if server.serveComments(w, r) {
+			return
+		}
 		if !server.prepareDelegationRequest(w, r) {
 			return
 		}

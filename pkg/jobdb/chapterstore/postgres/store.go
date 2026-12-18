@@ -20,6 +20,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/pagination"
 	postgresrows "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/postgres"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/commentstore"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 )
 
@@ -220,6 +221,14 @@ func (s *Store) OpenArtifact(ctx context.Context, lookup runtimecore.ArtifactLoo
 
 func storyKey(key runtimecore.ChapterLogKey) story.Key {
 	return story.Key{AnthologyID: key.JobKey.TenantId, StoryID: key.JobKey.JobId}
+}
+
+// CommentViewInTx opens the chapter-side provider view in a native scheduler
+// transaction. The caller must first check job visibility and task authority,
+// and serialize scheduler mutations against posts. Read transactions must use
+// a repeatable snapshot; writes must use the same transaction as the fence.
+func (s *Store) CommentViewInTx(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, terminal, write bool) (runtimecore.CommentView, error) {
+	return commentstore.NewSQLView(ctx, tx, key, true, terminal, write)
 }
 
 func toStoryChapter(encoded runtimecore.EncodedChapter) (story.Chapter, error) {

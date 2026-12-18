@@ -27,7 +27,7 @@ func appendTestRestriction(t *testing.T, token string, p jobdb.DelegationPermiss
 	t.Helper()
 	m, _, _, err := decodeGrant(token, true)
 	require.NoError(t, err)
-	raw, err := json.Marshal(grantStep{"restrict", 1, "test-step", p, d})
+	raw, err := json.Marshal(grantStep{Kind: "restrict", Version: 1, ID: "test-step", Permissions: p, NotAfter: d})
 	require.NoError(t, err)
 	require.NoError(t, m.AddFirstPartyCaveat(raw))
 	next, err := encodeGrant(m)

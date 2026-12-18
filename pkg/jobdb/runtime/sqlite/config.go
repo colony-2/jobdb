@@ -72,6 +72,7 @@ type Runtime struct {
 	resourceSample func() float64
 	resourceFault  func(string) error
 	jobdb.ProjectCatalog
+	commentOperations
 	projects jobdb.ProjectAdmission
 
 	maxChapterApplicationPayloadBytes int64
@@ -153,6 +154,7 @@ func New(db *sql.DB, opts ...Option) (*Runtime, error) {
 			return nil, err
 		}
 	}
+	rt.initComments()
 	rt.bindCellSecrets(cfg.cellSecretBinding)
 	return rt, nil
 }
@@ -254,6 +256,7 @@ func NewFromConfig(ctx context.Context, cfg Config) (*Runtime, error) {
 		secretProvider:                    cfg.SecretProvider,
 		secretLimits:                      cfg.SecretLimits,
 	}
+	rt.initComments()
 	rt.bindCellSecrets(cfg.CellSecretBinding)
 	return rt, nil
 }

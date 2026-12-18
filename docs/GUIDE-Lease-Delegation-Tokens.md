@@ -222,6 +222,8 @@ that JobDB trust domain, and the same `LeaseTokenAudience` (default `jobdb`).
 The signed policy is stateless and portable among those
 replicas; every replica consults the authoritative backend lease. Third-party
 backends must implement or forward read-only `ValidateExecutionLeaseByID`.
+V2 task comment routes additionally check shared invocation state; see the
+[V2 comment provider contract](JOB-COMMENTS-V2.md#provider-contract).
 
 ## Integration acceptance checks
 

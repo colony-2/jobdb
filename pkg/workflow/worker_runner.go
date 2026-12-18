@@ -25,13 +25,14 @@ type workerRunnerOptions struct {
 }
 
 type workerRunner struct {
-	guard     infrastructureGuard
-	handoff   *handoffState
-	beforeRun func(context.Context, ExecutionLease) error
-	runtime   WorkflowRuntime
-	worker    *WorkSet
-	lease     ExecutionLease
-	logger    *slog.Logger
+	commentAPI jobdb.CommentsV2
+	guard      infrastructureGuard
+	handoff    *handoffState
+	beforeRun  func(context.Context, ExecutionLease) error
+	runtime    WorkflowRuntime
+	worker     *WorkSet
+	lease      ExecutionLease
+	logger     *slog.Logger
 
 	jobPolicy          RunPolicy
 	workerID           string
@@ -80,6 +81,7 @@ func newWorkerRunner(runtime WorkflowRuntime, ws *WorkSet, lease ExecutionLease,
 		cell:           cell,
 	}
 	runner.runtime = &guardedRuntime{WorkflowRuntime: runtime, guard: &runner.guard}
+	runner.commentAPI, _ = runtime.(jobdb.CommentsV2)
 	return runner
 }
 

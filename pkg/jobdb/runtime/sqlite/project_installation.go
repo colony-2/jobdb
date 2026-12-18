@@ -45,6 +45,8 @@ var projectInventoryTables = map[string]string{
 	"jobdb_jobs":               "tenant_id", "jobdb_schemas": "tenant_id", "jobdb_cells": "tenant_id", "jobdb_cell_names": "tenant_id", "jobdb_cell_catalog": "tenant_id", "jobdb_cell_requests": "tenant_id",
 	"jobdb_dependency_waits": "tenant_id", "jobdb_dependency_targets": "tenant_id", "jobdb_goal_preparations": "tenant_id", "jobdb_submission_receipts": "tenant_id", "jobdb_lease_events": "tenant_id", "jobdb_configuration": "tenant_id",
 	"jobdb_chapter_stories": "anthology_id", "jobdb_chapter_chapters": "anthology_id", "jobdb_chapter_artifacts": "anthology_id",
+	"jobdb_chapter_comments": "anthology_id", "jobdb_chapter_comment_artifacts": "anthology_id",
+	"jobdb_comment_invocations": "tenant_id",
 }
 
 func validParticipantDigest(s string) bool {
@@ -67,7 +69,7 @@ func inspectProjects(ctx context.Context, conn *sql.Conn, participants string) (
 		return out, e
 	}
 	var tables [][2]string
-	metadataTables, configTables, supersessionTables := 0, 0, 0
+	metadataTables, configTables, supersessionTables, commentTables, invocationTables := 0, 0, 0, 0, 0
 	for rows.Next() {
 		var name, definition string
 		if e = rows.Scan(&name, &definition); e != nil {
@@ -107,6 +109,12 @@ func inspectProjects(ctx context.Context, conn *sql.Conn, participants string) (
 			}
 			supersessionTables++
 		}
+		if name == "jobdb_chapter_comments" || name == "jobdb_chapter_comment_artifacts" {
+			commentTables++
+		}
+		if name == "jobdb_comment_invocations" {
+			invocationTables++
+		}
 		tables = append(tables, [2]string{name, definition})
 	}
 	e = rows.Err()
@@ -114,7 +122,7 @@ func inspectProjects(ctx context.Context, conn *sql.Conn, participants string) (
 	if e != nil {
 		return out, e
 	}
-	if metadataTables == 1 || supersessionTables == 1 || len(tables)-metadataTables-configTables-supersessionTables != len(projectInventoryTables)-5 {
+	if metadataTables == 1 || supersessionTables == 1 || commentTables == 1 || len(tables)-metadataTables-configTables-supersessionTables-commentTables-invocationTables != len(projectInventoryTables)-8 {
 		return out, fmt.Errorf("incomplete SQLite participant schema")
 	}
 	scopes := map[string]bool{}

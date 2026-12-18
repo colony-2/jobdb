@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
+	"github.com/colony-2/jobdb/pkg/jobdb/internal/commentstore"
 )
 
 const driverName = "pgx"
@@ -102,6 +103,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("postgres chapterstore: migrate: %w", err)
+	}
+	if err := commentstore.Migrate(ctx, tx, true); err != nil {
+		return fmt.Errorf("postgres chapterstore: migrate comments: %w", err)
 	}
 	for _, col := range []struct {
 		name       string

@@ -34,6 +34,7 @@ type Config struct {
 	SecretLimits   jobdb.SecretLimits
 	Scheduler      Scheduler
 	Chapters       ChapterLog
+	Comments       CommentGuard
 	Schemas        SchemaStore
 	Now            func() time.Time
 }

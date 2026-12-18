@@ -54,11 +54,12 @@ type grantRoot struct {
 	Ceiling  string      `json:"ceiling"`
 }
 type grantStep struct {
-	Kind        string                      `json:"kind"`
-	Version     int                         `json:"version"`
-	ID          string                      `json:"id"`
-	Permissions jobdb.DelegationPermissions `json:"permissions"`
-	NotAfter    *time.Time                  `json:"notAfter,omitempty"`
+	Kind              string                      `json:"kind"`
+	Version           int                         `json:"version"`
+	ID                string                      `json:"id"`
+	Permissions       jobdb.DelegationPermissions `json:"permissions"`
+	NotAfter          *time.Time                  `json:"notAfter,omitempty"`
+	CommentInvocation string                      `json:"commentInvocation,omitempty"`
 }
 
 // Expiry and route are backend/local snapshots, never authenticated grant bounds.
@@ -69,6 +70,7 @@ type delegationClaims struct {
 	Grant                 jobdb.DelegationInfo
 	Route                 jobdb.Route
 	ExpiresAt             time.Time
+	CommentInvocation     string
 }
 
 func (c delegationClaims) key() jobdb.JobKey {
@@ -197,6 +199,12 @@ func decodeGrant(token string, allowRoot bool) (*macaroon.Macaroon, grantRoot, d
 		if i > 0 && !permissionsSubset(step.Permissions, c.Grant.Permissions) {
 			return invalid()
 		}
+		if step.CommentInvocation != "" {
+			if i != 0 || !step.Permissions.ReadComments || !validCommentInvocationID(step.CommentInvocation) {
+				return invalid()
+			}
+			c.CommentInvocation = step.CommentInvocation
+		}
 		if c.Grant.NotAfter != nil && step.NotAfter != nil && step.NotAfter.After(*c.Grant.NotAfter) {
 			return invalid()
 		}
@@ -229,6 +237,10 @@ func (s *leaseTokenSigner) parseDelegation(token string) (delegationClaims, erro
 	return c, err
 }
 func attenuateGrant(token string, req jobdb.CreateDelegationRequest) (string, delegationClaims, error) {
+	return attenuateGrantForInvocation(token, req, "")
+}
+
+func attenuateGrantForInvocation(token string, req jobdb.CreateDelegationRequest, invocation string) (string, delegationClaims, error) {
 	m, root, c, err := decodeGrant(token, true)
 	if err != nil {
 		return "", c, err
@@ -265,7 +277,14 @@ func attenuateGrant(token string, req jobdb.CreateDelegationRequest) (string, de
 		t := req.NotAfter.UTC()
 		req.NotAfter = &t
 	}
-	step := grantStep{"restrict", 1, uuid.NewString(), req.Permissions, req.NotAfter}
+	if req.Permissions.ReadComments && c.CommentInvocation == "" && (len(m.Caveats()) > 0 || !validCommentInvocationID(invocation)) {
+		return "", c, jobdb.ErrLeasePermissionDenied
+	}
+	step := grantStep{Kind: "restrict", Version: 1, ID: uuid.NewString(), Permissions: req.Permissions, NotAfter: req.NotAfter}
+	if req.Permissions.ReadComments && len(m.Caveats()) == 0 {
+		step.CommentInvocation = invocation
+		c.CommentInvocation = invocation
+	}
 	raw, err := json.Marshal(step)
 	if err != nil {
 		return "", c, err
@@ -362,6 +381,9 @@ func chaptersSubset(c, p *jobdb.DelegationChapters) bool {
 	return true
 }
 func permissionsSubset(c, p jobdb.DelegationPermissions) bool {
+	if c.ReadComments && !p.ReadComments {
+		return false
+	}
 	if c.ResourceBackoff && !p.ResourceBackoff {
 		return false
 	}

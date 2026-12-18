@@ -46,6 +46,7 @@ type workerTaskWait struct {
 // Runtime is an in-memory WorkflowRuntime used by the shared jobdb engine.
 type Runtime struct {
 	jobdb.ProjectCatalog
+	commentOperations
 	projects jobdb.ProjectAdmission
 
 	*configuration.Service
@@ -59,7 +60,9 @@ func New(opts ...Option) *Runtime {
 	if engine.projects == nil {
 		engine.projects = &projectcatalog.Service{Store: &projectcatalog.MemoryStore{}}
 	}
-	return &Runtime{ProjectCatalog: engine.projects, projects: engine.projects, engine: engine, Service: &configuration.Service{Store: &configuration.MemoryStore{Projects: engine.projects}, Limits: engine.configurationLimits, Projects: engine.projects}}
+	runtime := &Runtime{ProjectCatalog: engine.projects, projects: engine.projects, engine: engine, Service: &configuration.Service{Store: &configuration.MemoryStore{Projects: engine.projects}, Limits: engine.configurationLimits, Projects: engine.projects}}
+	runtime.commentOperations = commentOperations{Guard: commentGuard{runtime}, Projects: runtime.projects, PayloadLimit: runtime.ChapterApplicationPayloadLimit(), Now: runtime.now}
+	return runtime
 }
 
 func (r *Runtime) SubmitJob(ctx context.Context, req jobdb.SubmitJobRequest) (jobdb.JobHandle, error) {

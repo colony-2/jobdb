@@ -14,11 +14,25 @@ import (
 // The ctx argument bounds this call, not the issued credential's lifetime.
 // Permissions are never widened. Issued credentials are not individually revoked
 // when the task returns; their deadline and parent liveness still govern access.
+// Comment access is additionally revoked when this invocation ends.
 // Manually constructed contexts and runtimes without LeaseDelegator support return
 // jobdb.ErrLeaseDelegationUnsupported. Offline replay cannot issue credentials.
 func (tc TaskContext) CreateDelegation(ctx context.Context, req jobdb.CreateDelegationRequest) (jobdb.RenewableExecutionLease, error) {
 	if tc.createDelegation == nil {
 		return nil, jobdb.ErrLeaseDelegationUnsupported
+	}
+	if req.Permissions.ReadComments {
+		access, err := tc.comments.access()
+		if err != nil {
+			return nil, err
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		ctx, err = tc.comments.bind(ctx, access)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return tc.createDelegation(ctx, req)
 }

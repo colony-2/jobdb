@@ -29,6 +29,7 @@ type FindTasksWaitingRequest struct {
 }
 
 type TaskContext struct {
+	comments            *taskComments
 	resourceContext     *executionContext
 	cell                jobdb.ResolvedCell
 	executionContext    context.Context
