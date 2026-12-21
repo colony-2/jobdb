@@ -67,6 +67,40 @@ func (s *StagedClone) Discard() error {
 	return s.blobs.discard()
 }
 
+type StagedChapter struct {
+	record storage.ChapterRecord
+	blobs  *stagedBlobs
+}
+
+func (s *Store) StageChapter(ctx context.Context, key story.Key, chapter story.Chapter) (*StagedChapter, error) {
+	if err := s.validateKey(key); err != nil {
+		return nil, err
+	}
+	store := *s
+	blobs := &stagedBlobs{BlobStore: s.blobs}
+	store.blobs = blobs
+	record, err := store.chapterRecordFromStoryChapter(ctx, key, chapter.Ordinal(), chapter)
+	if err != nil {
+		return nil, errors.Join(err, blobs.discard())
+	}
+	return &StagedChapter{record: record, blobs: blobs}, nil
+}
+
+func (s *StagedChapter) Publish(ctx context.Context, rows storage.RowStore, now time.Time) error {
+	_, err := rows.AppendChapter(ctx, s.record, now)
+	return translateRowError(err)
+}
+
+func (s *StagedChapter) Discard() error {
+	return s.blobs.discard()
+}
+
+func (s *Store) ChapterWithRows(ctx context.Context, rows storage.RowStore, key story.Key, ordinal int64) (story.Chapter, error) {
+	store := *s
+	store.rows = rows
+	return store.Chapter(ctx, key, ordinal)
+}
+
 type stagedBlobs struct {
 	storage.BlobStore
 	paths []string

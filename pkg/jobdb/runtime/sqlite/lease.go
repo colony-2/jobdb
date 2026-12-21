@@ -162,6 +162,10 @@ WHERE tenant_id = ? AND job_id = ? AND lease_id = ?`,
 }
 
 func (r *Runtime) CompleteJobWithLeaseByID(ctx context.Context, jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.CompleteExecutionRequest) error {
+	return r.completeJobWithLeaseByID(ctx, jobKey, leaseID, workerID, req)
+}
+
+func (r *Runtime) completeJobWithLeaseByID(ctx context.Context, jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.CompleteExecutionRequest) (retErr error) {
 	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, jobKey.TenantId); projectErr != nil {
 		return projectErr
 	}
@@ -178,33 +182,50 @@ func (r *Runtime) CompleteJobWithLeaseByID(ctx context.Context, jobKey jobdb.Job
 	if err := clientpayload.ValidateUpdate(req.ClientPayloadUpdate, false); err != nil {
 		return err
 	}
-	if req.ClientPayloadUpdate != nil {
-		row, err := r.validateLease(ctx, jobKey, leaseID, workerID)
-		if err != nil {
-			return err
-		}
-		if _, _, err := clientpayload.Apply(row.clientPayload, row.clientPayloadRevision, req.ClientPayloadUpdate); err != nil {
-			return err
-		}
-	}
 	if req.Chapter != nil && jobdb.ChapterPayloadFailure(*req.Chapter) {
 		if len(req.ArtifactUploads) > 0 || req.ClientPayloadUpdate != nil {
 			return fmt.Errorf("payload failure cannot carry uploads or client updates")
 		}
-		return r.completePayloadFailure(ctx, jobKey, *req.Chapter, func(_ *sql.Tx, row jobRow) error { return validateLeaseRow(row, leaseID, workerID, r.now()) })
+		return r.completePayloadFailure(ctx, jobKey, *req.Chapter, func(_ *sql.Tx, row jobRow) error {
+			return validateLeaseRow(row, leaseID, workerID, r.now())
+		})
 	}
 
-	if err := r.ensureCompletionChapter(ctx, jobKey, leaseID, workerID, req); err != nil {
+	row, err := r.loadJobRow(ctx, jobKey)
+	if err != nil {
 		return err
 	}
+	if err := validateLeaseRow(row, leaseID, workerID, r.now()); err != nil {
+		return err
+	}
+	if _, _, err := clientpayload.Apply(row.clientPayload, row.clientPayloadRevision, req.ClientPayloadUpdate); err != nil {
+		return err
+	}
+	chapter, err := r.prepareCompletionChapter(ctx, jobKey, row, req)
+	if err != nil {
+		return err
+	}
+	published := false
+	defer func() {
+		if chapter.staged != nil && !published {
+			if err := chapter.staged.Discard(); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("discard staged completion artifacts: %w", err))
+			}
+		}
+	}()
 	status := completionStatusFromRequest(req.Status)
-	now := r.now()
-	return r.withWorkTx(ctx, jobKey.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
+	var appended bool
+	err = r.withWorkTx(ctx, jobKey.TenantId, jobdb.Route{}, func(tx *sql.Tx) error {
 		row, err := r.loadJobRowTx(ctx, tx, jobKey)
 		if err != nil {
 			return err
 		}
-		if err := validateLeaseRow(row, leaseID, workerID, r.now()); err != nil {
+		acceptedAt := r.now()
+		if err := validateLeaseRow(row, leaseID, workerID, acceptedAt); err != nil {
+			return err
+		}
+		appended, err = r.publishCompletionChapter(ctx, tx, jobKey, row, chapter, acceptedAt)
+		if err != nil {
 			return err
 		}
 		if err := r.updateClientPayloadTx(ctx, tx, row, req.ClientPayloadUpdate); err != nil {
@@ -214,6 +235,7 @@ func (r *Runtime) CompleteJobWithLeaseByID(ctx context.Context, jobKey jobdb.Job
 		if status == "cancelled" {
 			cancelRequested = 1
 		}
+		now := r.now()
 		_, err = tx.ExecContext(ctx, `
 UPDATE jobdb_jobs
 SET archived_at_ns = ?, completion_status = ?, completion_detail = ?,
@@ -227,6 +249,8 @@ WHERE tenant_id = ? AND job_id = ?`,
 		}
 		return waitEngine(ctx, tx, now).Complete(jobKey)
 	})
+	published = err == nil && appended
+	return err
 }
 
 func (r *Runtime) RescheduleJobWithLeaseByID(ctx context.Context, jobKey jobdb.JobKey, leaseID string, workerID string, req jobdb.RescheduleExecutionRequest) error {

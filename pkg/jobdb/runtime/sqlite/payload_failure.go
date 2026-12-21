@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 )
@@ -37,7 +36,7 @@ func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, 
 		if deleted || finalized || ch.Ordinal != latest+1 {
 			return jobdb.ErrConflict
 		}
-		now := timeToNS(time.Now().UTC())
+		now := timeToNS(r.now())
 		if _, err = tx.ExecContext(ctx, "INSERT INTO jobdb_chapter_chapters(anthology_id,story_id,ordinal,body,created_at_ns) VALUES(?,?,?,?,?)", key.TenantId, key.JobId, ch.Ordinal, body, now); err != nil {
 			return err
 		}
@@ -53,6 +52,7 @@ func (r *Runtime) completePayloadFailure(ctx context.Context, key jobdb.JobKey, 
 		if err != nil {
 			return err
 		}
+		now = timeToNS(r.now())
 		if _, err = tx.ExecContext(ctx, `UPDATE jobdb_jobs SET archived_at_ns=?,completion_status='failed_app',completion_detail=?,payload=?,route_task_type='',lease_id=NULL,lease_worker_id=NULL,lease_expires_at_ns=NULL,alternate_job_type=NULL,alternate_task_type=NULL,alternate_at_ns=NULL,wait_deadline_ns=NULL,updated_at_ns=? WHERE tenant_id=? AND job_id=?`, now, outcome.Error.Message, raw, now, key.TenantId, key.JobId); err != nil {
 			return err
 		}
