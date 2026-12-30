@@ -17,7 +17,7 @@ func TestNamedCellConfigurationSQLiteSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.db")
 	runtime := openScopedConfiguration(t, path)
 	defer runtime.Close(context.Background())
-	ctx := jobdb.WithTenantConfigurationPolicy(celltest.Context(t.Context()), func(string, jobdb.TenantConfigurationAction) bool { return true })
+	ctx := celltest.Context(t.Context())
 	cell := sqliteScopedCell(t, runtime, ctx)
 	writer, err := sql.Open(sqliteDriverName, path)
 	require.NoError(t, err)
@@ -71,8 +71,7 @@ func sqliteScopedLease(t *testing.T, runtime *Runtime, ctx context.Context, key 
 }
 
 func TestScopedConfigurationSQLiteUpgradeAndReopen(t *testing.T) {
-	base := celltest.Context(context.Background())
-	ctx := jobdb.WithTenantConfigurationPolicy(base, func(tenant string, _ jobdb.TenantConfigurationAction) bool { return tenant == "tenant" })
+	ctx := celltest.Context(t.Context())
 	path := filepath.Join(t.TempDir(), "pre-port.db")
 	first := openScopedConfiguration(t, path)
 	cell := sqliteScopedCell(t, first, ctx)

@@ -14,7 +14,7 @@ import (
 func TestNamedCellConfigurationToySnapshot(t *testing.T) {
 	runtime := New(WithProjects(celltest.UnrestrictedProjects{}))
 	const tenant = "tenant"
-	ctx := jobdb.WithTenantConfigurationPolicy(celltest.Context(t.Context()), func(string, jobdb.TenantConfigurationAction) bool { return true })
+	ctx := celltest.Context(t.Context())
 	cell, err := runtime.CreateCell(ctx, jobdb.CreateCellRequest{TenantID: tenant, Name: "build", Repo: "example.test/build"})
 	require.NoError(t, err)
 	key := jobdb.CellKey{TenantID: tenant, CellID: cell.ID}
@@ -72,9 +72,6 @@ func TestNamedCellConfigurationToySnapshot(t *testing.T) {
 	require.Equal(t, map[string]json.RawMessage{"default": json.RawMessage("2"), "local": json.RawMessage("1")}, captured.values)
 	require.NoError(t, <-cellWrite)
 	current, err := runtime.GetNamedCellConfiguration(context.Background(), tenant, "build", false)
-	require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-	require.Empty(t, current.Values)
-	current, err = runtime.GetNamedCellConfiguration(ctx, tenant, "build", false)
 	require.NoError(t, err)
 	require.Equal(t, "3", string(current.Values["local"]))
 }

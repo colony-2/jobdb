@@ -46,8 +46,7 @@ func TestConfigurationListCLI(t *testing.T) {
 				runtime = sqliteRuntime
 			}
 			const tenant = "demo"
-			policy := func(id string, _ jobdb.TenantConfigurationAction) bool { return id == tenant }
-			ctx := jobdb.WithTenantConfigurationPolicy(celltest.Context(t.Context()), policy)
+			ctx := celltest.Context(t.Context())
 			cells := runtime.(jobdb.CellRuntime)
 			cell, err := cells.CreateCell(ctx, jobdb.CreateCellRequest{TenantID: tenant, Name: "build", Repo: "example.test/build"})
 			require.NoError(t, err)
@@ -75,7 +74,7 @@ func TestConfigurationListCLI(t *testing.T) {
 					w.WriteHeader(400)
 					return
 				}
-				core.ServeHTTP(w, r.WithContext(jobdb.WithTenantConfigurationPolicy(r.Context(), policy)))
+				core.ServeHTTP(w, r)
 			}))
 			defer server.Close()
 			t.Setenv("JOBDB_BEARER_TOKEN", "config-list-test")
@@ -102,11 +101,18 @@ func TestConfigurationListCLI(t *testing.T) {
 			check(`{"array":["red",2],"big":9007199254740993123456789,"cell":"yes","flag":"current","limits":{"cpu":1},"mode":null,"space":" a  b\n"}`, "--project", tenant, "--cell", "build")
 			bundled := httptest.NewServer(bundledRuntimeHandler(defaultListenAddr, runtime))
 			defer bundled.Close()
-			for _, flags := range [][]string{nil, {"--cell-only"}} {
-				args := append([]string{"config", "list", "--project", tenant, "--cell", "build"}, flags...)
-				stdout, _, err := runListCLI(bundled.URL, args...)
-				require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-				require.Empty(t, stdout)
+			t.Setenv("JOBDB_BEARER_TOKEN", "")
+			for _, test := range []struct {
+				flags []string
+				want  string
+			}{
+				{nil, `{"array":["red",2],"big":9007199254740993123456789,"cell":"yes","flag":"current","limits":{"cpu":1},"mode":null,"space":" a  b\n"}`},
+				{[]string{"--cell-only"}, `{"cell":"yes","limits":{"cpu":1},"mode":null}`},
+			} {
+				args := append([]string{"config", "list", "--project", tenant, "--cell", "build"}, test.flags...)
+				stdout, stderr, err := runListCLI(bundled.URL, args...)
+				require.NoError(t, err, stderr)
+				require.Equal(t, test.want+"\n", stdout)
 			}
 		})
 	}

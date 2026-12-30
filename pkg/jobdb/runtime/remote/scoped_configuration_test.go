@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,8 +26,7 @@ func TestNamedCellConfigurationHTTP(t *testing.T) {
 			runtime := configurationBackend(t, backend)
 			admin := runtime.(jobdb.ConfigurationAdmin)
 			local := runtime.(jobdb.CellConfigurationAdmin)
-			base := celltest.Context(t.Context())
-			ctx := jobdb.WithTenantConfigurationPolicy(base, func(string, jobdb.TenantConfigurationAction) bool { return true })
+			ctx := celltest.Context(t.Context())
 			cell := scopedCell(t, runtime, ctx, tenant, "build")
 			foreign := scopedCell(t, runtime, ctx, "foreign", "build")
 			scopedCell(t, runtime, ctx, "foreign", "foreign-only")
@@ -39,18 +39,9 @@ func TestNamedCellConfigurationHTTP(t *testing.T) {
 			}
 			_, err := admin.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: "inherited", Value: json.RawMessage(`true`)})
 			require.NoError(t, err)
-			core := remote.NewServer(runtime)
-			handler := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if identity := request.Header.Get("X-Verified-Tenant"); identity != "" {
-					request = request.WithContext(jobdb.WithTenantConfigurationPolicy(request.Context(), func(id string, action jobdb.TenantConfigurationAction) bool {
-						return id == identity && action == jobdb.TenantConfigurationRead
-					}))
-				}
-				core.ServeHTTP(w, request)
-			})
-			get := func(path, identity, header, token string) *httptest.ResponseRecorder {
+			handler := remote.NewServer(runtime)
+			get := func(path, header, token string) *httptest.ResponseRecorder {
 				request := httptest.NewRequest(http.MethodGet, path, nil)
-				request.Header.Set("X-Verified-Tenant", identity)
 				if header != "" {
 					request.Header.Set(header, token)
 				}
@@ -59,20 +50,20 @@ func TestNamedCellConfigurationHTTP(t *testing.T) {
 				return response
 			}
 			path := "/v1/projects/demo/cells/by-name/build/configuration"
-			response := get(path, tenant, "", "")
+			response := get(path, "", "")
 			require.Equal(t, 200, response.Code, response.Body.String())
 			var named jobdb.ConfigurationSnapshot
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &named))
-			job, err := runtime.SubmitJob(base, scopedJob(tenant, "named-config-job", "build"))
+			job, err := runtime.SubmitJob(ctx, scopedJob(tenant, "named-config-job", "build"))
 			require.NoError(t, err)
-			lease := scopedLease(t, runtime, base, job.JobKey, "worker", "")
+			lease := scopedLease(t, runtime, ctx, job.JobKey, "worker", "")
 			require.Equal(t, named, func() jobdb.ConfigurationSnapshot {
-				snapshot, err := lease.GetConfiguration(base)
+				snapshot, err := lease.GetConfiguration(ctx)
 				require.NoError(t, err)
 				return snapshot
 			}())
 			chapter := jobdb.Chapter{Ordinal: 1, TaskType: "recipe", CreatedAt: time.Now().UTC(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: json.RawMessage(`"done"`)}}}}
-			require.NoError(t, lease.Complete(base, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &chapter}))
+			require.NoError(t, lease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &chapter}))
 			name := "build-next"
 			registry := runtime.(jobdb.CellRuntime)
 			renamed, err := registry.UpdateCell(ctx, jobdb.UpdateCellRequest{CellKey: key, IfMatch: `"` + cell.Revision + `"`, Name: &name})
@@ -83,7 +74,7 @@ func TestNamedCellConfigurationHTTP(t *testing.T) {
 				for _, name := range []string{"build", "build-next"} {
 					for _, query := range []string{"", "?view=local"} {
 						path := "/v1/" + api + "/demo/cells/by-name/" + name + "/configuration" + query
-						response := get(path, tenant, "", "")
+						response := get(path, "", "")
 						require.Equal(t, 200, response.Code, response.Body.String())
 						require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 						var snapshot jobdb.ConfigurationSnapshot
@@ -94,12 +85,11 @@ func TestNamedCellConfigurationHTTP(t *testing.T) {
 						} else {
 							require.Equal(t, map[string]json.RawMessage{"local": json.RawMessage(sentinel)}, snapshot.Values)
 						}
-						for _, denial := range []struct{ identity, header, token string }{
-							{}, {"foreign", "", ""}, {"", "Authorization", "Bearer mere-bearer"},
-							{tenant, "X-JobDB-Lease-Token", "jdb-o2.placeholder"}, {tenant, "Authorization", "bearer jdb-o2.placeholder"},
-							{tenant, "Authorization", "Bearer jdb-m2.placeholder"},
+						for _, denial := range []struct{ header, token string }{
+							{"X-JobDB-Lease-Token", "jdb-o2.placeholder"}, {"Authorization", "bearer jdb-o2.placeholder"},
+							{"Authorization", "Bearer jdb-m2.placeholder"},
 						} {
-							denied := get(path, denial.identity, denial.header, denial.token)
+							denied := get(path, denial.header, denial.token)
 							require.Equal(t, 403, denied.Code, denied.Body.String())
 							require.NotContains(t, denied.Body.String(), sentinel)
 						}
@@ -109,29 +99,28 @@ func TestNamedCellConfigurationHTTP(t *testing.T) {
 			for _, query := range []string{"", "?view=local"} {
 				for _, name := range []string{"Build", "unknown", "foreign-only"} {
 					missing := "/v1/projects/demo/cells/by-name/" + name + "/configuration" + query
-					require.Equal(t, 404, get(missing, tenant, "", "").Code)
-					require.Equal(t, 403, get(missing, "", "", "").Code)
+					require.Equal(t, 404, get(missing, "", "").Code)
 				}
 			}
-			foreignRead := get("/v1/projects/foreign/cells/by-name/build/configuration", "foreign", "", "")
+			foreignRead := get("/v1/projects/foreign/cells/by-name/build/configuration", "", "")
 			require.Equal(t, 200, foreignRead.Code)
 			require.Contains(t, foreignRead.Body.String(), `"local":"foreign"`)
-			require.Equal(t, 403, get("/v1/projects/demo/cells", tenant, "", "").Code)
+			require.Equal(t, 403, get("/v1/projects/demo/cells", "", "").Code)
 			for _, query := range []string{"?view=", "?view=effective", "?view=local&view=local", "?view=%6cocal", "?unknown=true", "?view=local;bad"} {
-				require.Equal(t, 400, get(path+query, tenant, "", "").Code)
+				require.Equal(t, 400, get(path+query, "", "").Code)
 			}
 			configurationService(t, runtime).Limits.MaxEntries = 1
-			require.Equal(t, 200, get(path+"?view=local", tenant, "", "").Code)
-			require.Equal(t, 200, get("/v1/projects/demo/configuration", tenant, "", "").Code)
-			response = get(path, tenant, "", "")
+			require.Equal(t, 200, get(path+"?view=local", "", "").Code)
+			require.Equal(t, 200, get("/v1/projects/demo/configuration", "", "").Code)
+			response = get(path, "", "")
 			require.Equal(t, 500, response.Code)
 			require.Contains(t, response.Body.String(), "configuration_read_too_large")
 			require.NotContains(t, response.Body.String(), sentinel)
 
 			service := configurationService(t, runtime)
 			service.Store = configurationReadStore{Store: service.Store, read: func(context.Context) error { return io.ErrUnexpectedEOF }}
-			require.Equal(t, 200, get(path+"?view=local", tenant, "", "").Code)
-			require.Equal(t, 501, get(path, tenant, "", "").Code)
+			require.Equal(t, 200, get(path+"?view=local", "", "").Code)
+			require.Equal(t, 501, get(path, "", "").Code)
 		})
 	}
 }
@@ -155,44 +144,22 @@ func scopedLease(t *testing.T, runtime jobdb.WorkflowRuntime, ctx context.Contex
 	return lease
 }
 
-type scopedPolicyTransport struct{ http.RoundTripper }
-
-func (transport scopedPolicyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	request := req.Clone(req.Context())
-	if strings.Contains(request.URL.EscapedPath(), "/cells/") {
-		request.Header.Set("X-Test-Identity", "tenant-config")
-	}
-	return transport.RoundTripper.RoundTrip(request)
-}
-
 func TestScopedConfigurationCellConformance(t *testing.T) {
 	for _, backend := range []string{"toy", "sqlite"} {
 		for _, transport := range []string{"embedded", "tenants", "projects"} {
 			t.Run(backend+"/"+transport, func(t *testing.T) {
 				const tenant = "scoped-tenant"
 				const otherTenant = "other-tenant"
-				base := celltest.Context(context.Background())
-				policy := func(id string, action jobdb.TenantConfigurationAction) bool { return id == tenant }
-				ctx := jobdb.WithTenantConfigurationPolicy(base, policy)
+				ctx := celltest.Context(t.Context())
 				runtime := configurationBackend(t, backend)
-				owner := scopedCell(t, runtime, base, tenant, "owning")
-				other := scopedCell(t, runtime, base, tenant, "task-route")
-				foreign := scopedCell(t, runtime, base, otherTenant, "owning")
+				owner := scopedCell(t, runtime, ctx, tenant, "owning")
+				other := scopedCell(t, runtime, ctx, tenant, "task-route")
+				foreign := scopedCell(t, runtime, ctx, otherTenant, "owning")
 				var server *httptest.Server
 				if transport != "embedded" {
-					core := remote.NewServer(runtime)
-					server = httptest.NewServer(celltest.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if r.Header.Get("X-Test-Identity") == "tenant-config" {
-							r = r.WithContext(jobdb.WithTenantConfigurationPolicy(r.Context(), policy))
-						}
-						core.ServeHTTP(w, r)
-					})))
+					server = httptest.NewServer(celltest.Handler(remote.NewServer(runtime)))
 					t.Cleanup(server.Close)
-					unauthorized, err := remote.New(server.URL, nil)
-					require.NoError(t, err)
-					_, err = unauthorized.GetCellConfiguration(base, jobdb.CellKey{TenantID: tenant, CellID: owner.ID})
-					require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-					ownerPath := "/v1/projects/" + tenant + "/cells/" + owner.ID + "/configuration"
+					ownerPath := "/v1/" + transport + "/" + tenant + "/cells/" + owner.ID + "/configuration"
 					for _, input := range []struct {
 						body, tag string
 						status    int
@@ -204,7 +171,6 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 						request, err := http.NewRequest(http.MethodPost, server.URL+ownerPath+"/set", strings.NewReader(input.body))
 						require.NoError(t, err)
 						request.Header.Set("Content-Type", "application/json")
-						request.Header.Set("X-Test-Identity", "tenant-config")
 						if input.tag != "" {
 							request.Header.Set("If-Match", input.tag)
 						}
@@ -214,13 +180,30 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 						require.Equal(t, input.status, response.StatusCode)
 						require.Equal(t, "no-store", response.Header.Get("Cache-Control"))
 					}
-					authorized := *server.Client()
-					authorized.Transport = scopedPolicyTransport{authorized.Transport}
+					for _, operation := range []struct{ method, suffix, body string }{
+						{http.MethodGet, "", ""},
+						{http.MethodPost, "/set", `{"name":"x","value":1}`},
+						{http.MethodPost, "/remove", `{"name":"x"}`},
+					} {
+						for _, credential := range []struct{ header, value string }{
+							{"X-JobDB-Lease-Token", "jdb-o2.placeholder"},
+							{"Authorization", "bearer jdb-o2.placeholder"},
+							{"Authorization", "Bearer jdb-m2.placeholder"},
+						} {
+							request, err := http.NewRequest(operation.method, server.URL+ownerPath+operation.suffix, strings.NewReader(operation.body))
+							require.NoError(t, err)
+							request.Header.Set(credential.header, credential.value)
+							response, err := server.Client().Do(request)
+							require.NoError(t, err)
+							response.Body.Close()
+							require.Equal(t, http.StatusForbidden, response.StatusCode)
+						}
+					}
 					newRuntime := remote.New
 					if transport == "projects" {
 						newRuntime = remote.NewProjectRuntime
 					}
-					client, err := newRuntime(server.URL, &authorized)
+					client, err := newRuntime(server.URL, server.Client())
 					require.NoError(t, err)
 					runtime = client
 				}
@@ -228,26 +211,26 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 				tenantAdmin := runtime.(jobdb.ConfigurationAdmin)
 				ownerKey := jobdb.CellKey{TenantID: tenant, CellID: owner.ID}
 				otherKey := jobdb.CellKey{TenantID: tenant, CellID: other.ID}
-				if transport == "embedded" {
-					_, err := admin.GetCellConfiguration(base, ownerKey)
-					require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-					readOnly := jobdb.WithTenantConfigurationPolicy(base, func(id string, action jobdb.TenantConfigurationAction) bool {
-						return id == tenant && action == jobdb.TenantConfigurationRead
-					})
-					_, err = admin.SetCellConfigurationValue(readOnly, jobdb.SetCellConfigurationValueRequest{CellKey: ownerKey, Name: "x", Value: json.RawMessage(`1`)})
-					require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-					_, err = admin.RemoveCellConfigurationValue(readOnly, jobdb.RemoveCellConfigurationValueRequest{CellKey: ownerKey, Name: "x"})
-					require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-				}
-				_, err := admin.GetCellConfiguration(ctx, jobdb.CellKey{TenantID: otherTenant, CellID: foreign.ID})
-				require.ErrorIs(t, err, jobdb.ErrConfigurationForbidden)
-				_, err = admin.GetCellConfiguration(ctx, jobdb.CellKey{TenantID: tenant, CellID: foreign.ID})
+				foreignKey := jobdb.CellKey{TenantID: otherTenant, CellID: foreign.ID}
+				foreignBefore, err := admin.GetCellConfiguration(ctx, foreignKey)
+				require.NoError(t, err)
+				mismatchedKey := jobdb.CellKey{TenantID: tenant, CellID: foreign.ID}
+				_, err = admin.GetCellConfiguration(ctx, mismatchedKey)
 				require.ErrorIs(t, err, jobdb.ErrCellNotFound)
+				_, err = admin.SetCellConfigurationValue(ctx, jobdb.SetCellConfigurationValueRequest{CellKey: mismatchedKey, Name: "x", Value: json.RawMessage(`1`), ExpectedRevision: foreignBefore.Revision})
+				require.ErrorIs(t, err, jobdb.ErrCellNotFound)
+				_, err = admin.RemoveCellConfigurationValue(ctx, jobdb.RemoveCellConfigurationValueRequest{CellKey: mismatchedKey, Name: "x", ExpectedRevision: foreignBefore.Revision})
+				require.ErrorIs(t, err, jobdb.ErrCellNotFound)
+				foreignAfter, err := admin.GetCellConfiguration(ctx, foreignKey)
+				require.NoError(t, err)
+				require.Equal(t, foreignBefore, foreignAfter)
 				local, err := admin.GetCellConfiguration(ctx, ownerKey)
 				require.NoError(t, err)
 				otherLocal, err := admin.GetCellConfiguration(ctx, otherKey)
 				require.NoError(t, err)
 				_, err = admin.SetCellConfigurationValue(ctx, jobdb.SetCellConfigurationValueRequest{CellKey: otherKey, Name: "foreign", Value: json.RawMessage(`true`), ExpectedRevision: otherLocal.Revision})
+				require.NoError(t, err)
+				siblingBefore, err := admin.GetCellConfiguration(ctx, otherKey)
 				require.NoError(t, err)
 				values := []string{`false`, `0`, `""`, `[]`, `{}`, `null`}
 				for index := range values {
@@ -255,7 +238,7 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 					_, err := tenantAdmin.SetTenantConfigurationValue(ctx, jobdb.SetTenantConfigurationValueRequest{TenantID: tenant, Name: name, Value: json.RawMessage(`"tenant"`)})
 					require.NoError(t, err)
 				}
-				tenantSnapshot, err := tenantAdmin.GetTenantConfiguration(base, tenant)
+				tenantSnapshot, err := tenantAdmin.GetTenantConfiguration(ctx, tenant)
 				require.NoError(t, err)
 				renamed := "renamed"
 				renamedOwner, err := runtime.(jobdb.CellRuntime).UpdateCell(ctx, jobdb.UpdateCellRequest{CellKey: ownerKey, IfMatch: `"` + owner.Revision + `"`, Name: &renamed})
@@ -288,7 +271,7 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 				snapshot, err := lease.GetConfiguration(context.Background())
 				require.NoError(t, err)
 				require.NotEqual(t, before.Revision, snapshot.Revision)
-				tenantOnly, err := tenantAdmin.GetTenantConfiguration(base, tenant)
+				tenantOnly, err := tenantAdmin.GetTenantConfiguration(ctx, tenant)
 				require.NoError(t, err)
 				require.Equal(t, tenantSnapshot, tenantOnly)
 				for index, value := range values {
@@ -327,11 +310,14 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 				require.Equal(t, `0`, string(snapshot.Values["b"]))
 				require.NotContains(t, snapshot.Values, "f")
 				require.NotContains(t, snapshot.Values, "foreign")
+				siblingAfter, err := admin.GetCellConfiguration(ctx, otherKey)
+				require.NoError(t, err)
+				require.Equal(t, siblingBefore, siblingAfter)
 				for _, name := range []string{"b", "c", "d", "e"} {
 					current, err = admin.RemoveCellConfigurationValue(ctx, jobdb.RemoveCellConfigurationValueRequest{CellKey: ownerKey, Name: name, ExpectedRevision: current})
 					require.NoError(t, err)
 				}
-				tenantOnly, err = tenantAdmin.GetTenantConfiguration(base, tenant)
+				tenantOnly, err = tenantAdmin.GetTenantConfiguration(ctx, tenant)
 				require.NoError(t, err)
 				fallback, err := lease.GetConfiguration(context.Background())
 				require.NoError(t, err)
@@ -342,6 +328,48 @@ func TestScopedConfigurationCellConformance(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type configurationProjectAdmission struct {
+	celltest.UnrestrictedProjects
+	denyWrites atomic.Bool
+}
+
+func (projects *configurationProjectAdmission) AdmitWrite(context.Context, string) error {
+	if projects.denyWrites.Load() {
+		return jobdb.ErrProjectUnavailable
+	}
+	return nil
+}
+
+func TestScopedConfigurationProjectWriteAdmission(t *testing.T) {
+	for _, backend := range []string{"sqlite", "toy"} {
+		t.Run(backend, func(t *testing.T) {
+			projects := &configurationProjectAdmission{}
+			runtime := configurationBackendWithProjects(t, backend, projects)
+			const tenant = "demo"
+			cell := scopedCell(t, runtime, celltest.Context(t.Context()), tenant, "build")
+			key := jobdb.CellKey{TenantID: tenant, CellID: cell.ID}
+			server := httptest.NewServer(remote.NewServer(runtime))
+			defer server.Close()
+			client, err := remote.New(server.URL, server.Client())
+			require.NoError(t, err)
+			empty, err := client.GetCellConfiguration(t.Context(), key)
+			require.NoError(t, err)
+			_, err = client.SetCellConfigurationValue(t.Context(), jobdb.SetCellConfigurationValueRequest{CellKey: key, Name: "key", Value: json.RawMessage(`1`), ExpectedRevision: empty.Revision})
+			require.NoError(t, err)
+			before, err := client.GetCellConfiguration(t.Context(), key)
+			require.NoError(t, err)
+			projects.denyWrites.Store(true)
+			_, err = client.SetCellConfigurationValue(t.Context(), jobdb.SetCellConfigurationValueRequest{CellKey: key, Name: "key", Value: json.RawMessage(`2`), ExpectedRevision: before.Revision})
+			require.ErrorIs(t, err, jobdb.ErrConfigurationUnavailable)
+			_, err = client.RemoveCellConfigurationValue(t.Context(), jobdb.RemoveCellConfigurationValueRequest{CellKey: key, Name: "key", ExpectedRevision: before.Revision})
+			require.ErrorIs(t, err, jobdb.ErrConfigurationUnavailable)
+			after, err := client.GetCellConfiguration(t.Context(), key)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
 	}
 }
 

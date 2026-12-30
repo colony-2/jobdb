@@ -59,17 +59,16 @@ values. Tenant listing uses the deployment's existing tenant read controls.
 
 ### Deployment authorization
 
-Trusted deployment middleware, or trusted direct embedding code, installs
-`WithTenantConfigurationPolicy` after verifying the caller and the existing
-tenant-config action on the exact immutable tenant/project. It maps read to
-cell snapshot read, set to cell set, and remove to cell remove within that same
-tenant. Set and remove still pass project write admission. `cells.update`,
-project catalog administration, a bearer token by itself, lease claims, a type
-string, and request fields do not confer these actions. There is no standalone
-cell-config grant or tenant-admin role. Both named views use the same verified
-tenant configuration read policy as the local read by ID and do not require
-`cells.list`. The shipped server installs no policy binding; without verified
-deployment policy, named reads and cell administration are denied.
+Cell and tenant configuration use the same deployment access boundary. The
+built-in HTTP server does not require a separate cell credential, catalog grant,
+or `WithTenantConfigurationPolicy` binding. Deployments must restrict access to
+both route families at their trusted boundary; looking up a tenant/cell pair
+keeps data scoped to that pair but does not authorize the caller for the tenant.
+Set and remove still pass project write admission and require the local revision.
+Lease, delegation, and ownership credentials are not accepted for cell
+administration. Embedded callers are responsible for restricting access to their
+administration interfaces. The policy helper remains available to consumers that
+explicitly call `AuthorizeTenantConfigurationAction`.
 
 ## Wiring an external runtime adapter
 

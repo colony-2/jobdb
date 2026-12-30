@@ -46,12 +46,10 @@ func (s *proxyServer) prepareConfigurationRequest(w http.ResponseWriter, r *http
 	namedCell := isNamedCellConfigurationPath(parts)
 	if parts[4] == "cells" {
 		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if namedCell {
-			for _, auth := range r.Header.Values("Authorization") {
-				fields := strings.Fields(auth)
-				if len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") && (isDelegationToken(fields[1]) || strings.HasPrefix(fields[1], ownerTokenPrefix)) {
-					return fail(jobdb.ErrConfigurationForbidden)
-				}
+		for _, auth := range r.Header.Values("Authorization") {
+			fields := strings.Fields(auth)
+			if len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") && (isDelegationToken(fields[1]) || strings.HasPrefix(fields[1], ownerTokenPrefix)) {
+				return fail(jobdb.ErrConfigurationForbidden)
 			}
 		}
 		if len(r.Header.Values("X-JobDB-Lease-Token")) != 0 || isDelegationToken(bearer) || strings.HasPrefix(bearer, ownerTokenPrefix) {

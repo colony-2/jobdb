@@ -510,7 +510,7 @@ paths:
       tags: [configuration]
       operationId: getNamedCellConfiguration
       summary: Read configuration by current cell name or retained alias
-      description: Requires deployment-verified tenant configuration read for this tenant. Returns the effective snapshot by default, or just explicit cell values with view=local. Retired cells are readable. Lease credentials are not accepted.
+      description: Uses the same deployment access controls as tenant configuration. Returns the effective snapshot by default, or just explicit cell values with view=local. Retired cells are readable. Lease credentials are not accepted.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CellName'
@@ -525,7 +525,7 @@ paths:
       tags: [configuration]
       operationId: getCellConfiguration
       summary: Read local configuration by immutable cell ID
-      description: Requires deployment-verified tenant configuration read for this tenant. Does not return inherited values.
+      description: Uses the same deployment access controls as tenant configuration. Does not return inherited values.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CellId'
@@ -548,7 +548,7 @@ paths:
       tags: [configuration]
       operationId: setCellConfigurationValue
       summary: Set a local override by immutable cell ID
-      description: Requires deployment-verified tenant configuration set for this tenant and a strong local configuration ETag. JSON null is a value.
+      description: Uses the same deployment access controls as tenant configuration and requires a strong local configuration ETag. JSON null is a value.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CellId'
@@ -574,7 +574,7 @@ paths:
       tags: [configuration]
       operationId: removeCellConfigurationValue
       summary: Remove a local override by immutable cell ID
-      description: Requires deployment-verified tenant configuration remove for this tenant and a strong local configuration ETag. Reveals the current tenant value or absence.
+      description: Uses the same deployment access controls as tenant configuration and requires a strong local configuration ETag. Reveals the current tenant value or absence.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CellId'
@@ -2516,7 +2516,7 @@ paths:
       tags: [projects]
       operationId: ProjectgetNamedCellConfiguration
       summary: Read configuration by current cell name or retained alias
-      description: Requires deployment-verified tenant configuration read for this project. Returns the effective snapshot by default, or just explicit cell values with view=local. Retired cells are readable. Lease credentials are not accepted.
+      description: Uses the same deployment access controls as tenant configuration. Returns the effective snapshot by default, or just explicit cell values with view=local. Retired cells are readable. Lease credentials are not accepted.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/CellName'
@@ -2531,7 +2531,7 @@ paths:
       tags: [projects]
       operationId: ProjectgetCellConfiguration
       summary: Read local configuration by immutable cell ID
-      description: Requires deployment-verified tenant configuration read for this tenant. Does not return inherited values.
+      description: Uses the same deployment access controls as tenant configuration. Does not return inherited values.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/CellId'
@@ -2554,7 +2554,7 @@ paths:
       tags: [projects]
       operationId: ProjectsetCellConfigurationValue
       summary: Set a local override by immutable cell ID
-      description: Requires deployment-verified tenant configuration set for this tenant and a strong local configuration ETag. JSON null is a value.
+      description: Uses the same deployment access controls as tenant configuration and requires a strong local configuration ETag. JSON null is a value.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/CellId'
@@ -2580,7 +2580,7 @@ paths:
       tags: [projects]
       operationId: ProjectremoveCellConfigurationValue
       summary: Remove a local override by immutable cell ID
-      description: Requires deployment-verified tenant configuration remove for this tenant and a strong local configuration ETag. Reveals the current tenant value or absence.
+      description: Uses the same deployment access controls as tenant configuration and requires a strong local configuration ETag. Reveals the current tenant value or absence.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/CellId'

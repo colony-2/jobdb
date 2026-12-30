@@ -28,10 +28,15 @@ import (
 
 func configurationBackend(t *testing.T, kind string) jobdb.WorkflowRuntime {
 	t.Helper()
+	return configurationBackendWithProjects(t, kind, celltest.UnrestrictedProjects{})
+}
+
+func configurationBackendWithProjects(t *testing.T, kind string, projects jobdb.ProjectControl) jobdb.WorkflowRuntime {
+	t.Helper()
 	if kind == "toy" {
-		return toy.New(toy.WithProjects(celltest.UnrestrictedProjects{}))
+		return toy.New(toy.WithProjects(projects))
 	}
-	r, err := sqlite.NewFromConfig(celltest.Context(context.Background()), sqlite.Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "jobs.db")})
+	r, err := sqlite.NewFromConfig(celltest.Context(context.Background()), sqlite.Config{Projects: projects, DBPath: filepath.Join(t.TempDir(), "jobs.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Close(celltest.Context(context.Background()))) })
 	return r

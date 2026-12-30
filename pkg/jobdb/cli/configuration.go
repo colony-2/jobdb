@@ -30,7 +30,7 @@ Set JOBDB_BEARER_TOKEN if your deployment requires bearer authentication.`}
 	var cellOnly bool
 	list := &cobra.Command{
 		Use: "list", Short: "List configuration keys and values as JSON", Args: cobra.NoArgs,
-		Long: "Print typed JSON configuration values to stdout. Use --cell for effective configuration (tenant defaults with cell overrides), or add --cell-only for explicit cell settings. Named cell reads require deployment-verified configuration read access. Keep credentials in secrets, not configuration.",
+		Long: "Print typed JSON configuration values to stdout. Use --cell for effective configuration (tenant defaults with cell overrides), or add --cell-only for explicit cell settings. Tenant and cell reads use the same deployment access controls. Keep credentials in secrets, not configuration.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if tenant == "" {
 				return fmt.Errorf("--project is required: %w", jobdb.ErrInvalidConfigurationRequest)

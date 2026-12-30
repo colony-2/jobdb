@@ -20,9 +20,6 @@ func (result configurationResponse) VisitGetNamedCellConfigurationResponse(write
 }
 
 func (s *proxyServer) GetNamedCellConfiguration(ctx context.Context, req runtimeapi.GetNamedCellConfigurationRequestObject) (runtimeapi.GetNamedCellConfigurationResponseObject, error) {
-	if err := jobdb.AuthorizeTenantConfigurationAction(ctx, req.TenantId, jobdb.TenantConfigurationRead); err != nil {
-		return configurationResponse{err: err}, nil
-	}
 	if configuration.ValidateTenant(req.TenantId) != nil || jobdb.ValidateCellName(req.CellName) != nil {
 		return configurationResponse{err: jobdb.ErrInvalidConfigurationRequest}, nil
 	}
@@ -65,9 +62,6 @@ func (r configurationResponse) VisitRemoveCellConfigurationValueResponse(w http.
 	return r.write(w)
 }
 func (s *proxyServer) GetCellConfiguration(ctx context.Context, req runtimeapi.GetCellConfigurationRequestObject) (runtimeapi.GetCellConfigurationResponseObject, error) {
-	if err := jobdb.AuthorizeTenantConfigurationAction(ctx, req.TenantId, jobdb.TenantConfigurationRead); err != nil {
-		return configurationResponse{err: err}, nil
-	}
 	admin, ok := s.runtime.(jobdb.CellConfigurationAdmin)
 	if !ok {
 		return configurationResponse{err: jobdb.ErrScopedConfigurationUnsupported}, nil
@@ -87,9 +81,6 @@ func expectedCellConfigurationRevision(header *string) (string, error) {
 }
 
 func (s *proxyServer) SetCellConfigurationValue(ctx context.Context, req runtimeapi.SetCellConfigurationValueRequestObject) (runtimeapi.SetCellConfigurationValueResponseObject, error) {
-	if err := jobdb.AuthorizeTenantConfigurationAction(ctx, req.TenantId, jobdb.TenantConfigurationSet); err != nil {
-		return configurationResponse{err: err}, nil
-	}
 	admin, ok := s.runtime.(jobdb.CellConfigurationAdmin)
 	if !ok {
 		return configurationResponse{err: jobdb.ErrScopedConfigurationUnsupported}, nil
@@ -106,9 +97,6 @@ func (s *proxyServer) SetCellConfigurationValue(ctx context.Context, req runtime
 }
 
 func (s *proxyServer) RemoveCellConfigurationValue(ctx context.Context, req runtimeapi.RemoveCellConfigurationValueRequestObject) (runtimeapi.RemoveCellConfigurationValueResponseObject, error) {
-	if err := jobdb.AuthorizeTenantConfigurationAction(ctx, req.TenantId, jobdb.TenantConfigurationRemove); err != nil {
-		return configurationResponse{err: err}, nil
-	}
 	admin, ok := s.runtime.(jobdb.CellConfigurationAdmin)
 	if !ok {
 		return configurationResponse{err: jobdb.ErrScopedConfigurationUnsupported}, nil

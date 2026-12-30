@@ -22,9 +22,10 @@ const (
 
 type tenantConfigurationPolicyKey struct{}
 
-// WithTenantConfigurationPolicy is for trusted deployment middleware or direct
-// embedding code only. Bind the verified principal's existing tenant-config
-// actions to exact immutable tenant IDs; do not derive them from request data,
+// WithTenantConfigurationPolicy supplies a policy for consumers that explicitly
+// call AuthorizeTenantConfigurationAction. The built-in HTTP handlers and
+// SQLite/toy configuration backends do not consult it. Bind only verified
+// tenant-config actions to exact immutable tenant IDs, not to request data,
 // lease claims, project administration, or registry permissions.
 func WithTenantConfigurationPolicy(ctx context.Context, permits func(string, TenantConfigurationAction) bool) context.Context {
 	if ctx == nil {
