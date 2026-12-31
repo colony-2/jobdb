@@ -23,12 +23,12 @@ type Runtime struct {
 	secretProvider     jobdb.SecretProvider
 	secretLimits       jobdb.SecretLimits
 	scheduler          Scheduler
-	chapters           ChapterLog
+	chapters           ChapterProvider
 	schemas            *SchemaRegistry
 	now                func() time.Time
 }
 
-type commentOperations = CommentService
+type commentOperations = ChapterService
 
 var _ jobdb.WorkflowRuntime = (*Runtime)(nil)
 
@@ -46,7 +46,7 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	}
 	return &Runtime{
 		ProjectCatalog: cfg.Projects, projects: cfg.Projects,
-		commentOperations:                 CommentService{Guard: cfg.Comments, Projects: cfg.Projects, PayloadLimit: cfg.MaxChapterApplicationPayloadBytes, Now: cfg.Now},
+		commentOperations:                 ChapterService{Guard: cfg.Chapters, Projects: cfg.Projects, Now: cfg.Now},
 		maxChapterApplicationPayloadBytes: cfg.MaxChapterApplicationPayloadBytes,
 		Service:                           &configuration.Service{Store: cfg.Configurations, Limits: cfg.ConfigurationLimits, Projects: cfg.Projects},
 		cellConfigurations:                cfg.CellConfigurations,

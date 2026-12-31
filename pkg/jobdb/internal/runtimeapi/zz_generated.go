@@ -26,9 +26,25 @@ const (
 	LeaseTokenScopes = "leaseToken.Scopes"
 )
 
+// Defines values for AddChapterRequestKind.
+const (
+	Numbered AddChapterRequestKind = "numbered"
+)
+
 // Defines values for AdditionalInputChapterKind.
 const (
 	AdditionalInput AdditionalInputChapterKind = "additionalInput"
+)
+
+// Defines values for AppendInterludeRequestAudience.
+const (
+	HumanOnly  AppendInterludeRequestAudience = "human-only"
+	InformTask AppendInterludeRequestAudience = "inform-task"
+)
+
+// Defines values for AppendInterludeRequestKind.
+const (
+	Interlude AppendInterludeRequestKind = "interlude"
 )
 
 // Defines values for CellState.
@@ -253,9 +269,13 @@ type AddChapterRequest struct {
 	// ArtifactUploads Artifact payloads attached to this chapter write. Missing and empty
 	// arrays are both treated as no uploads; artifacts do not exist as
 	// independent durable resources until the chapter commit succeeds.
-	ArtifactUploads *[]ArtifactWrite `json:"artifactUploads,omitempty"`
-	Chapter         ChapterRecord    `json:"chapter"`
+	ArtifactUploads *[]ArtifactWrite       `json:"artifactUploads,omitempty"`
+	Chapter         ChapterRecord          `json:"chapter"`
+	Kind            *AddChapterRequestKind `json:"kind,omitempty"`
 }
+
+// AddChapterRequestKind defines model for AddChapterRequest.Kind.
+type AddChapterRequestKind string
 
 // AdditionalInputChapter defines model for AdditionalInputChapter.
 type AdditionalInputChapter struct {
@@ -283,6 +303,25 @@ type AppErrorPayload struct {
 
 // AppendArtifactReference defines model for AppendArtifactReference.
 type AppendArtifactReference = jobdb.ArtifactKey
+
+// AppendInterludeRequest defines model for AppendInterludeRequest.
+type AppendInterludeRequest struct {
+	Anchor      *int64 `json:"anchor"`
+	Attachments *[]struct {
+		DataBase64 []byte `json:"dataBase64"`
+		Name       string `json:"name"`
+	} `json:"attachments,omitempty"`
+	Audience      *AppendInterludeRequestAudience `json:"audience,omitempty"`
+	Kind          AppendInterludeRequestKind      `json:"kind"`
+	PayloadBase64 *[]byte                         `json:"payloadBase64,omitempty"`
+	RetryKey      string                          `json:"retryKey"`
+}
+
+// AppendInterludeRequestAudience defines model for AppendInterludeRequest.Audience.
+type AppendInterludeRequestAudience string
+
+// AppendInterludeRequestKind defines model for AppendInterludeRequest.Kind.
+type AppendInterludeRequestKind string
 
 // AppendJobTemplate defines model for AppendJobTemplate.
 type AppendJobTemplate struct {
@@ -666,6 +705,9 @@ type InputReference struct {
 	Hash    *string `json:"hash,omitempty"`
 	Ordinal int64   `json:"ordinal"`
 }
+
+// InterludeReceipt defines model for InterludeReceipt.
+type InterludeReceipt = jobdb.Interlude
 
 // JobAttemptOutcomeChapter defines model for JobAttemptOutcomeChapter.
 type JobAttemptOutcomeChapter struct {
@@ -1870,6 +1912,9 @@ type StartOrAppendJobJSONRequestBody = StartOrAppendJobRequest
 // PutJobJSONRequestBody defines body for PutJob for application/json ContentType.
 type PutJobJSONRequestBody = SubmitJobRequest
 
+// AddChapterForJobJSONRequestBody defines body for AddChapterForJob for application/json ContentType.
+type AddChapterForJobJSONRequestBody = AppendInterludeRequest
+
 // CancelJobJSONRequestBody defines body for CancelJob for application/json ContentType.
 type CancelJobJSONRequestBody = CancelJobRequest
 
@@ -2607,6 +2652,9 @@ type ServerInterface interface {
 	// Submit job with explicit job ID
 	// (PUT /v1/tenants/{tenantId}/jobs/{jobId})
 	PutJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
+	// Append an interlude to a job
+	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/add_chapter)
+	AddChapterForJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
 	// Cancel job
 	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/cancel)
 	CancelJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
@@ -2852,6 +2900,12 @@ func (_ Unimplemented) GetJob(w http.ResponseWriter, r *http.Request, tenantId T
 // Submit job with explicit job ID
 // (PUT /v1/tenants/{tenantId}/jobs/{jobId})
 func (_ Unimplemented) PutJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Append an interlude to a job
+// (POST /v1/tenants/{tenantId}/jobs/{jobId}/add_chapter)
+func (_ Unimplemented) AddChapterForJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4058,6 +4112,46 @@ func (siw *ServerInterfaceWrapper) PutJob(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutJob(w, r, tenantId, jobId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddChapterForJob operation middleware
+func (siw *ServerInterfaceWrapper) AddChapterForJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "tenantId" -------------
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "jobId" -------------
+	var jobId JobId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddChapterForJob(w, r, tenantId, jobId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6499,6 +6593,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}", wrapper.PutJob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/add_chapter", wrapper.AddChapterForJob)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/cancel", wrapper.CancelJob)
 	})
 	r.Group(func(r chi.Router) {
@@ -8109,6 +8206,37 @@ func (response PutJob413JSONResponse) VisitPutJobResponse(w http.ResponseWriter)
 	return json.NewEncoder(w).Encode(response)
 }
 
+type AddChapterForJobRequestObject struct {
+	TenantId TenantId `json:"tenantId"`
+	JobId    JobId    `json:"jobId"`
+	Body     *AddChapterForJobJSONRequestBody
+}
+
+type AddChapterForJobResponseObject interface {
+	VisitAddChapterForJobResponse(w http.ResponseWriter) error
+}
+
+type AddChapterForJob200JSONResponse InterludeReceipt
+
+func (response AddChapterForJob200JSONResponse) VisitAddChapterForJobResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddChapterForJobdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AddChapterForJobdefaultJSONResponse) VisitAddChapterForJobResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type CancelJobRequestObject struct {
 	TenantId TenantId `json:"tenantId"`
 	JobId    JobId    `json:"jobId"`
@@ -9617,6 +9745,9 @@ type StrictServerInterface interface {
 	// Submit job with explicit job ID
 	// (PUT /v1/tenants/{tenantId}/jobs/{jobId})
 	PutJob(ctx context.Context, request PutJobRequestObject) (PutJobResponseObject, error)
+	// Append an interlude to a job
+	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/add_chapter)
+	AddChapterForJob(ctx context.Context, request AddChapterForJobRequestObject) (AddChapterForJobResponseObject, error)
 	// Cancel job
 	// (POST /v1/tenants/{tenantId}/jobs/{jobId}/cancel)
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
@@ -10457,6 +10588,40 @@ func (sh *strictHandler) PutJob(w http.ResponseWriter, r *http.Request, tenantId
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutJobResponseObject); ok {
 		if err := validResponse.VisitPutJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddChapterForJob operation middleware
+func (sh *strictHandler) AddChapterForJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
+	var request AddChapterForJobRequestObject
+
+	request.TenantId = tenantId
+	request.JobId = jobId
+
+	var body AddChapterForJobJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddChapterForJob(ctx, request.(AddChapterForJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddChapterForJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddChapterForJobResponseObject); ok {
+		if err := validResponse.VisitAddChapterForJobResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -22,7 +22,7 @@ func (readTestScheduler) GetJob(_ context.Context, key jobdb.JobKey) (runtimecor
 type readTestSchemas struct{ runtimecore.SchemaStore }
 
 type readTestChapters struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	encoded runtimecore.EncodedChapter
 }
 

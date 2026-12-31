@@ -24,7 +24,7 @@ func TestProjectAdmissionPrecedesCorePreparation(t *testing.T) {
 	catalog := &projectcatalog.Service{Store: &projectcatalog.MemoryStore{}}
 	require.NoError(t, catalog.Install(ctx, projectcatalog.Installation{Manifest: projectcatalog.InstallationDigest([]byte("core isolated fixture"))}))
 	scheduler := &projectPreparationProbe{}
-	rt, e := NewRuntime(Config{Projects: catalog, Configurations: &configuration.MemoryStore{Projects: catalog}, Scheduler: scheduler, Chapters: struct{ ChapterLog }{}, Schemas: struct{ SchemaStore }{}})
+	rt, e := NewRuntime(Config{Projects: catalog, Configurations: &configuration.MemoryStore{Projects: catalog}, Scheduler: scheduler, Chapters: struct{ ChapterProvider }{}, Schemas: struct{ SchemaStore }{}})
 	require.NoError(t, e)
 	_, e = rt.SubmitJob(ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: "unknown", Cell: "test", JobType: "work", Data: jobdb.NewTaskDataOrPanic(nil)}})
 	require.ErrorIs(t, e, jobdb.ErrProjectNotFound)

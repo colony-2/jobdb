@@ -27,9 +27,9 @@ func validCommentInvocationID(id string) bool {
 	return err == nil && parsed.Version() == 4 && parsed.String() == id
 }
 
-func (s *proxyServer) commentInvocationBinding(claims leaseTokenClaims, id string) runtimecore.CommentInvocationBinding {
+func (s *proxyServer) commentInvocationBinding(claims leaseTokenClaims, id string) runtimecore.InterludeInvocationBinding {
 	namespace := sha256.Sum256(s.tokens.grantKey())
-	return runtimecore.CommentInvocationBinding{
+	return runtimecore.InterludeInvocationBinding{
 		JobKey:  jobdb.JobKey{TenantId: claims.TenantID, JobId: claims.JobID},
 		LeaseID: claims.LeaseID, WorkerID: claims.WorkerID, Namespace: hex.EncodeToString(namespace[:]), ID: id,
 	}
@@ -39,11 +39,11 @@ func (s *proxyServer) checkCommentInvocation(ctx context.Context, claims leaseTo
 	if !validCommentInvocationID(id) {
 		return jobdb.ErrLeasePermissionDenied
 	}
-	store, ok := s.runtime.(runtimecore.CommentInvocationStore)
+	store, ok := s.runtime.(runtimecore.InterludeInvocationStore)
 	if !ok {
-		return jobdb.ErrCommentsUnsupported
+		return jobdb.ErrInterludeReadsUnsupported
 	}
-	return store.ValidateCommentInvocationV2(ctx, s.commentInvocationBinding(claims, id))
+	return store.ValidateInterludeInvocation(ctx, s.commentInvocationBinding(claims, id))
 }
 
 func commentInvocationExpiry(request *http.Request, now time.Time) (time.Time, error) {
@@ -67,9 +67,9 @@ func commentInvocationExpiry(request *http.Request, now time.Time) (time.Time, e
 }
 
 func (s *proxyServer) serveCommentInvocation(writer http.ResponseWriter, request *http.Request, claims leaseTokenClaims) {
-	store, ok := s.runtime.(runtimecore.CommentInvocationStore)
+	store, ok := s.runtime.(runtimecore.InterludeInvocationStore)
 	if !ok {
-		writeCommentError(writer, jobdb.ErrCommentsUnsupported)
+		writeCommentError(writer, jobdb.ErrInterludeReadsUnsupported)
 		return
 	}
 	var expiry time.Time
@@ -83,17 +83,13 @@ func (s *proxyServer) serveCommentInvocation(writer http.ResponseWriter, request
 	}
 	switch request.Method {
 	case http.MethodPost:
-		if _, ok := s.runtime.(jobdb.CommentsV2); !ok {
-			writeCommentError(writer, jobdb.ErrCommentsUnsupported)
-			return
-		}
 		if _, err := s.parentValidity(request.Context(), claims); err != nil {
 			writeCommentError(writer, err)
 			return
 		}
 		id := uuid.NewString()
 		binding := s.commentInvocationBinding(claims, id)
-		if err := store.UpdateCommentInvocationV2(request.Context(), binding, runtimecore.RegisterCommentInvocation, expiry); err != nil {
+		if err := store.UpdateInterludeInvocation(request.Context(), binding, runtimecore.RegisterInterludeInvocation, expiry); err != nil {
 			writeCommentError(writer, err)
 			return
 		}
@@ -105,11 +101,11 @@ func (s *proxyServer) serveCommentInvocation(writer http.ResponseWriter, request
 			writeCommentError(writer, jobdb.ErrLeasePermissionDenied)
 			return
 		}
-		action := runtimecore.RevokeCommentInvocation
+		action := runtimecore.RevokeInterludeInvocation
 		if request.Method == http.MethodPatch {
-			action = runtimecore.RefreshCommentInvocation
+			action = runtimecore.RefreshInterludeInvocation
 		}
-		if err := store.UpdateCommentInvocationV2(request.Context(), s.commentInvocationBinding(claims, id), action, expiry); err != nil {
+		if err := store.UpdateInterludeInvocation(request.Context(), s.commentInvocationBinding(claims, id), action, expiry); err != nil {
 			writeCommentError(writer, err)
 			return
 		}

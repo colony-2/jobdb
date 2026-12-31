@@ -146,6 +146,7 @@ func (l *testExecutionLease) LeaseSchemaHash() string { return l.schemaHash }
 type claimsCapturingRuntime struct {
 	jobdb.CellRuntime
 	jobdb.ConfigurationAdmin
+	jobdb.InterludeReader
 	req       jobdb.PutChapterRequest
 	claims    leaseauth.Claims
 	sawClaims bool
@@ -270,4 +271,8 @@ func (l *testExecutionLease) StartOrAppendJob(context.Context, jobdb.StartOrAppe
 
 func (r *claimsCapturingRuntime) StartOrAppendJob(context.Context, jobdb.StartOrAppendJobRequest) (jobdb.JobHandle, error) {
 	panic("unexpected StartOrAppendJob in test stub")
+}
+
+func (r *claimsCapturingRuntime) AppendChapter(ctx context.Context, request jobdb.AppendChapterRequest) (jobdb.AppendChapterResult, error) {
+	return jobdb.AppendChapterResult{}, r.PutChapter(ctx, *request.Numbered)
 }

@@ -8,12 +8,12 @@ import (
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 )
 
-var _ runtimecore.CommentInvocationStore = (*Runtime)(nil)
+var _ runtimecore.InterludeInvocationStore = (*Runtime)(nil)
 
-func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtimecore.CommentInvocationBinding, action runtimecore.CommentInvocationAction, expiry time.Time) error {
+func (r *Runtime) UpdateInterludeInvocation(ctx context.Context, binding runtimecore.InterludeInvocationBinding, action runtimecore.InterludeInvocationAction, expiry time.Time) error {
 	record := r.engine.getJobRecord(binding.JobKey)
 	if record == nil {
-		if action == runtimecore.RevokeCommentInvocation {
+		if action == runtimecore.RevokeInterludeInvocation {
 			return nil
 		}
 		return jobdb.ErrExecutionLeaseLost
@@ -23,12 +23,12 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if action == runtimecore.RevokeCommentInvocation {
+	if action == runtimecore.RevokeInterludeInvocation {
 		delete(record.commentInvocations, binding)
 		return nil
 	}
 	if binding.WorkerID == "" || binding.Namespace == "" || binding.ID == "" {
-		return jobdb.ErrInvalidComment
+		return jobdb.ErrInvalidInterlude
 	}
 	now := r.now()
 	if !expiry.After(now) {
@@ -38,7 +38,7 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 		return jobdb.ErrExecutionLeaseLost
 	}
 	switch action {
-	case runtimecore.RegisterCommentInvocation:
+	case runtimecore.RegisterInterludeInvocation:
 		if _, exists := record.commentInvocations[binding]; exists {
 			return jobdb.ErrLeasePermissionDenied
 		}
@@ -48,9 +48,9 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 			}
 		}
 		if record.commentInvocations == nil {
-			record.commentInvocations = make(map[runtimecore.CommentInvocationBinding]time.Time)
+			record.commentInvocations = make(map[runtimecore.InterludeInvocationBinding]time.Time)
 		}
-	case runtimecore.RefreshCommentInvocation:
+	case runtimecore.RefreshInterludeInvocation:
 		previous := record.commentInvocations[binding]
 		if !previous.After(now) {
 			return jobdb.ErrLeasePermissionDenied
@@ -59,13 +59,13 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 			return nil
 		}
 	default:
-		return jobdb.ErrInvalidComment
+		return jobdb.ErrInvalidInterlude
 	}
 	record.commentInvocations[binding] = expiry
 	return nil
 }
 
-func (r *Runtime) ValidateCommentInvocationV2(ctx context.Context, binding runtimecore.CommentInvocationBinding) error {
+func (r *Runtime) ValidateInterludeInvocation(ctx context.Context, binding runtimecore.InterludeInvocationBinding) error {
 	record := r.engine.getJobRecord(binding.JobKey)
 	if record == nil {
 		return jobdb.ErrLeasePermissionDenied

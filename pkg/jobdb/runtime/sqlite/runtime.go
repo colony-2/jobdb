@@ -1000,6 +1000,11 @@ func (r *Runtime) ListChapters(ctx context.Context, req jobdb.ListChaptersReques
 }
 
 func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) error {
+	_, err := r.AppendChapter(ctx, jobdb.AppendChapterRequest{Numbered: &req})
+	return err
+}
+
+func (r *Runtime) appendNumbered(ctx context.Context, req jobdb.PutChapterRequest) (retErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1050,14 +1055,36 @@ func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) e
 	for _, art := range attached {
 		builder.AddArtifact(art)
 	}
-	err = r.chapterStore.SaveChapter(chapterContext(ctx), storyKeyForJob(req.Ref.JobKey), builder)
+	ctx = chapterContext(ctx)
+	staged, err := r.chapterStore.StageChapter(ctx, storyKeyForJob(req.Ref.JobKey), builder)
 	if err != nil {
-		if errors.Is(err, core.ErrConflict) {
-			return fmt.Errorf("%w: chapter ordinal %d already exists or is not appendable", jobdb.ErrConflict, req.Ref.Ordinal)
-		}
 		return err
 	}
-	return nil
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, staged.Discard())
+		}
+	}()
+	return r.withTx(ctx, func(tx *sql.Tx) error {
+		current, err := r.loadJobRowTx(ctx, tx, req.Ref.JobKey)
+		if err != nil {
+			return err
+		}
+		acceptedAt := r.now()
+		if err := validateLeaseRow(current, req.LeaseID, workerID, acceptedAt); err != nil {
+			return err
+		}
+		if schemaHash != jobmetadata.SchemaHashFromStoredMetadata(current.metadata) {
+			return jobdb.ErrConflict
+		}
+		if err := staged.Publish(ctx, sqliterowstore.InTransaction(tx), acceptedAt); err != nil {
+			if errors.Is(err, core.ErrConflict) {
+				return fmt.Errorf("%w: chapter ordinal %d already exists or is not appendable", jobdb.ErrConflict, req.Ref.Ordinal)
+			}
+			return err
+		}
+		return nil
+	})
 }
 
 func sameRuntimeChapter(left jobdb.Chapter, right jobdb.Chapter) (bool, error) {

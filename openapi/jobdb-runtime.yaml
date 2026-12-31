@@ -1594,6 +1594,38 @@ paths:
       responses:
         '204':
           description: Job rescheduled
+  /v1/tenants/{tenantId}/jobs/{jobId}/add_chapter:
+    post:
+      tags: [jobs]
+      operationId: addChapterForJob
+      summary: Append an interlude to a job
+      description: |
+        Requires `kind: interlude`, an explicit anchor (including zero), and
+        exact-job write authority. A lease or invocation token is not job
+        write authority. Omitted kind selects numbered, which requires the
+        lease-scoped append route. Exact authorized retries return the stored receipt.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppendInterludeRequest'
+      responses:
+        '200':
+          description: Stored interlude receipt (also on an exact retry)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterludeReceipt'
+        default:
+          description: Append rejected; no new chapter or artifacts are visible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/tenants/{tenantId}/jobs/{jobId}/leases/{leaseId}/add_chapter:
     post:
       tags: [leases]
@@ -1602,7 +1634,8 @@ paths:
       description: |
         Commits a chapter in the context of the identified lease, including any
         attached artifact bytes. The target chapter ordinal is supplied in the
-        request body as `chapter.ordinal`. Artifacts are chapter-scoped
+        request body as `chapter.ordinal`. Omitted or explicit `numbered` kind is
+        accepted here; `interlude` requires job scope. Artifacts are chapter-scoped
         attachments, not standalone durable resources. Conflicting writes, such
         as duplicate ordinals or non-appendable ordinals, must fail rather than
         being treated as successful no-ops.
@@ -3342,12 +3375,45 @@ paths:
       summary: Validate a delegated lease without renewal
       tags:
         - projects
+  /v1/projects/{projectId}/jobs/{jobId}/add_chapter:
+    post:
+      tags: [projects]
+      operationId: ProjectaddChapterForJob
+      summary: Append an interlude to a job
+      description: |
+        Requires `kind: interlude`, an explicit anchor (including zero), and
+        exact-job write authority. A lease or invocation token is not job
+        write authority. Omitted kind selects numbered, which requires the
+        lease-scoped append route. Exact authorized retries return the stored receipt.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppendInterludeRequest'
+      responses:
+        '200':
+          description: Stored interlude receipt (also on an exact retry)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterludeReceipt'
+        default:
+          description: Append rejected; no new chapter or artifacts are visible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/projects/{projectId}/jobs/{jobId}/leases/{leaseId}/add_chapter:
     post:
       description: |
         Commits a chapter in the context of the identified lease, including any
         attached artifact bytes. The target chapter ordinal is supplied in the
-        request body as `chapter.ordinal`. Artifacts are chapter-scoped
+        request body as `chapter.ordinal`. Omitted or explicit `numbered` kind is
+        accepted here; `interlude` requires job scope. Artifacts are chapter-scoped
         attachments, not standalone durable resources. Conflicting writes, such
         as duplicate ordinals or non-appendable ordinals, must fail rather than
         being treated as successful no-ops.
@@ -6215,6 +6281,7 @@ components:
       required: [chapter]
       additionalProperties: false
       properties:
+        kind: {type: string, enum: [numbered], default: numbered}
         chapter:
           $ref: '#/components/schemas/ChapterRecord'
         artifactUploads:
@@ -6225,6 +6292,48 @@ components:
             independent durable resources until the chapter commit succeeds.
           items:
             $ref: '#/components/schemas/ArtifactWrite'
+    AppendInterludeRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, anchor, retryKey]
+      properties:
+        kind: {type: string, enum: [interlude]}
+        anchor: {type: integer, format: int64, minimum: 0, x-go-type: "*int64"}
+        retryKey: {type: string, maxLength: 256}
+        payloadBase64: {type: string, format: byte}
+        audience: {type: string, enum: [human-only, inform-task], default: human-only}
+        attachments:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, dataBase64]
+            properties:
+              name: {type: string}
+              dataBase64: {type: string, format: byte}
+    InterludeReceipt:
+      type: object
+      x-go-type: jobdb.Interlude
+      x-go-type-import:
+        name: jobdb
+        path: github.com/colony-2/jobdb/pkg/jobdb
+      required: [id, sequence, anchor, recordedAt, audience, payloadBase64]
+      properties:
+        id: {type: string}
+        sequence: {type: integer, format: int64}
+        anchor: {type: integer, format: int64}
+        recordedAt: {type: string, format: date-time}
+        audience: {type: string, enum: [human-only, inform-task]}
+        payloadBase64: {type: string, format: byte}
+        artifacts:
+          type: array
+          items:
+            type: object
+            required: [name, digest, size]
+            properties:
+              name: {type: string}
+              digest: {type: string}
+              size: {type: integer, format: int64}
     JobRecordKind:
       type: string
       enum: [EXECUTION, GOAL_FAILURE, MIGRATED_GOAL_FAILURE]

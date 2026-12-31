@@ -39,7 +39,7 @@ func (s *goalCaptureScheduler) CreateJob(_ context.Context, req runtimecore.Crea
 }
 
 type goalCaptureHistory struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	created bool
 }
 

@@ -193,3 +193,7 @@ func assertRawJSONEqual(t *testing.T, got json.RawMessage, want json.RawMessage)
 		t.Fatalf("JSON mismatch:\nwant %s\ngot  %s", want, got)
 	}
 }
+
+func (r *chapterTestRuntime) AppendChapter(ctx context.Context, request AppendChapterRequest) (AppendChapterResult, error) {
+	return AppendChapterResult{}, r.PutChapter(ctx, *request.Numbered)
+}

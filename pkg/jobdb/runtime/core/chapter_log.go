@@ -56,3 +56,13 @@ type ChapterLog interface {
 	Count(ctx context.Context, key ChapterLogKey) (int64, error)
 	OpenArtifact(ctx context.Context, lookup ArtifactLookup) (jobdb.ArtifactReader, error)
 }
+
+// ChapterProvider is the required runtime chapter backend. Its tagged append
+// must enforce write authority and commit against the same scheduler and log
+// state used by its transactional view. ChapterLog also serves lifecycle
+// operations and is independently usable for standalone numbered storage.
+type ChapterProvider interface {
+	ChapterLog
+	ChapterViewProvider
+	jobdb.ChapterAppender
+}

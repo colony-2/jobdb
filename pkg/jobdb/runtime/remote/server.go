@@ -835,6 +835,13 @@ func (s *proxyServer) AddChapterWithLease(ctx context.Context, request runtimeap
 	if request.Body == nil {
 		return nil, badRequest("add chapter body is required")
 	}
+	var kind jobdb.ChapterKind
+	if request.Body.Kind != nil {
+		kind = jobdb.ChapterKind(*request.Body.Kind)
+		if kind != jobdb.ChapterNumbered {
+			return nil, badRequest("lease append requires numbered kind")
+		}
+	}
 	jobKey := jobdb.JobKey{TenantId: request.TenantId, JobId: request.JobId}
 	claims, err := s.validatedLeaseClaims(ctx, request.Params.XJobDBLeaseToken, jobKey, request.LeaseId)
 	if err != nil {
@@ -848,7 +855,7 @@ func (s *proxyServer) AddChapterWithLease(ctx context.Context, request runtimeap
 		return nil, badRequest("chapter ordinal must be >= 0")
 	}
 	ctx = leaseauth.WithClaims(ctx, claims.leaseAuthClaims())
-	err = s.runtime.PutChapter(ctx, jobdb.PutChapterRequest{
+	_, err = s.runtime.AppendChapter(ctx, jobdb.AppendChapterRequest{Kind: kind, Numbered: &jobdb.PutChapterRequest{
 		LeaseID:    request.LeaseId,
 		LeaseToken: request.Params.XJobDBLeaseToken,
 		Ref: jobdb.ChapterRef{
@@ -857,7 +864,7 @@ func (s *proxyServer) AddChapterWithLease(ctx context.Context, request runtimeap
 		},
 		Chapter:         chapter,
 		ArtifactUploads: uploads,
-	})
+	}})
 	if err != nil {
 		return nil, err
 	}

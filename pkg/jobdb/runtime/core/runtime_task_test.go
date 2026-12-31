@@ -61,10 +61,10 @@ func (b *taskCompletionScheduler) RescheduleLease(_ context.Context, req runtime
 	return runtimecore.StoredJob{}, nil
 }
 
-// This chapter adapter has only the ordinary ChapterLog operations. It neither
+// This chapter adapter has only the ordinary ChapterProvider operations. It neither
 // receives a scheduler transaction nor implements a completion-specific port.
 type taskCompletionChapters struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	scheduler *taskCompletionScheduler // test event recorder only
 	output    *runtimecore.EncodedChapter
 }

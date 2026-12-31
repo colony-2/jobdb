@@ -93,6 +93,9 @@ func readWireBody(r *http.Request) ([]byte, error) {
 // envelope conversion. It never retries, redirects or sends a second mutation.
 func projectResourceHandler(legacy http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !prepareJobChapterAppend(w, r) {
+			return
+		}
 		if edit, leaseBound := metadataEditPath(r); edit {
 			w.Header().Set("Cache-Control", "no-store")
 			tokens := r.Header.Values("X-JobDB-Lease-Token")

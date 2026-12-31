@@ -26,29 +26,29 @@ func TestCommentsV2SQLiteInvocationRefreshFence(t *testing.T) {
 	lease, err := runtime.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: handle.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "job"}}, LeaseDuration: time.Minute})
 	require.NoError(t, err)
 	require.NotNil(t, lease)
-	binding := runtimecore.CommentInvocationBinding{JobKey: handle.JobKey, LeaseID: lease.LeaseID(), WorkerID: "worker", Namespace: "signer", ID: "invocation"}
-	update := func(action runtimecore.CommentInvocationAction) error {
-		return runtime.UpdateCommentInvocationV2(ctx, binding, action, runtime.now().Add(5*time.Second))
+	binding := runtimecore.InterludeInvocationBinding{JobKey: handle.JobKey, LeaseID: lease.LeaseID(), WorkerID: "worker", Namespace: "signer", ID: "invocation"}
+	update := func(action runtimecore.InterludeInvocationAction) error {
+		return runtime.UpdateInterludeInvocation(ctx, binding, action, runtime.now().Add(5*time.Second))
 	}
-	require.ErrorIs(t, runtime.ValidateCommentInvocationV2(ctx, binding), jobdb.ErrLeasePermissionDenied)
-	require.NoError(t, update(runtimecore.RegisterCommentInvocation))
+	require.ErrorIs(t, runtime.ValidateInterludeInvocation(ctx, binding), jobdb.ErrLeasePermissionDenied)
+	require.NoError(t, update(runtimecore.RegisterInterludeInvocation))
 	otherSigner := binding
 	otherSigner.Namespace = "other"
-	require.ErrorIs(t, runtime.ValidateCommentInvocationV2(ctx, otherSigner), jobdb.ErrLeasePermissionDenied)
+	require.ErrorIs(t, runtime.ValidateInterludeInvocation(ctx, otherSigner), jobdb.ErrLeasePermissionDenied)
 	clock.Add(int64(4 * time.Second))
-	require.NoError(t, update(runtimecore.RefreshCommentInvocation))
-	require.NoError(t, runtime.UpdateCommentInvocationV2(ctx, binding, runtimecore.RefreshCommentInvocation, runtime.now().Add(time.Second)), "reordered renewal cannot shorten the later deadline")
-	require.ErrorIs(t, runtime.UpdateCommentInvocationV2(ctx, binding, runtimecore.RefreshCommentInvocation, runtime.now().Add(-time.Second)), jobdb.ErrLeasePermissionDenied, "the store must not translate a stale deadline into a fresh TTL")
+	require.NoError(t, update(runtimecore.RefreshInterludeInvocation))
+	require.NoError(t, runtime.UpdateInterludeInvocation(ctx, binding, runtimecore.RefreshInterludeInvocation, runtime.now().Add(time.Second)), "reordered renewal cannot shorten the later deadline")
+	require.ErrorIs(t, runtime.UpdateInterludeInvocation(ctx, binding, runtimecore.RefreshInterludeInvocation, runtime.now().Add(-time.Second)), jobdb.ErrLeasePermissionDenied, "the store must not translate a stale deadline into a fresh TTL")
 	clock.Add(int64(4 * time.Second))
-	require.NoError(t, runtime.ValidateCommentInvocationV2(ctx, binding))
+	require.NoError(t, runtime.ValidateInterludeInvocation(ctx, binding))
 	clock.Add(int64(time.Second))
-	require.ErrorIs(t, runtime.ValidateCommentInvocationV2(ctx, binding), jobdb.ErrLeasePermissionDenied)
-	require.ErrorIs(t, update(runtimecore.RefreshCommentInvocation), jobdb.ErrLeasePermissionDenied)
+	require.ErrorIs(t, runtime.ValidateInterludeInvocation(ctx, binding), jobdb.ErrLeasePermissionDenied)
+	require.ErrorIs(t, update(runtimecore.RefreshInterludeInvocation), jobdb.ErrLeasePermissionDenied)
 	binding.ID = "next-invocation"
-	require.NoError(t, update(runtimecore.RegisterCommentInvocation))
-	require.NoError(t, update(runtimecore.RevokeCommentInvocation))
-	require.NoError(t, update(runtimecore.RevokeCommentInvocation))
-	require.ErrorIs(t, update(runtimecore.RefreshCommentInvocation), jobdb.ErrLeasePermissionDenied)
+	require.NoError(t, update(runtimecore.RegisterInterludeInvocation))
+	require.NoError(t, update(runtimecore.RevokeInterludeInvocation))
+	require.NoError(t, update(runtimecore.RevokeInterludeInvocation))
+	require.ErrorIs(t, update(runtimecore.RefreshInterludeInvocation), jobdb.ErrLeasePermissionDenied)
 	_, err = runtime.ValidateExecutionLeaseByID(ctx, binding.JobKey, binding.LeaseID, binding.WorkerID)
 	require.NoError(t, err)
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 
@@ -12,80 +11,60 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
 )
 
-// PutChapter validates the current lease and appends a visible chapter.
-func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) error {
+func (r *Runtime) PutChapter(ctx context.Context, request jobdb.PutChapterRequest) error {
+	_, err := r.AppendChapter(ctx, jobdb.AppendChapterRequest{Numbered: &request})
+	return err
+}
+
+func (r *Runtime) AppendChapter(ctx context.Context, request jobdb.AppendChapterRequest) (jobdb.AppendChapterResult, error) {
 	if err := r.validate(); err != nil {
-		return err
+		return jobdb.AppendChapterResult{}, err
+	}
+	if err := request.Validate(); err != nil {
+		return jobdb.AppendChapterResult{}, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := req.Ref.JobKey.Validate(); err != nil {
+	if numbered := request.Numbered; numbered != nil {
+		if err := r.validateNumberedAppend(ctx, *numbered); err != nil {
+			return jobdb.AppendChapterResult{}, err
+		}
+	} else if err := validateInterludePayload(request.Interlude.Payload, r.ChapterApplicationPayloadLimit()); err != nil {
+		return jobdb.AppendChapterResult{}, err
+	}
+	return r.chapters.AppendChapter(ctx, request)
+}
+
+func (r *Runtime) validateNumberedAppend(ctx context.Context, request jobdb.PutChapterRequest) error {
+	key := request.Ref.JobKey
+	if err := key.Validate(); err != nil {
 		return err
 	}
-	if req.LeaseID == "" {
+	if request.LeaseID == "" {
 		return fmt.Errorf("lease id is required for PutChapter")
 	}
-	if req.Ref.Ordinal < 0 || req.Chapter.Ordinal != req.Ref.Ordinal {
+	if request.Ref.Ordinal < 0 || request.Chapter.Ordinal != request.Ref.Ordinal {
 		return fmt.Errorf("chapter ordinal does not match target ordinal")
 	}
-	if authorized, err := leaseauth.Authorize(ctx, req.Ref.JobKey, req.LeaseID); err != nil {
-		return err
-	} else if authorized {
-		claims, _ := leaseauth.ClaimsFromContext(ctx)
-		if claims.WorkerID == "" {
-			return jobdb.ErrExecutionLeaseLost
-		}
-	}
-	stored, err := r.scheduler.GetJob(ctx, req.Ref.JobKey)
+	worker, err := ChapterLeaseWorker(ctx, key, request.LeaseID)
 	if err != nil {
 		return err
 	}
-	if stored.LeaseWorkerID == "" {
+	stored, err := r.scheduler.GetJob(ctx, key)
+	if err != nil {
+		return err
+	}
+	if stored.LeaseWorkerID == "" || worker != "" && worker != stored.LeaseWorkerID {
 		return jobdb.ErrExecutionLeaseLost
 	}
-	if claims, ok := leaseauth.ClaimsFromContext(ctx); ok && claims.WorkerID != stored.LeaseWorkerID {
-		return jobdb.ErrExecutionLeaseLost
-	}
-	if _, err := r.scheduler.ValidateLease(ctx, LeaseIdentity{
-		JobKey: req.Ref.JobKey, LeaseID: req.LeaseID,
-		WorkerID: stored.LeaseWorkerID,
-	}); err != nil {
+	if _, err := r.scheduler.ValidateLease(ctx, LeaseIdentity{JobKey: key, LeaseID: request.LeaseID, WorkerID: stored.LeaseWorkerID}); err != nil {
 		return err
 	}
-	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, req.Ref.JobKey.TenantId); projectErr != nil {
-		return projectErr
-	}
-
-	logKey := ChapterLogKey{JobKey: req.Ref.JobKey}
-	count, err := r.chapters.Count(ctx, logKey)
-	if err != nil {
+	if err := jobdb.RequireProjectWrite(ctx, r.projects, key.TenantId); err != nil {
 		return err
 	}
-	if req.Ref.Ordinal != count {
-		return fmt.Errorf("%w: chapter ordinal %d is not appendable; expected %d",
-			jobdb.ErrConflict, req.Ref.Ordinal, count)
-	}
-	chapter, uploads, err := r.prepareChapterWrite(ctx, req.Chapter, req.ArtifactUploads)
-	if err != nil {
-		return err
-	}
-	if err := ValidateOrdinaryChapter(ctx, r.chapterRegistry(),
-		jobdb.JobSchemaKey{TenantId: req.Ref.JobKey.TenantId,
-			SchemaHash: stored.SchemaHash}, chapter); err != nil {
-		return err
-	}
-	encoded, err := EncodeChapter(EncodeChapterRequest{Chapter: chapter, ArtifactUploads: uploads})
-	if err != nil {
-		return err
-	}
-	if err := r.chapters.Append(ctx, logKey, encoded); err != nil {
-		if errors.Is(err, jobdb.ErrConflict) {
-			return fmt.Errorf("%w: chapter ordinal %d already exists", jobdb.ErrConflict, req.Ref.Ordinal)
-		}
-		return err
-	}
-	return nil
+	return ValidateOrdinaryChapter(ctx, r.chapterRegistry(), jobdb.JobSchemaKey{TenantId: key.TenantId, SchemaHash: stored.SchemaHash}, request.Chapter)
 }
 
 func prepareChapterWrite(chapter jobdb.Chapter, input []jobdb.ArtifactUpload) (jobdb.Chapter, []jobdb.ArtifactUpload, error) {
@@ -146,4 +125,19 @@ func (r *Runtime) prepareChapterWrite(ctx context.Context, ch jobdb.Chapter, upl
 		return jobdb.Chapter{}, nil, err
 	}
 	return prepareChapterWrite(ch, uploads)
+}
+
+// ChapterLeaseWorker validates any authenticated transport claims against the
+// target. Providers must still check the live lease and worker under their own
+// commit lock. An empty worker denotes the existing trusted embedded path.
+func ChapterLeaseWorker(ctx context.Context, key jobdb.JobKey, leaseID string) (string, error) {
+	authenticated, err := leaseauth.Authorize(ctx, key, leaseID)
+	if err != nil || !authenticated {
+		return "", err
+	}
+	claims, _ := leaseauth.ClaimsFromContext(ctx)
+	if claims.WorkerID == "" {
+		return "", jobdb.ErrExecutionLeaseLost
+	}
+	return claims.WorkerID, nil
 }

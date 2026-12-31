@@ -29,7 +29,7 @@ func TestResourceBackoffOptionalPorts(t *testing.T) {
 		require.Nil(t, unknown.CrashBudgetRemaining)
 	})
 	t.Run("B10a_no_fallback", func(t *testing.T) {
-		r := &Runtime{scheduler: struct{ Scheduler }{}, chapters: struct{ ChapterLog }{}, schemas: &SchemaRegistry{}, projects: celltest.UnrestrictedProjects{}}
+		r := &Runtime{scheduler: struct{ Scheduler }{}, chapters: struct{ ChapterProvider }{}, schemas: &SchemaRegistry{}, projects: celltest.UnrestrictedProjects{}}
 		req := jobdb.ResourceBackoffRequest{Version: 1, RequestID: "r", Invocation: "task", Attempt: 1, Reason: jobdb.ResourceBackoffReason, Policy: jobdb.DefaultResourceBackoffPolicy(), Resume: jobdb.ResourceResume{Version: 1, CheckpointHash: strings.Repeat("a", 64), Invocation: "task", Attempt: 1, Route: jobdb.Route{JobType: "work"}}}
 		_, err := r.RescheduleResourceBackoffByID(context.Background(), jobdb.JobKey{TenantId: "tenant", JobId: "job"}, "l", "w", req)
 		require.ErrorIs(t, err, jobdb.ErrResourceBackoffUnsupported)
@@ -43,7 +43,7 @@ func TestResourceBackoffOptionalPorts(t *testing.T) {
 	t.Run("B15b_S01_hidden_detail_and_list", func(t *testing.T) {
 		zero := int64(0)
 		row := StoredJob{JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, Store: jobdb.JobStoreActive, RouteJobType: "work", Status: jobdb.JobStatusReady, CrashBudgetRemaining: &zero, ResourceBackoff: &jobdb.ResourceBackoffCapability{ProtocolVersion: 1, DurabilityVersion: 1}}
-		r := &Runtime{now: time.Now, scheduler: resourceSnapshotScheduler{row: row}, chapters: struct{ ChapterLog }{}, schemas: &SchemaRegistry{}, projects: celltest.UnrestrictedProjects{}}
+		r := &Runtime{now: time.Now, scheduler: resourceSnapshotScheduler{row: row}, chapters: struct{ ChapterProvider }{}, schemas: &SchemaRegistry{}, projects: celltest.UnrestrictedProjects{}}
 		info, err := r.GetJob(context.Background(), row.JobKey)
 		require.NoError(t, err)
 		require.Nil(t, info.ExecutionState.ResourceBackoff)

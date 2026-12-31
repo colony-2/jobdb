@@ -268,7 +268,7 @@ func (s *coreEventScheduler) CompleteLease(ctx context.Context, req runtimecore.
 // Chapter bytes use the same runtime codec; the real SQLite chapter store
 // enforces ordinal insertion and keeps core completion/task transitions durable.
 type coreEventChapters struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	r *Runtime
 }
 

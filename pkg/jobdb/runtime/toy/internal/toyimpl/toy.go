@@ -92,7 +92,7 @@ type toyGoalClosure struct {
 
 type jobRecord struct {
 	comments              []storedComment
-	commentInvocations    map[runtimecore.CommentInvocationBinding]time.Time
+	commentInvocations    map[runtimecore.InterludeInvocationBinding]time.Time
 	extendedMetadata      map[string]jobdb.JobMetadataEntry
 	jobMetadataEvents     []jobMetadataEvent
 	appendKey             string

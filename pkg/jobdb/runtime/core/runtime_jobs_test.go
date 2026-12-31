@@ -15,7 +15,7 @@ import (
 )
 
 // Any chapter or artifact operation panics: listing must use scheduler data only.
-type noSummaryHistory struct{ runtimecore.ChapterLog }
+type noSummaryHistory struct{ runtimecore.ChapterProvider }
 
 func TestCompletionSummaryUsesOnlyScheduler(t *testing.T) {
 	for _, status := range []string{"", "success", "failed_app", "failed_system", "failed_timeout", "cancelled", "future_category"} {

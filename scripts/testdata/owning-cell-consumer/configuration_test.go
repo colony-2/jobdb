@@ -189,7 +189,7 @@ func newFixture(t *testing.T, mode string, limits jobdb.ConfigurationLimits, noR
 	}
 	cfg := runtimecore.Config{Scheduler: state.scheduler, Configurations: state.tenant, Projects: projects,
 		ConfigurationLimits: limits,
-		Chapters:            &struct{ runtimecore.ChapterLog }{}, Schemas: &struct{ runtimecore.SchemaStore }{},
+		Chapters:            &struct{ runtimecore.ChapterProvider }{}, Schemas: &struct{ runtimecore.SchemaStore }{},
 	}
 	if !noReader {
 		cfg.CellConfigurations = state.cell

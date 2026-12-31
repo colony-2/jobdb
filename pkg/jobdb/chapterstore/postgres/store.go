@@ -223,11 +223,11 @@ func storyKey(key runtimecore.ChapterLogKey) story.Key {
 	return story.Key{AnthologyID: key.JobKey.TenantId, StoryID: key.JobKey.JobId}
 }
 
-// CommentViewInTx opens the chapter-side provider view in a native scheduler
+// ChapterViewInTx opens the chapter-side provider view in a native scheduler
 // transaction. The caller must first check job visibility and task authority,
 // and serialize scheduler mutations against posts. Read transactions must use
 // a repeatable snapshot; writes must use the same transaction as the fence.
-func (s *Store) CommentViewInTx(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, terminal, write bool) (runtimecore.CommentView, error) {
+func (s *Store) ChapterViewInTx(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, terminal, write bool) (runtimecore.ChapterView, error) {
 	return commentstore.NewSQLView(ctx, tx, key, true, terminal, write)
 }
 

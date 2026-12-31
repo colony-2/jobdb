@@ -33,8 +33,7 @@ type Config struct {
 	SecretProvider jobdb.SecretProvider
 	SecretLimits   jobdb.SecretLimits
 	Scheduler      Scheduler
-	Chapters       ChapterLog
-	Comments       CommentGuard
+	Chapters       ChapterProvider
 	Schemas        SchemaStore
 	Now            func() time.Time
 }
@@ -51,7 +50,7 @@ func ValidateConfig(cfg Config) error {
 		return fmt.Errorf("runtime core scheduler is required")
 	}
 	if cfg.Chapters == nil {
-		return fmt.Errorf("runtime core chapter log is required")
+		return fmt.Errorf("runtime core chapter provider is required")
 	}
 	if cfg.Schemas == nil {
 		return fmt.Errorf("runtime core schema store is required")

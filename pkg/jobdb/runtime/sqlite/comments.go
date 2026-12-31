@@ -9,16 +9,16 @@ import (
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 )
 
-type commentOperations = runtimecore.CommentService
+type commentOperations = runtimecore.ChapterService
 type commentGuard struct{ runtime *Runtime }
 
-var _ jobdb.CommentsV2 = (*Runtime)(nil)
+var _ jobdb.InterludeReader = (*Runtime)(nil)
 
 func (r *Runtime) initComments() {
-	r.commentOperations = commentOperations{Guard: commentGuard{r}, Projects: r.projects, PayloadLimit: r.ChapterApplicationPayloadLimit(), Now: r.now}
+	r.commentOperations = commentOperations{Numbered: r.appendNumbered, Guard: commentGuard{r}, Projects: r.projects, PayloadLimit: r.ChapterApplicationPayloadLimit(), Now: r.now}
 }
 
-func (guard commentGuard) WithCommentView(ctx context.Context, request jobdb.CommentReadV2, write bool, action func(runtimecore.CommentView) error) error {
+func (guard commentGuard) WithChapterView(ctx context.Context, request jobdb.InterludeRead, write bool, action func(runtimecore.ChapterView) error) error {
 	runtime := guard.runtime
 	readView := func(tx *sql.Tx) error {
 		row, err := runtime.loadJobRowTx(ctx, tx, request.JobKey)

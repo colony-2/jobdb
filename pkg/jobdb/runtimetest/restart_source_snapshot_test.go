@@ -31,7 +31,7 @@ func (snapshotScheduler) GetJob(_ context.Context, key jobdb.JobKey) (runtimecor
 
 type snapshotSchemas struct{ runtimecore.SchemaStore }
 type snapshotChapters struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	chapter runtimecore.EncodedChapter
 	opens   *map[string]int
 }

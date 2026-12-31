@@ -23,7 +23,7 @@ func (s submissionFaultScheduler) DiscardJobPreparation(context.Context, jobdb.J
 }
 
 type submissionFaultChapters struct {
-	ChapterLog
+	ChapterProvider
 	failure error
 }
 

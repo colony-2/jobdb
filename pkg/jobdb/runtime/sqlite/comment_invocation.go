@@ -22,16 +22,16 @@ const commentInvocationIdentity = `tenant_id=? AND job_id=? AND namespace=? AND 
 
 const commentInvocationExists = `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name='jobdb_comment_invocations')`
 
-var _ runtimecore.CommentInvocationStore = (*Runtime)(nil)
+var _ runtimecore.InterludeInvocationStore = (*Runtime)(nil)
 
-func commentInvocationArgs(binding runtimecore.CommentInvocationBinding) []any {
+func commentInvocationArgs(binding runtimecore.InterludeInvocationBinding) []any {
 	return []any{binding.JobKey.TenantId, binding.JobKey.JobId, binding.Namespace, binding.LeaseID, binding.WorkerID, binding.ID}
 }
 
-func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtimecore.CommentInvocationBinding, action runtimecore.CommentInvocationAction, expiry time.Time) error {
+func (r *Runtime) UpdateInterludeInvocation(ctx context.Context, binding runtimecore.InterludeInvocationBinding, action runtimecore.InterludeInvocationAction, expiry time.Time) error {
 	return r.withTx(ctx, func(tx *sql.Tx) error {
 		args := commentInvocationArgs(binding)
-		if action == runtimecore.RevokeCommentInvocation {
+		if action == runtimecore.RevokeInterludeInvocation {
 			var exists bool
 			if err := tx.QueryRowContext(ctx, commentInvocationExists).Scan(&exists); err != nil || !exists {
 				return err
@@ -40,7 +40,7 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 			return err
 		}
 		if binding.WorkerID == "" || binding.Namespace == "" || binding.ID == "" {
-			return jobdb.ErrInvalidComment
+			return jobdb.ErrInvalidInterlude
 		}
 		row, err := r.loadJobRowTx(ctx, tx, binding.JobKey)
 		if err != nil {
@@ -54,7 +54,7 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 			return err
 		}
 		switch action {
-		case runtimecore.RegisterCommentInvocation:
+		case runtimecore.RegisterInterludeInvocation:
 			if _, err := tx.ExecContext(ctx, commentInvocationSchema); err != nil {
 				return err
 			}
@@ -63,7 +63,7 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 			}
 			_, err := tx.ExecContext(ctx, `INSERT INTO jobdb_comment_invocations (tenant_id,job_id,namespace,lease_id,worker_id,invocation_id,expires_at_ns) VALUES(?,?,?,?,?,?,?)`, append(args, expiry.UnixNano())...)
 			return err
-		case runtimecore.RefreshCommentInvocation:
+		case runtimecore.RefreshInterludeInvocation:
 			var exists bool
 			if err := tx.QueryRowContext(ctx, commentInvocationExists).Scan(&exists); err != nil {
 				return err
@@ -81,12 +81,12 @@ func (r *Runtime) UpdateCommentInvocationV2(ctx context.Context, binding runtime
 			}
 			return err
 		default:
-			return jobdb.ErrInvalidComment
+			return jobdb.ErrInvalidInterlude
 		}
 	})
 }
 
-func (r *Runtime) ValidateCommentInvocationV2(ctx context.Context, binding runtimecore.CommentInvocationBinding) error {
+func (r *Runtime) ValidateInterludeInvocation(ctx context.Context, binding runtimecore.InterludeInvocationBinding) error {
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err

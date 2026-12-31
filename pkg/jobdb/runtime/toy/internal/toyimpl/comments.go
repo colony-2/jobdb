@@ -8,15 +8,15 @@ import (
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 )
 
-type commentOperations = runtimecore.CommentService
+type commentOperations = runtimecore.ChapterService
 type commentGuard struct{ runtime *Runtime }
 
-var _ jobdb.CommentsV2 = (*Runtime)(nil)
+var _ jobdb.InterludeReader = (*Runtime)(nil)
 
 type storedComment struct {
-	comment          jobdb.CommentV2
+	comment          jobdb.Interlude
 	key, fingerprint string
-	files            []runtimecore.CommentFile
+	files            []runtimecore.InterludeFile
 }
 
 type commentView struct {
@@ -24,7 +24,7 @@ type commentView struct {
 	chapters map[int64]jobdb.Chapter
 }
 
-func (guard commentGuard) WithCommentView(ctx context.Context, request jobdb.CommentReadV2, write bool, action func(runtimecore.CommentView) error) error {
+func (guard commentGuard) WithChapterView(ctx context.Context, request jobdb.InterludeRead, write bool, action func(runtimecore.ChapterView) error) error {
 	engine := guard.runtime.engine
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
@@ -48,8 +48,8 @@ func (guard commentGuard) WithCommentView(ctx context.Context, request jobdb.Com
 	return nil
 }
 
-func (view commentView) State() (runtimecore.CommentState, error) {
-	state := runtimecore.CommentState{Tail: -1, Terminal: view.record.archived != nil || view.record.cancelled || view.record.recordKind.IsTerminalRecord(), Through: int64(len(view.record.comments))}
+func (view commentView) State() (runtimecore.InterludeState, error) {
+	state := runtimecore.InterludeState{Tail: -1, Terminal: view.record.archived != nil || view.record.cancelled || view.record.recordKind.IsTerminalRecord(), Through: int64(len(view.record.comments))}
 	for ordinal := range view.chapters {
 		state.Tail = max(state.Tail, ordinal)
 	}
@@ -59,7 +59,7 @@ func (view commentView) State() (runtimecore.CommentState, error) {
 func (view commentView) LastResultOrdinal() (*int64, error) {
 	state, _ := view.State()
 	for ordinal := state.Tail; ordinal >= 0; ordinal-- {
-		yes, err := runtimecore.IsCommentTaskResult(view.chapters[ordinal])
+		yes, err := runtimecore.IsInterludeTaskResult(view.chapters[ordinal])
 		if err != nil {
 			return nil, err
 		}
@@ -70,31 +70,31 @@ func (view commentView) LastResultOrdinal() (*int64, error) {
 	return nil, nil
 }
 
-func cloneComment(item jobdb.CommentV2) jobdb.CommentV2 {
+func cloneComment(item jobdb.Interlude) jobdb.Interlude {
 	item.Payload = slices.Clone(item.Payload)
 	item.Artifacts = slices.Clone(item.Artifacts)
 	return item
 }
 
-func (view commentView) Retry(key string) (jobdb.CommentV2, string, error) {
+func (view commentView) Retry(key string) (jobdb.Interlude, string, error) {
 	for _, row := range view.record.comments {
 		if row.key == key {
 			return cloneComment(row.comment), row.fingerprint, nil
 		}
 	}
-	return jobdb.CommentV2{}, "", nil
+	return jobdb.Interlude{}, "", nil
 }
 
-func (view commentView) Append(comment jobdb.CommentV2, key, fingerprint string, files []runtimecore.CommentFile) error {
+func (view commentView) Append(comment jobdb.Interlude, key, fingerprint string, files []runtimecore.InterludeFile) error {
 	view.record.comments = append(view.record.comments, storedComment{comment: cloneComment(comment), key: key, fingerprint: fingerprint, files: files})
 	return nil
 }
 
-func (view commentView) List(selection runtimecore.CommentRange) ([]jobdb.CommentV2, error) {
-	var result []jobdb.CommentV2
+func (view commentView) List(selection runtimecore.InterludeRange) ([]jobdb.Interlude, error) {
+	var result []jobdb.Interlude
 	for index := selection.After; index < selection.Through; index++ {
 		item := view.record.comments[index].comment
-		if item.Anchor >= selection.MinAnchor && (selection.MaxAnchor == nil || item.Anchor <= *selection.MaxAnchor) && (!selection.TaskOnly || item.Audience == jobdb.CommentInformTask) {
+		if item.Anchor >= selection.MinAnchor && (selection.MaxAnchor == nil || item.Anchor <= *selection.MaxAnchor) && (!selection.TaskOnly || item.Audience == jobdb.InterludeInformTask) {
 			result = append(result, cloneComment(item))
 			if len(result) == selection.Limit {
 				break
@@ -104,13 +104,13 @@ func (view commentView) List(selection runtimecore.CommentRange) ([]jobdb.Commen
 	return result, nil
 }
 
-func (view commentView) Get(id string, taskOnly bool) (jobdb.CommentV2, error) {
+func (view commentView) Get(id string, taskOnly bool) (jobdb.Interlude, error) {
 	for _, row := range view.record.comments {
-		if row.comment.ID == id && (!taskOnly || row.comment.Audience == jobdb.CommentInformTask) {
+		if row.comment.ID == id && (!taskOnly || row.comment.Audience == jobdb.InterludeInformTask) {
 			return cloneComment(row.comment), nil
 		}
 	}
-	return jobdb.CommentV2{}, jobdb.ErrCommentNotFound
+	return jobdb.Interlude{}, jobdb.ErrInterludeNotFound
 }
 
 func (view commentView) Open(id, name string) (jobdb.ArtifactReader, error) {
@@ -124,7 +124,7 @@ func (view commentView) Open(id, name string) (jobdb.ArtifactReader, error) {
 			}
 		}
 	}
-	return nil, jobdb.ErrCommentNotFound
+	return nil, jobdb.ErrInterludeNotFound
 }
 
 func (view commentView) ListNumbered(start, through int64, limit int) ([]jobdb.Chapter, error) {

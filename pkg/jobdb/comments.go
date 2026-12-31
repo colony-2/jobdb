@@ -7,25 +7,25 @@ import (
 )
 
 var (
-	ErrCommentsUnsupported  = errors.New("job comments are unsupported")
-	ErrInvalidComment       = errors.New("invalid job comment")
-	ErrCommentNotReady      = errors.New("chapter zero is not committed")
-	ErrCommentStaleAnchor   = errors.New("comment anchor is stale")
-	ErrCommentJobTerminal   = errors.New("job is terminal")
-	ErrCommentRetryConflict = errors.New("comment retry key has different contents")
-	ErrCommentNotFound      = errors.New("job comment or attachment not found")
+	ErrInterludeReadsUnsupported = errors.New("job comments are unsupported")
+	ErrInvalidInterlude          = errors.New("invalid job comment")
+	ErrInterludeNotReady         = errors.New("chapter zero is not committed")
+	ErrInterludeStaleAnchor      = errors.New("comment anchor is stale")
+	ErrInterludeJobTerminal      = errors.New("job is terminal")
+	ErrInterludeRetryConflict    = errors.New("comment retry key has different contents")
+	ErrInterludeNotFound         = errors.New("job comment or attachment not found")
 )
 
 type commentWriteAuthorityKey struct{}
 
-// WithCommentWriteAuthorizer installs an exact-job write policy from trusted
+// WithInterludeWriteAuthorizer installs an exact-job write policy from trusted
 // host middleware. The returned stable writer identity namespaces retry keys.
 // Unwrapped embedded runtimes and trusted ingresses use their existing policy.
-func WithCommentWriteAuthorizer(ctx context.Context, authorize func(context.Context, JobKey) (string, error)) context.Context {
+func WithInterludeWriteAuthorizer(ctx context.Context, authorize func(context.Context, JobKey) (string, error)) context.Context {
 	return context.WithValue(ctx, commentWriteAuthorityKey{}, authorize)
 }
 
-func AuthorizeCommentWrite(ctx context.Context, key JobKey) (string, error) {
+func AuthorizeInterludeWrite(ctx context.Context, key JobKey) (string, error) {
 	if authorize, _ := ctx.Value(commentWriteAuthorityKey{}).(func(context.Context, JobKey) (string, error)); authorize != nil {
 		identity, err := authorize(ctx, key)
 		if err != nil || identity == "" {
@@ -39,71 +39,71 @@ func AuthorizeCommentWrite(ctx context.Context, key JobKey) (string, error) {
 	return "trusted", nil
 }
 
-type CommentAudience string
+type InterludeAudience string
 
 const (
-	CommentHumanOnly  CommentAudience = "human-only"
-	CommentInformTask CommentAudience = "inform-task"
+	InterludeHumanOnly  InterludeAudience = "human-only"
+	InterludeInformTask InterludeAudience = "inform-task"
 )
 
-type CommentV2 struct {
-	ID         string           `json:"id"`
-	Sequence   int64            `json:"sequence"`
-	Anchor     int64            `json:"anchor"`
-	RecordedAt time.Time        `json:"recordedAt"`
-	Audience   CommentAudience  `json:"audience"`
-	Payload    []byte           `json:"payloadBase64"`
-	Artifacts  []StoredArtifact `json:"artifacts,omitempty"`
+type Interlude struct {
+	ID         string            `json:"id"`
+	Sequence   int64             `json:"sequence"`
+	Anchor     int64             `json:"anchor"`
+	RecordedAt time.Time         `json:"recordedAt"`
+	Audience   InterludeAudience `json:"audience"`
+	Payload    []byte            `json:"payloadBase64"`
+	Artifacts  []StoredArtifact  `json:"artifacts,omitempty"`
 }
 
-type PostCommentV2Request struct {
+type AppendInterludeRequest struct {
 	JobKey          JobKey
-	Anchor          int64
+	Anchor          *int64
 	RetryKey        string
 	Payload         []byte
-	Audience        CommentAudience
+	Audience        InterludeAudience
 	ArtifactUploads []ArtifactUpload
 }
 
-// CommentTaskAccess selects the restricted live-lease projection. It never
+// InterludeTaskAccess selects the restricted live-lease projection. It never
 // grants the history projection. Remote callers require their current token.
-type CommentTaskAccess struct {
+type InterludeTaskAccess struct {
 	JobKey     JobKey
 	LeaseID    string
 	WorkerID   string
 	LeaseToken string
 }
 
-type CommentReadV2 struct {
+type InterludeRead struct {
 	JobKey JobKey
-	Task   *CommentTaskAccess
+	Task   *InterludeTaskAccess
 }
 
-type ListCommentsV2Request struct {
-	CommentReadV2
+type ListInterludesRequest struct {
+	InterludeRead
 	After   int64
 	Through *int64
 	Limit   int
 }
 
-type CommentPageV2 struct {
-	Comments  []CommentV2 `json:"comments"`
+type InterludePage struct {
+	Comments  []Interlude `json:"comments"`
 	Through   int64       `json:"through"`
 	NextAfter *int64      `json:"nextAfter,omitempty"`
 }
 
-type CommentStartupV2 struct {
+type InterludeStartup struct {
 	LastResultOrdinal *int64 `json:"lastResultOrdinal,omitempty"`
 	Through           int64  `json:"through"`
 }
 
-type GetCommentV2Request struct {
-	CommentReadV2
+type GetInterludeRequest struct {
+	InterludeRead
 	ID string
 }
 
-type OpenCommentArtifactV2Request struct {
-	GetCommentV2Request
+type OpenInterludeArtifactRequest struct {
+	GetInterludeRequest
 	Name string
 }
 
@@ -115,7 +115,7 @@ type ChapterPositionV2 struct {
 type MixedChapterV2 struct {
 	ChapterPositionV2
 	Chapter   *Chapter
-	Interlude *CommentV2
+	Interlude *Interlude
 }
 
 type MixedChapterSnapshotV2 struct {
@@ -137,14 +137,13 @@ type MixedChapterPageV2 struct {
 	Next     *ChapterPositionV2
 }
 
-// CommentsV2 is an optional runtime capability. Comment sequences are local to
+// InterludeReader exposes the retained and live-task interlude projections. Sequences are local to
 // a canonical job and do not consume numbered chapter ordinals.
-type CommentsV2 interface {
-	PostCommentV2(context.Context, PostCommentV2Request) (CommentV2, error)
-	ListCommentsV2(context.Context, ListCommentsV2Request) (CommentPageV2, error)
-	GetCommentV2(context.Context, GetCommentV2Request) (CommentV2, error)
-	OpenCommentArtifactV2(context.Context, OpenCommentArtifactV2Request) (ArtifactReader, error)
-	CommentStartupV2(context.Context, CommentTaskAccess) (CommentStartupV2, error)
-	ListStartupCommentsV2(context.Context, CommentTaskAccess, CommentStartupV2, int64, int) (CommentPageV2, error)
+type InterludeReader interface {
+	ListInterludes(context.Context, ListInterludesRequest) (InterludePage, error)
+	GetInterlude(context.Context, GetInterludeRequest) (Interlude, error)
+	OpenInterludeArtifact(context.Context, OpenInterludeArtifactRequest) (ArtifactReader, error)
+	InterludeStartup(context.Context, InterludeTaskAccess) (InterludeStartup, error)
+	ListStartupInterludes(context.Context, InterludeTaskAccess, InterludeStartup, int64, int) (InterludePage, error)
 	ListMixedChaptersV2(context.Context, ListMixedChaptersV2Request) (MixedChapterPageV2, error)
 }

@@ -18,7 +18,7 @@ func TestCommentsV2SQLiteAdditiveMigrationAndPersistence(t *testing.T) {
 	require.NoError(t, err)
 	handle, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobType: "test", Data: jobdb.NewTaskDataOrPanic(1)}})
 	require.NoError(t, err)
-	read := jobdb.CommentReadV2{JobKey: handle.JobKey}
+	read := jobdb.InterludeRead{JobKey: handle.JobKey}
 	before, err := runtime.GetChapter(ctx, jobdb.ChapterRef{JobKey: handle.JobKey})
 	require.NoError(t, err)
 	var tables int
@@ -30,14 +30,14 @@ func TestCommentsV2SQLiteAdditiveMigrationAndPersistence(t *testing.T) {
 	var version int
 	require.NoError(t, runtime.db.QueryRow(`PRAGMA user_version`).Scan(&version))
 	require.Equal(t, currentFormat, version)
-	page, err := runtime.ListCommentsV2(ctx, jobdb.ListCommentsV2Request{CommentReadV2: read})
+	page, err := runtime.ListInterludes(ctx, jobdb.ListInterludesRequest{InterludeRead: read})
 	require.NoError(t, err)
 	require.Empty(t, page.Comments)
 	require.NoError(t, runtime.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name LIKE 'jobdb_chapter_comment%'`).Scan(&tables))
 	require.Zero(t, tables, "legacy opens and reads must not migrate comment tables")
 	file := jobdb.ArtifactUpload{Name: "report.txt", Size: 6, Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("report")), nil }}
-	post := jobdb.PostCommentV2Request{JobKey: handle.JobKey, RetryKey: "one", Payload: []byte("keep"), ArtifactUploads: []jobdb.ArtifactUpload{file}}
-	comment, err := runtime.PostCommentV2(ctx, post)
+	post := jobdb.AppendInterludeRequest{JobKey: handle.JobKey, RetryKey: "one", Payload: []byte("keep"), ArtifactUploads: []jobdb.ArtifactUpload{file}}
+	comment, err := appendInterludeForTest(ctx, runtime, post)
 	require.NoError(t, err)
 	require.NoError(t, runtime.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name LIKE 'jobdb_chapter_comment%'`).Scan(&tables))
 	require.Equal(t, 2, tables)
@@ -46,11 +46,11 @@ func TestCommentsV2SQLiteAdditiveMigrationAndPersistence(t *testing.T) {
 	runtime, err = NewFromConfig(ctx, config)
 	require.NoError(t, err)
 	defer runtime.Close(ctx)
-	again, err := runtime.PostCommentV2(ctx, post)
+	again, err := appendInterludeForTest(ctx, runtime, post)
 	require.NoError(t, err)
 	require.Equal(t, comment, again)
-	ref := jobdb.GetCommentV2Request{CommentReadV2: read, ID: comment.ID}
-	artifact, err := runtime.OpenCommentArtifactV2(ctx, jobdb.OpenCommentArtifactV2Request{GetCommentV2Request: ref, Name: "report.txt"})
+	ref := jobdb.GetInterludeRequest{InterludeRead: read, ID: comment.ID}
+	artifact, err := runtime.OpenInterludeArtifact(ctx, jobdb.OpenInterludeArtifactRequest{GetInterludeRequest: ref, Name: "report.txt"})
 	require.NoError(t, err)
 	reader, err := artifact.Open()
 	require.NoError(t, err)
@@ -72,12 +72,12 @@ func TestCommentsV2SQLiteBeforeChapterZero(t *testing.T) {
 	require.NoError(t, err)
 	_, err = runtime.db.ExecContext(ctx, `UPDATE jobdb_chapter_stories SET latest_ordinal=-1, chapter_count=0 WHERE anthology_id=? AND story_id=?`, handle.JobKey.TenantId, handle.JobKey.JobId)
 	require.NoError(t, err)
-	post := jobdb.PostCommentV2Request{JobKey: handle.JobKey, RetryKey: "reuse"}
-	_, err = runtime.PostCommentV2(ctx, post)
-	require.ErrorIs(t, err, jobdb.ErrCommentNotReady)
+	post := jobdb.AppendInterludeRequest{JobKey: handle.JobKey, RetryKey: "reuse"}
+	_, err = appendInterludeForTest(ctx, runtime, post)
+	require.ErrorIs(t, err, jobdb.ErrInterludeNotReady)
 	_, err = runtime.db.ExecContext(ctx, `UPDATE jobdb_chapter_stories SET latest_ordinal=0, chapter_count=1 WHERE anthology_id=? AND story_id=?`, handle.JobKey.TenantId, handle.JobKey.JobId)
 	require.NoError(t, err)
-	comment, err := runtime.PostCommentV2(ctx, post)
+	comment, err := appendInterludeForTest(ctx, runtime, post)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, comment.Sequence)
 }

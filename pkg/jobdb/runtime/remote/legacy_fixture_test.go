@@ -16,7 +16,9 @@ var _ = json.RawMessage{}
 var _ io.Reader
 var _ time.Time
 
-type legacyRuntime struct{}
+type legacyRuntime struct {
+	jobdb.InterludeReader
+}
 
 func (legacyRuntime) CreateCell(context.Context, jobdb.CreateCellRequest) (jobdb.Cell, error) {
 	panic("compile-only historical fixture")
@@ -103,4 +105,8 @@ func TestHistoricalPortRequiresLeaseEvents(t *testing.T) {
 
 func (legacyRuntime) StartOrAppendJob(ctx context.Context, req jobdb.StartOrAppendJobRequest) (jobdb.JobHandle, error) {
 	panic("unexpected StartOrAppendJob in test stub")
+}
+
+func (r legacyRuntime) AppendChapter(ctx context.Context, request jobdb.AppendChapterRequest) (jobdb.AppendChapterResult, error) {
+	return jobdb.AppendChapterResult{}, r.PutChapter(ctx, *request.Numbered)
 }

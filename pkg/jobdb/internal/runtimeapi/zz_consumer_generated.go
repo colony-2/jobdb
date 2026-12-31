@@ -57,6 +57,8 @@ type ConsumerServerInterface interface {
 
 	PutJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
 
+	AddChapterForJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
+
 	CancelJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId)
 
 	ListChapters(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId, params ListChaptersParams)
@@ -1040,6 +1042,43 @@ func (siw *ConsumerServerInterfaceWrapper) PutJob(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutJob(w, r, tenantId, jobId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+func (siw *ConsumerServerInterfaceWrapper) AddChapterForJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	var tenantId TenantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenantId", chi.URLParam(r, "tenantId"), &tenantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tenantId", Err: err})
+		return
+	}
+
+	var jobId JobId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddChapterForJob(w, r, tenantId, jobId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3220,6 +3259,9 @@ func ConsumerHandlerWithOptions(si ConsumerServerInterface, options ChiServerOpt
 		r.Put(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}", wrapper.PutJob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/add_chapter", wrapper.AddChapterForJob)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/tenants/{tenantId}/jobs/{jobId}/cancel", wrapper.CancelJob)
 	})
 	r.Group(func(r chi.Router) {
@@ -3374,6 +3416,8 @@ type ConsumerStrictServerInterface interface {
 	GetJob(ctx context.Context, request GetJobRequestObject) (GetJobResponseObject, error)
 
 	PutJob(ctx context.Context, request PutJobRequestObject) (PutJobResponseObject, error)
+
+	AddChapterForJob(ctx context.Context, request AddChapterForJobRequestObject) (AddChapterForJobResponseObject, error)
 
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
 
@@ -4148,6 +4192,39 @@ func (sh *consumerStrictHandler) PutJob(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutJobResponseObject); ok {
 		if err := validResponse.VisitPutJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+func (sh *consumerStrictHandler) AddChapterForJob(w http.ResponseWriter, r *http.Request, tenantId TenantId, jobId JobId) {
+	var request AddChapterForJobRequestObject
+
+	request.TenantId = tenantId
+	request.JobId = jobId
+
+	var body AddChapterForJobJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddChapterForJob(ctx, request.(AddChapterForJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddChapterForJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddChapterForJobResponseObject); ok {
+		if err := validResponse.VisitAddChapterForJobResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -37,7 +37,7 @@ func (scheduler restartTestScheduler) CreateJob(_ context.Context, req runtimeco
 }
 
 type restartBoundaryHistory struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	reads  []int64
 	clones []runtimecore.ClonePrefixRequest
 }
@@ -102,7 +102,7 @@ func TestRestartValidatesOnlyNewChapters(t *testing.T) {
 func (restartTestScheduler) DiscardJobPreparation(context.Context, jobdb.JobKey) error { return nil }
 
 type submissionBoundaryHistory struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	following error
 	count     int64
 	countErr  error

@@ -61,7 +61,7 @@ func New(opts ...Option) *Runtime {
 		engine.projects = &projectcatalog.Service{Store: &projectcatalog.MemoryStore{}}
 	}
 	runtime := &Runtime{ProjectCatalog: engine.projects, projects: engine.projects, engine: engine, Service: &configuration.Service{Store: &configuration.MemoryStore{Projects: engine.projects}, Limits: engine.configurationLimits, Projects: engine.projects}}
-	runtime.commentOperations = commentOperations{Guard: commentGuard{runtime}, Projects: runtime.projects, PayloadLimit: runtime.ChapterApplicationPayloadLimit(), Now: runtime.now}
+	runtime.commentOperations = commentOperations{Numbered: runtime.appendNumbered, Guard: commentGuard{runtime}, Projects: runtime.projects, PayloadLimit: runtime.ChapterApplicationPayloadLimit(), Now: runtime.now}
 	return runtime
 }
 
@@ -1002,6 +1002,11 @@ func (r *Runtime) ListChapters(ctx context.Context, req jobdb.ListChaptersReques
 }
 
 func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) error {
+	_, err := r.AppendChapter(ctx, jobdb.AppendChapterRequest{Numbered: &req})
+	return err
+}
+
+func (r *Runtime) appendNumbered(ctx context.Context, req jobdb.PutChapterRequest) error {
 	if projectErr := jobdb.RequireProjectWrite(ctx, r.projects, req.Ref.JobKey.TenantId); projectErr != nil {
 		return projectErr
 	}
@@ -1023,7 +1028,7 @@ func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) e
 		return err
 	}
 	record.mu.Lock()
-	valid := record.leaseID == req.LeaseID && record.leased && record.leaseExpiresAt.After(time.Now()) && !record.cancelled && record.archived == nil
+	valid := record.leaseID == req.LeaseID && record.leased && record.leaseExpiresAt.After(r.now()) && !record.cancelled && record.archived == nil
 	if claims, ok := leaseauth.ClaimsFromContext(ctx); ok {
 		valid = valid && claims.WorkerID == record.leaseWorkerID
 	}
@@ -1032,7 +1037,7 @@ func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) e
 		return jobdb.ErrExecutionLeaseLost
 	}
 
-	chapter, err := r.prepareChapterWrite(ctx, req)
+	chapter, artifacts, err := r.stageChapterWrite(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -1048,10 +1053,18 @@ func (r *Runtime) PutChapter(ctx context.Context, req jobdb.PutChapterRequest) e
 	if err := runtimecore.ValidateOrdinaryChapter(ctx, r, jobdb.JobSchemaKey{TenantId: req.Ref.JobKey.TenantId, SchemaHash: schemaHash}, chapter); err != nil {
 		return err
 	}
-	return r.storeRuntimeChapter(req.Ref.JobKey, req.Ref.Ordinal, chapter)
+	workerID := ""
+	if claims, ok := leaseauth.ClaimsFromContext(ctx); ok {
+		workerID = claims.WorkerID
+	}
+	return r.publishRuntimeChapter(req.Ref.JobKey, req.Ref.Ordinal, chapter, artifacts, req.LeaseID, workerID)
 }
 
 func (r *Runtime) storeRuntimeChapter(jobKey jobdb.JobKey, ordinal int64, chapter jobdb.Chapter) error {
+	return r.publishRuntimeChapter(jobKey, ordinal, chapter, nil, "", "")
+}
+
+func (r *Runtime) publishRuntimeChapter(jobKey jobdb.JobKey, ordinal int64, chapter jobdb.Chapter, artifacts map[string][]byte, leaseID, workerID string) error {
 	chapterType, err := runtimecodec.ChapterType(chapter)
 	if err != nil {
 		return err
@@ -1085,9 +1098,27 @@ func (r *Runtime) storeRuntimeChapter(jobKey jobdb.JobKey, ordinal int64, chapte
 			return fmt.Errorf("%w: chapter ordinal %d is not appendable", jobdb.ErrConflict, ordinal)
 		}
 	}
-	chapters[ordinal] = cloneChapter(chapter)
-	r.engine.recordProvenanceLocked(jobKey, chapter)
 	record := r.engine.jobRecords[jobKey]
+	if leaseID != "" {
+		if record == nil {
+			r.engine.mu.Unlock()
+			return jobdb.ErrJobNotFound
+		}
+		record.mu.Lock()
+		if !record.leased || record.leaseID != leaseID || (workerID != "" && workerID != record.leaseWorkerID) || !record.leaseExpiresAt.After(r.now()) || record.cancelled || record.archived != nil {
+			record.mu.Unlock()
+			r.engine.mu.Unlock()
+			return jobdb.ErrExecutionLeaseLost
+		}
+	}
+	chapters[ordinal] = cloneChapter(chapter)
+	for name, contents := range artifacts {
+		r.engine.runtimeArtifacts[runtimeArtifactKey{jobKey: jobKey, ordinal: ordinal, name: name}] = contents
+	}
+	if leaseID != "" {
+		record.mu.Unlock()
+	}
+	r.engine.recordProvenanceLocked(jobKey, chapter)
 	r.engine.mu.Unlock()
 
 	if record == nil {
@@ -1173,43 +1204,51 @@ func (r *Runtime) materializeTaskData(ctx context.Context, jobKey jobdb.JobKey, 
 }
 
 func (r *Runtime) prepareChapterWrite(ctx context.Context, req jobdb.PutChapterRequest) (jobdb.Chapter, error) {
+	chapter, pending, err := r.stageChapterWrite(ctx, req)
+	if err != nil || len(pending) == 0 {
+		return chapter, err
+	}
+	r.engine.mu.Lock()
+	defer r.engine.mu.Unlock()
+	for name, contents := range pending {
+		r.engine.runtimeArtifacts[runtimeArtifactKey{jobKey: req.Ref.JobKey, ordinal: req.Ref.Ordinal, name: name}] = contents
+	}
+	return chapter, nil
+}
+
+func (r *Runtime) stageChapterWrite(ctx context.Context, req jobdb.PutChapterRequest) (jobdb.Chapter, map[string][]byte, error) {
 	if err := jobdb.ValidateChapterApplicationPayload(ctx, req.Chapter, r.ChapterApplicationPayloadLimit()); err != nil {
-		return jobdb.Chapter{}, err
+		return jobdb.Chapter{}, nil, err
 	}
 	chapter := req.Chapter
 	if len(req.ArtifactUploads) == 0 {
 		if len(chapter.Artifacts) > 0 {
-			return jobdb.Chapter{}, fmt.Errorf("put chapter with artifact descriptors but no artifact uploads")
+			return jobdb.Chapter{}, nil, fmt.Errorf("put chapter with artifact descriptors but no artifact uploads")
 		}
-		return chapter, nil
+		return chapter, nil, nil
 	}
 
+	pending := make(map[string][]byte, len(req.ArtifactUploads))
 	stored := make([]jobdb.StoredArtifact, 0, len(req.ArtifactUploads))
 	for _, item := range req.ArtifactUploads {
 		if item.Open == nil {
-			return jobdb.Chapter{}, fmt.Errorf("artifact %q missing opener", item.Name)
+			return jobdb.Chapter{}, nil, fmt.Errorf("artifact %q missing opener", item.Name)
 		}
 		rc, err := item.Open()
 		if err != nil {
-			return jobdb.Chapter{}, err
+			return jobdb.Chapter{}, nil, err
 		}
 		data, err := io.ReadAll(rc)
 		_ = rc.Close()
 		if err != nil {
-			return jobdb.Chapter{}, err
+			return jobdb.Chapter{}, nil, err
 		}
 		art := jobdb.NewArtifactFromBytes(item.Name, data)
 		digest, err := art.Sha256(ctx)
 		if err != nil {
-			return jobdb.Chapter{}, err
+			return jobdb.Chapter{}, nil, err
 		}
-		r.engine.mu.Lock()
-		r.engine.runtimeArtifacts[runtimeArtifactKey{
-			jobKey:  req.Ref.JobKey,
-			ordinal: req.Ref.Ordinal,
-			name:    item.Name,
-		}] = append([]byte(nil), data...)
-		r.engine.mu.Unlock()
+		pending[item.Name] = data
 		stored = append(stored, jobdb.StoredArtifact{
 			Name:   item.Name,
 			Digest: digest,
@@ -1217,10 +1256,10 @@ func (r *Runtime) prepareChapterWrite(ctx context.Context, req jobdb.PutChapterR
 		})
 	}
 	if err := validateStoredArtifactDescriptors(chapter.Artifacts, stored); err != nil {
-		return jobdb.Chapter{}, err
+		return jobdb.Chapter{}, nil, err
 	}
 	chapter.Artifacts = stored
-	return chapter, nil
+	return chapter, pending, nil
 }
 
 func validateStoredArtifactDescriptors(existing []jobdb.StoredArtifact, computed []jobdb.StoredArtifact) error {

@@ -20,9 +20,25 @@ const (
 	LeaseTokenScopes = "leaseToken.Scopes"
 )
 
+// Defines values for AddChapterRequestKind.
+const (
+	Numbered AddChapterRequestKind = "numbered"
+)
+
 // Defines values for AdditionalInputChapterKind.
 const (
 	AdditionalInput AdditionalInputChapterKind = "additionalInput"
+)
+
+// Defines values for AppendInterludeRequestAudience.
+const (
+	HumanOnly  AppendInterludeRequestAudience = "human-only"
+	InformTask AppendInterludeRequestAudience = "inform-task"
+)
+
+// Defines values for AppendInterludeRequestKind.
+const (
+	Interlude AppendInterludeRequestKind = "interlude"
 )
 
 // Defines values for CellState.
@@ -265,9 +281,13 @@ type AddChapterRequest struct {
 	// ArtifactUploads Artifact payloads attached to this chapter write. Missing and empty
 	// arrays are both treated as no uploads; artifacts do not exist as
 	// independent durable resources until the chapter commit succeeds.
-	ArtifactUploads *[]ArtifactWrite `json:"artifactUploads,omitempty"`
-	Chapter         ChapterRecord    `json:"chapter"`
+	ArtifactUploads *[]ArtifactWrite       `json:"artifactUploads,omitempty"`
+	Chapter         ChapterRecord          `json:"chapter"`
+	Kind            *AddChapterRequestKind `json:"kind,omitempty"`
 }
+
+// AddChapterRequestKind defines model for AddChapterRequest.Kind.
+type AddChapterRequestKind string
 
 // AdditionalInputChapter defines model for AdditionalInputChapter.
 type AdditionalInputChapter struct {
@@ -295,6 +315,25 @@ type AppErrorPayload struct {
 
 // AppendArtifactReference defines model for AppendArtifactReference.
 type AppendArtifactReference = jobdb.ArtifactKey
+
+// AppendInterludeRequest defines model for AppendInterludeRequest.
+type AppendInterludeRequest struct {
+	Anchor      *int64 `json:"anchor"`
+	Attachments *[]struct {
+		DataBase64 []byte `json:"dataBase64"`
+		Name       string `json:"name"`
+	} `json:"attachments,omitempty"`
+	Audience      *AppendInterludeRequestAudience `json:"audience,omitempty"`
+	Kind          AppendInterludeRequestKind      `json:"kind"`
+	PayloadBase64 *[]byte                         `json:"payloadBase64,omitempty"`
+	RetryKey      string                          `json:"retryKey"`
+}
+
+// AppendInterludeRequestAudience defines model for AppendInterludeRequest.Audience.
+type AppendInterludeRequestAudience string
+
+// AppendInterludeRequestKind defines model for AppendInterludeRequest.Kind.
+type AppendInterludeRequestKind string
 
 // AppendJobTemplate defines model for AppendJobTemplate.
 type AppendJobTemplate struct {
@@ -657,6 +696,9 @@ type InputReference struct {
 	Hash    *string `json:"hash,omitempty"`
 	Ordinal int64   `json:"ordinal"`
 }
+
+// InterludeReceipt defines model for InterludeReceipt.
+type InterludeReceipt = jobdb.Interlude
 
 // JobAttemptOutcomeChapter defines model for JobAttemptOutcomeChapter.
 type JobAttemptOutcomeChapter struct {
@@ -1953,6 +1995,9 @@ type ProjectstartOrAppendJobJSONRequestBody = StartOrAppendJobRequest
 
 // ProjectputJobJSONRequestBody defines body for ProjectputJob for application/json ContentType.
 type ProjectputJobJSONRequestBody = SubmitJobRequest
+
+// ProjectaddChapterForJobJSONRequestBody defines body for ProjectaddChapterForJob for application/json ContentType.
+type ProjectaddChapterForJobJSONRequestBody = AppendInterludeRequest
 
 // ProjectcancelJobJSONRequestBody defines body for ProjectcancelJob for application/json ContentType.
 type ProjectcancelJobJSONRequestBody = CancelJobRequest

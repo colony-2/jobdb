@@ -24,9 +24,10 @@ without goal attachment; the worker SDK accepts that interface. See the
 [consumer input migration](MIGRATION-CONSUMER-RUNTIME.md) for decorator ports,
 retained HTTP constructors and exact function-type changes.
 
-[`CommentsV2`](JOB-COMMENTS-V2.md) is the optional API for active-job comments,
-mixed chapter history, and lease-scoped task delivery. It does not add methods
-to `ConsumerRuntime` or change numbered chapter reads, writes, or replay.
+[`ChapterAppender` and `InterludeReader`](MIGRATION-CHAPTER-APPEND.md) are
+required by `ConsumerRuntime` and inherited by decorators that embed it.
+Omitted kind and `PutChapter` retain numbered behavior. Mixed history and
+lease-scoped task reads do not affect numbered replay.
 
 `CellConfigurationAdmin` manages local cell overrides. The existing owning-lease
 `GetConfiguration` reads the merged view without an opt-in or new interface;

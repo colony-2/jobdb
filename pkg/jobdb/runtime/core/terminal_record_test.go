@@ -33,7 +33,7 @@ func (s *terminalContractScheduler) DiscardJobPreparation(context.Context, jobdb
 }
 
 type emptyTerminalContractChapters struct {
-	runtimecore.ChapterLog
+	runtimecore.ChapterProvider
 	counts int
 }
 
@@ -53,7 +53,7 @@ func terminalContractStored(kind jobdb.JobRecordKind) runtimecore.StoredJob {
 		Completion: &runtimecore.CompletionSnapshot{Status: "failed", Detail: failure.Message}}
 }
 
-func newTerminalContractCore(t *testing.T, s *terminalContractScheduler, c runtimecore.ChapterLog) *runtimecore.Runtime {
+func newTerminalContractCore(t *testing.T, s *terminalContractScheduler, c runtimecore.ChapterProvider) *runtimecore.Runtime {
 	t.Helper()
 	rt, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Configurations: &configuration.MemoryStore{}, Scheduler: s, Chapters: c, Schemas: readTestSchemas{}})
 	require.NoError(t, err)

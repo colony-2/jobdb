@@ -50,9 +50,9 @@ func commentTestFile(name, content string) jobdb.ArtifactUpload {
 	return jobdb.ArtifactUpload{Name: name, Size: int64(len(content)), Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewBufferString(content)), nil }}
 }
 
-func commentTestRead(t *testing.T, ctx context.Context, comments jobdb.CommentsV2, read jobdb.CommentReadV2, id, name string) string {
+func commentTestRead(t *testing.T, ctx context.Context, comments jobdb.InterludeReader, read jobdb.InterludeRead, id, name string) string {
 	t.Helper()
-	artifact, err := comments.OpenCommentArtifactV2(ctx, jobdb.OpenCommentArtifactV2Request{GetCommentV2Request: jobdb.GetCommentV2Request{CommentReadV2: read, ID: id}, Name: name})
+	artifact, err := comments.OpenInterludeArtifact(ctx, jobdb.OpenInterludeArtifactRequest{GetInterludeRequest: jobdb.GetInterludeRequest{InterludeRead: read, ID: id}, Name: name})
 	require.NoError(t, err)
 	reader, err := artifact.Open()
 	require.NoError(t, err)

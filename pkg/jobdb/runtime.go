@@ -16,6 +16,8 @@ type WorkflowRuntime = ConsumerRuntime
 // and JobSchemaRegistry) must be forwarded
 // explicitly by decorators; embedding this interface does not promote them.
 type ConsumerRuntime interface {
+	ChapterAppender
+	InterludeReader
 	LeaseEventReader
 	CellRuntime
 	DependencyWaitReader

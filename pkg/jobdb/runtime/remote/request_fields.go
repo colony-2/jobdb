@@ -23,6 +23,9 @@ func strictRequestFields(next runtimeapi.StrictHandlerFunc, _ string) runtimeapi
 		if edit, _ := metadataEditPath(r); edit && !json.Valid(raw) {
 			return nil, jobdb.ErrInvalidJobMetadata
 		}
+		if _, appendForJob := request.(runtimeapi.AddChapterForJobRequestObject); appendForJob && !json.Valid(raw) {
+			return nil, badRequest("chapter append requires a single JSON object")
+		}
 		if strings.HasSuffix(r.URL.Path, "/resource-backoff") {
 			if err := validateResourceJSON(raw); err != nil {
 				return nil, badRequest(err.Error())
@@ -114,6 +117,9 @@ func validateRequestFields(raw []byte, t reflect.Type, path string) error {
 		return nil
 	}
 	for name, v := range values {
+		if name == "kind" && t == reflect.TypeFor[runtimeapi.AddChapterRequest]() && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return fmt.Errorf("append kind must be omitted or a chapter kind")
+		}
 		ft, ok := fields[name]
 		if !ok {
 			return fmt.Errorf("unknown field %s%s", path+".", name)

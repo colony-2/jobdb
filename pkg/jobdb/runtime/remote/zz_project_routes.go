@@ -24,6 +24,7 @@ var projectWireRoutes = []projectWireRoute{
 	{method: "POST", path: "/v1/tenants/{tenantId}/jobs/start-or-append", request: "", responses: map[int]string{200: "JobHandle"}},
 	{method: "GET", path: "/v1/tenants/{tenantId}/jobs/{jobId}", request: "", responses: map[int]string{200: "JobInfo"}},
 	{method: "PUT", path: "/v1/tenants/{tenantId}/jobs/{jobId}", request: "", responses: map[int]string{200: "JobHandle"}},
+	{method: "POST", path: "/v1/tenants/{tenantId}/jobs/{jobId}/add_chapter", request: "", responses: map[int]string{}},
 	{method: "POST", path: "/v1/tenants/{tenantId}/jobs/{jobId}/cancel", request: "", responses: map[int]string{}},
 	{method: "GET", path: "/v1/tenants/{tenantId}/jobs/{jobId}/chapters", request: "", responses: map[int]string{}},
 	{method: "GET", path: "/v1/tenants/{tenantId}/jobs/{jobId}/chapters/{ordinal}", request: "", responses: map[int]string{}},

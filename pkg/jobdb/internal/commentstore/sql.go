@@ -59,7 +59,7 @@ type SQLView struct {
 	installed bool
 }
 
-var _ runtimecore.CommentView = (*SQLView)(nil)
+var _ runtimecore.ChapterView = (*SQLView)(nil)
 
 func NewSQLView(ctx context.Context, tx *sql.Tx, key jobdb.JobKey, postgres, terminal, write bool) (*SQLView, error) {
 	view := &SQLView{ctx: ctx, tx: tx, key: key, postgres: postgres, terminal: terminal, tail: -1, installed: postgres}
@@ -115,8 +115,8 @@ func (view *SQLView) exec(query string, args ...any) error {
 	return err
 }
 
-func (view *SQLView) State() (runtimecore.CommentState, error) {
-	state := runtimecore.CommentState{Tail: view.tail, Terminal: view.terminal}
+func (view *SQLView) State() (runtimecore.InterludeState, error) {
+	state := runtimecore.InterludeState{Tail: view.tail, Terminal: view.terminal}
 	if !view.installed {
 		return state, nil
 	}
@@ -151,7 +151,7 @@ func (view *SQLView) LastResultOrdinal() (*int64, error) {
 		if err != nil {
 			return nil, err
 		}
-		yes, err := runtimecore.IsCommentTaskResult(chapter)
+		yes, err := runtimecore.IsInterludeTaskResult(chapter)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +162,7 @@ func (view *SQLView) LastResultOrdinal() (*int64, error) {
 	return nil, rows.Err()
 }
 
-func (view *SQLView) Retry(key string) (comment jobdb.CommentV2, fingerprint string, err error) {
+func (view *SQLView) Retry(key string) (comment jobdb.Interlude, fingerprint string, err error) {
 	if !view.installed {
 		return comment, "", nil
 	}
@@ -177,7 +177,7 @@ func (view *SQLView) Retry(key string) (comment jobdb.CommentV2, fingerprint str
 	return
 }
 
-func (view *SQLView) Append(comment jobdb.CommentV2, key, fingerprint string, files []runtimecore.CommentFile) error {
+func (view *SQLView) Append(comment jobdb.Interlude, key, fingerprint string, files []runtimecore.InterludeFile) error {
 	if !view.installed {
 		if err := Migrate(view.ctx, view.tx, false); err != nil {
 			return err
@@ -199,7 +199,7 @@ func (view *SQLView) Append(comment jobdb.CommentV2, key, fingerprint string, fi
 	return nil
 }
 
-func (view *SQLView) List(selection runtimecore.CommentRange) ([]jobdb.CommentV2, error) {
+func (view *SQLView) List(selection runtimecore.InterludeRange) ([]jobdb.Interlude, error) {
 	if !view.installed {
 		return nil, nil
 	}
@@ -207,62 +207,62 @@ func (view *SQLView) List(selection runtimecore.CommentRange) ([]jobdb.CommentV2
 	if selection.MaxAnchor != nil {
 		maxAnchor = *selection.MaxAnchor
 	}
-	rows, err := view.query(`SELECT body FROM jobdb_chapter_comments WHERE anthology_id=? AND story_id=? AND sequence>? AND sequence<=? AND anchor>=? AND anchor<=? AND (NOT ? OR audience=?) ORDER BY sequence LIMIT ?`, selection.After, selection.Through, selection.MinAnchor, maxAnchor, selection.TaskOnly, jobdb.CommentInformTask, selection.Limit)
+	rows, err := view.query(`SELECT body FROM jobdb_chapter_comments WHERE anthology_id=? AND story_id=? AND sequence>? AND sequence<=? AND anchor>=? AND anchor<=? AND (NOT ? OR audience=?) ORDER BY sequence LIMIT ?`, selection.After, selection.Through, selection.MinAnchor, maxAnchor, selection.TaskOnly, jobdb.InterludeInformTask, selection.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []jobdb.CommentV2
+	var result []jobdb.Interlude
 	for rows.Next() {
 		var raw []byte
-		var comment jobdb.CommentV2
+		var comment jobdb.Interlude
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &comment); err != nil {
 			return nil, err
 		}
-		if !selection.TaskOnly || comment.Audience == jobdb.CommentInformTask {
+		if !selection.TaskOnly || comment.Audience == jobdb.InterludeInformTask {
 			result = append(result, comment)
 		}
 	}
 	return result, rows.Err()
 }
 
-func (view *SQLView) Get(id string, taskOnly bool) (comment jobdb.CommentV2, err error) {
+func (view *SQLView) Get(id string, taskOnly bool) (comment jobdb.Interlude, err error) {
 	if !view.installed {
-		return comment, jobdb.ErrCommentNotFound
+		return comment, jobdb.ErrInterludeNotFound
 	}
 	var raw []byte
-	err = view.row(`SELECT body FROM jobdb_chapter_comments WHERE anthology_id=? AND story_id=? AND id=? AND (NOT ? OR audience=?)`, id, taskOnly, jobdb.CommentInformTask).Scan(&raw)
+	err = view.row(`SELECT body FROM jobdb_chapter_comments WHERE anthology_id=? AND story_id=? AND id=? AND (NOT ? OR audience=?)`, id, taskOnly, jobdb.InterludeInformTask).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return comment, jobdb.ErrCommentNotFound
+		return comment, jobdb.ErrInterludeNotFound
 	}
 	if err == nil {
 		err = json.Unmarshal(raw, &comment)
 	}
 	if err != nil {
-		return jobdb.CommentV2{}, err
+		return jobdb.Interlude{}, err
 	}
-	if taskOnly && comment.Audience != jobdb.CommentInformTask {
-		return jobdb.CommentV2{}, jobdb.ErrCommentNotFound
+	if taskOnly && comment.Audience != jobdb.InterludeInformTask {
+		return jobdb.Interlude{}, jobdb.ErrInterludeNotFound
 	}
 	return comment, nil
 }
 
 func (view *SQLView) Open(id, name string) (jobdb.ArtifactReader, error) {
 	if !view.installed {
-		return nil, jobdb.ErrCommentNotFound
+		return nil, jobdb.ErrInterludeNotFound
 	}
 	var data []byte
 	err := view.row(`SELECT data FROM jobdb_chapter_comment_artifacts WHERE anthology_id=? AND story_id=? AND comment_id=? AND name=?`, id, name).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, jobdb.ErrCommentNotFound
+		return nil, jobdb.ErrInterludeNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return (runtimecore.CommentFile{Descriptor: jobdb.StoredArtifact{Name: name, Size: int64(len(data))}, Data: data}).Reader(), nil
+	return (runtimecore.InterludeFile{Descriptor: jobdb.StoredArtifact{Name: name, Size: int64(len(data))}, Data: data}).Reader(), nil
 }
 
 func (view *SQLView) ListNumbered(start, through int64, limit int) ([]jobdb.Chapter, error) {
