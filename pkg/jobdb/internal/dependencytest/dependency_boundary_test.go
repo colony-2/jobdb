@@ -29,7 +29,6 @@ replace github.com/colony-2/jobdb => ` + filepath.ToSlash(repoRoot) + `
 
 import (
 	_ "github.com/colony-2/jobdb/pkg/jobdb"
-	_ "github.com/colony-2/jobdb/pkg/workflow"
 	_ "github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	_ "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 )

@@ -3,13 +3,11 @@ package remote
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,121 +17,6 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"github.com/stretchr/testify/require"
 )
-
-func TestCellSecretHTTPAuthorizationConditionsAndLeaseFreshness(t *testing.T) {
-	backend := secretsSQLite(t)
-	ctx := celltest.Context(context.Background())
-	handler := celltest.Handler(NewConsumerServer(backend))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		// This fixture supplies the same request-scoped decision as trusted middleware.
-		if token := req.Header.Get("Authorization"); token == "Bearer fixture-edit" || token == "Bearer fixture-inventory" || token == "Bearer fixture-both" {
-			caller := jobdb.WithCellSecretAdminCaller(req.Context(), "verified-user")
-			req = req.WithContext(caller)
-			if req.Method == http.MethodGet && token != "Bearer fixture-edit" {
-				req = req.WithContext(jobdb.WithCellSecretAdministration(caller, "verified-user", "a", jobdb.CellSecretInventory))
-			} else if req.Method != http.MethodGet && token != "Bearer fixture-inventory" {
-				req = req.WithContext(jobdb.WithCellSecretAdministration(caller, "verified-user", "a", jobdb.CellSecretEdit))
-			}
-		}
-		handler.ServeHTTP(w, req)
-	}))
-	defer server.Close()
-	client, err := New(server.URL, server.Client())
-	require.NoError(t, err)
-	lease := secretsRemoteLease(t, client, "a")
-	foreign := secretsRemoteLease(t, client, "b")
-	key := jobdb.CellKey{TenantID: "a", CellID: lease.Job().CellID}
-	name := "token/a%2F❄"
-	require.NoError(t, backend.SetDevSecret(ctx, "a", name, "same-project-default"))
-	require.NoError(t, backend.SetDevSecret(ctx, "b", name, "other-project-default"))
-	collection := "/v1/projects/a/cells/" + key.CellID + "/secret-overrides"
-	target := collection + "/" + cellAdminPathSegment(name)
-	call := func(method, path, auth, body string, headers http.Header, expected int) string {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, server.URL+path, strings.NewReader(body))
-		require.NoError(t, err)
-		for key, values := range headers {
-			req.Header[key] = values
-		}
-		if auth != "" {
-			req.Header.Add("Authorization", auth)
-		}
-		res, err := server.Client().Do(req)
-		require.NoError(t, err)
-		defer res.Body.Close()
-		raw, err := io.ReadAll(res.Body)
-		require.NoError(t, err)
-		require.Equal(t, expected, res.StatusCode, string(raw))
-		require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
-		require.NotContains(t, string(raw), "VALUE-CANARY")
-		return string(raw)
-	}
-	const inventory, edit = "Bearer fixture-inventory", "Bearer fixture-edit"
-	call(http.MethodGet, collection, "", "", http.Header{"X-Subject": {"verified-user"}}, 403)
-	call(http.MethodGet, collection, "Bearer other-subject", "", nil, 403)
-	call(http.MethodGet, collection, edit, "", nil, 403)
-	call(http.MethodPut, target, inventory, `{"value":"VALUE-CANARY"}`, nil, 403)
-	call(http.MethodGet, strings.Replace(collection, "/a/", "/b/", 1), inventory, "", nil, 403)
-	call(http.MethodGet, "/v1/projects/a/cells/"+foreign.Job().CellID+"/secret-overrides", inventory, "", nil, 404)
-	call(http.MethodGet, "/v1/projects/a/cells/unknown/secret-overrides", inventory, "", nil, 404)
-	owner := lease.(*remoteExecutionLease).LeaseToken()
-	delegated, err := client.CreateDelegation(ctx, lease, jobdb.CreateDelegationRequest{})
-	require.NoError(t, err)
-	for _, token := range []string{owner, delegated.(*remoteExecutionLease).LeaseToken()} {
-		call(http.MethodGet, collection, inventory, "", http.Header{"X-Jobdb-Lease-Token": {token}}, 403)
-		call(http.MethodGet, collection, inventory, "", http.Header{"Authorization": {"bEaReR " + token}}, 403)
-	}
-	for _, body := range []string{`{}`, `{"value":null}`, `{"value":5}`, `{"value":"VALUE-CANARY","value":""}`, `{"Value":"VALUE-CANARY"}`, `{"value":"VALUE-CANARY","extra":true}`, `{"value":"VALUE-CANARY"}{}`} {
-		call(http.MethodPut, target, edit, body, nil, 400)
-	}
-	call(http.MethodPut, target, edit, `{"value":"`+strings.Repeat("x", 1<<20)+`"}`, nil, 413)
-	for _, headers := range []http.Header{
-		{"If-Match": {`W/"abc"`}}, {"If-Match": {`*`}}, {"If-Match": {`"x"`, `"y"`}}, {"If-Match": {`"x", "y"`}}, {"If-Match": {`"x"`}, "If-None-Match": {"*"}}, {"If-None-Match": {`"x"`}},
-	} {
-		call(http.MethodPut, target, edit, `{"value":"VALUE-CANARY"}`, headers, 400)
-	}
-	call(http.MethodDelete, target, edit, "", http.Header{"If-None-Match": {"*"}}, 400)
-	call(http.MethodGet, target, inventory, "", nil, 405)
-	require.JSONEq(t, `{"overrides":[]}`, call(http.MethodGet, collection, inventory, "", nil, 200))
-	// Exercise Go preconditions over HTTP without an inventory read before writes.
-	httpClient := &http.Client{Transport: cellSecretAdminTransport{token: "Bearer fixture-both"}}
-	admin, err := New(server.URL, httpClient)
-	require.NoError(t, err)
-	req := jobdb.SetCellSecretOverrideRequest{CellKey: key, Name: name, Value: "VALUE-CANARY", IfAbsent: true}
-	first, err := admin.SetCellSecretOverride(ctx, req)
-	require.NoError(t, err)
-	require.Equal(t, name, first.Name)
-	require.NotContains(t, call(http.MethodGet, collection, inventory, "", nil, 200), `"value"`)
-	_, err = admin.SetCellSecretOverride(ctx, req)
-	require.ErrorIs(t, err, jobdb.ErrCellSecretPreconditionFailed)
-	req.Value, req.IfAbsent, req.ExpectedRevision = "", false, first.Revision
-	second, err := admin.SetCellSecretOverride(ctx, req)
-	require.NoError(t, err)
-	require.NotEqual(t, first.Revision, second.Revision)
-	_, err = admin.SetCellSecretOverride(ctx, req)
-	require.ErrorIs(t, err, jobdb.ErrCellSecretPreconditionFailed)
-	result, err := lease.ResolveSecrets(ctx, []string{name})
-	require.NoError(t, err)
-	require.Contains(t, result.Secrets, name)
-	require.Empty(t, result.Secrets[name].Value)
-	result, err = foreign.ResolveSecrets(ctx, []string{name})
-	require.NoError(t, err)
-	require.Equal(t, "other-project-default", result.Secrets[name].Value)
-	remove := jobdb.RemoveCellSecretOverrideRequest{CellKey: key, Name: name, ExpectedRevision: first.Revision}
-	require.ErrorIs(t, admin.RemoveCellSecretOverride(ctx, remove), jobdb.ErrCellSecretPreconditionFailed)
-	remove.ExpectedRevision = second.Revision
-	require.NoError(t, admin.RemoveCellSecretOverride(ctx, remove))
-	result, err = lease.ResolveSecrets(ctx, []string{name})
-	require.NoError(t, err)
-	require.Equal(t, "same-project-default", result.Secrets[name].Value)
-	req.ExpectedRevision = ""
-	_, err = admin.SetCellSecretOverride(ctx, req)
-	require.NoError(t, err)
-	require.ErrorIs(t, admin.RemoveCellSecretOverride(ctx, remove), jobdb.ErrCellSecretPreconditionFailed)
-	remove.ExpectedRevision = ""
-	require.NoError(t, admin.RemoveCellSecretOverride(ctx, remove))
-	require.NoError(t, admin.RemoveCellSecretOverride(ctx, remove))
-}
 
 type cellSecretAdminTransport struct{ token string }
 
@@ -269,27 +152,4 @@ func TestCellSecretHTTPPutRequiresReadDeadlineSupport(t *testing.T) {
 	NewConsumerServer(backend).ServeHTTP(response, request)
 	require.Equal(t, http.StatusServiceUnavailable, response.Code)
 	require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
-}
-
-func TestCellSecretHTTPClientRejectsRedirectAndValueResponses(t *testing.T) {
-	redirected := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected redirect") }))
-	defer redirected.Close()
-	for _, redirect := range []bool{true, false} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			require.Equal(t, "Bearer AUTH-CANARY", req.Header.Get("Authorization"))
-			if redirect {
-				http.Redirect(w, req, redirected.URL, http.StatusTemporaryRedirect)
-				return
-			}
-			w.Header().Set("ETag", `"revision"`)
-			_ = json.NewEncoder(w).Encode(map[string]string{"projectId": "a", "cellId": "c", "name": "name", "revision": "revision", "value": "VALUE-CANARY"})
-		}))
-		client, err := New(server.URL, &http.Client{Transport: cellSecretAdminTransport{"Bearer AUTH-CANARY"}})
-		require.NoError(t, err)
-		item, err := client.SetCellSecretOverride(context.Background(), jobdb.SetCellSecretOverrideRequest{CellKey: jobdb.CellKey{TenantID: "a", CellID: "c"}, Name: "name", Value: "VALUE-CANARY"})
-		require.ErrorIs(t, err, jobdb.ErrSecretResolutionFailed)
-		require.Empty(t, item)
-		require.NotContains(t, err.Error(), "CANARY")
-		server.Close()
-	}
 }

@@ -21,7 +21,11 @@ input_schema:
       candidate: managed-workspace-content
       base: f92ae253a5da7a6b81944d0bdf4cadb085772140
       documents: {}
+  evidence_checks:
+    type: object
+    default_value: {}
 inputs:
+  evidence_checks: ${{ inputs.evidence_checks }}
   hook_inputs: ${{ inputs.hook_inputs }}
 sequence:
 - id: invoke
@@ -40,7 +44,7 @@ sequence:
   execution_needs:
     packages:
     - nix:github:NixOS/nixpkgs/a033e66ab94a6bedf2c3d58d93a36319d3cbbbaf#bash
-    - nix:github:NixOS/nixpkgs/a033e66ab94a6bedf2c3d58d93a36319d3cbbbaf#coreutils
+    - nix:github:NixOS/nixpkgs/a033e66ab94a6bedf2c3d58d93a36319d3cbbbaf#python3
   artifacts:
     ./: ${{ sequence.invoke.outputs.artifact_refs }}
   inputs:
@@ -49,12 +53,28 @@ sequence:
     timeout: 1m
     env:
       INBOX: ${{ context.environment.op.inbox }}
+      EVIDENCE_CHECKS: '${{ json_stringify(inputs.evidence_checks) }}'
     run: |
       set -eu
       test ! -e SHOULD_NOT_EXIST
       for name in environment.log tests.log races.log summary.md; do
         test -s "$INBOX/$name"
       done
+      python3 - <<'PYTHON'
+      import json
+      import os
+      from pathlib import Path
+
+      inbox = Path(os.environ["INBOX"])
+      for name, markers in json.loads(os.environ["EVIDENCE_CHECKS"]).items():
+          if name not in {"tests.log", "races.log"}:
+              raise SystemExit(f"Unknown evidence log: {name}")
+          log = (inbox / name).read_text()
+          for marker in markers:
+              if marker not in log:
+                  raise SystemExit(f"{name}: missing {marker!r}")
+              print(f"{name}: found {marker!r}")
+      PYTHON
       printf 'All four durable native artifacts rebound; shell syntax stayed data.'
 outputs:
   api_version: ${{ sequence.invoke.outputs.api_version }}

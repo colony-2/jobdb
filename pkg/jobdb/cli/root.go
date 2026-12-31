@@ -29,9 +29,8 @@ const (
 
 var serveHTTPFunc = ServeHTTP
 
-func NewRootCmd() *cobra.Command { return newRootCmd() }
-
-func newRootCmd() *cobra.Command {
+// NewServerRootCmd assembles the in-process runtime and local maintenance command.
+func NewServerRootCmd(name string) *cobra.Command {
 	var listenAddr string
 	var dbPath string
 	var sqliteDSN string
@@ -40,7 +39,7 @@ func newRootCmd() *cobra.Command {
 	var secretProvidersFile string
 
 	cmd := &cobra.Command{
-		Use:          "jobdb",
+		Use:          name,
 		Short:        "Run local jobdb runtime servers",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -52,13 +51,8 @@ func newRootCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(
-		newCellCmd(),
 		newProjectsCmd(),
 		newSQLiteCmd(&listenAddr, &dbPath, &sqliteDSN, &blobDir, &blobStoreURI, &secretProvidersFile),
-		newSecretsCmd(),
-		newConfigurationCmd(),
-		newJobsCmd(),
-		newDependencyWaitsCmd(),
 		newToyCmd(&listenAddr, &secretProvidersFile),
 		newHealthcheckCmd(),
 	)
@@ -241,4 +235,17 @@ func withHealthCheck(handler http.Handler) http.Handler {
 	})
 	mux.Handle("/", handler)
 	return mux
+}
+
+// The bundled development server exposes its existing administrative ingress.
+// Production embedding supplies verified CellAuthority in authentication
+// middleware instead of installing this local-development policy.
+func localCellAdministration(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := jobdb.WithCellAuthority(r.Context(), jobdb.CellAuthority{Principal: "local-administrator", TenantID: "*", Permissions: map[string]bool{"cells.create": true, "cells.get": true, "cells.list": true, "cells.update": true, "cells.retire": true, "cells.restore": true, "jobs.submit": true, "jobs.get": true, "jobs.list": true, "jobs.acquire": true}})
+		ctx = jobdb.WithProjectAdministration(ctx, func(context.Context) error { return nil })
+		ctx = jobdb.WithJobCancellationAuthorizer(ctx, func(context.Context, jobdb.JobKey) error { return nil })
+		ctx = jobdb.WithJobReadAuthorizer(ctx, func(context.Context, jobdb.JobKey) error { return nil })
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }

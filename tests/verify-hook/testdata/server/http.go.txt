@@ -1,0 +1,18 @@
+package fixture
+
+import "testing"
+
+func TestLongPollHTTP(t *testing.T) {
+	t.Run("tenant", func(t *testing.T) {})
+	t.Run("project", func(t *testing.T) {})
+}
+
+func TestLongPollCancellationHTTP(t *testing.T) {
+	t.Run("list", func(t *testing.T) {})
+	t.Run("poll", func(t *testing.T) {})
+}
+
+func TestPublishedLastLeaseUpdateLists(t *testing.T) {
+	t.Run("tenants", func(t *testing.T) {})
+	t.Run("projects", func(t *testing.T) {})
+}

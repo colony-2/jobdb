@@ -1,0 +1,40 @@
+package fixture
+
+import "testing"
+
+func TestOwningCellAdapterSnapshot(t *testing.T) {
+	for _, mode := range []string{"direct/job", "direct/task", "consumer-default/tenants", "consumer-default/projects", "consumer-options/tenants", "consumer-options/projects"} {
+		for _, leaf := range []string{"rename", "isolation", "key_presence", "removal", "fallback_no_reader", "fallback_no_retained_id", "fallback_empty"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}
+
+func TestOwningCellAdapterReadErrors(t *testing.T) {
+	for _, mode := range []string{"direct/job", "direct/task", "consumer-default/tenants", "consumer-default/projects", "consumer-options/tenants", "consumer-options/projects"} {
+		for _, leaf := range []string{"combined_entries", "combined_bytes", "tenant_failure", "cell_failure", "tenant_unavailable", "cell_unavailable", "cell_invalid_revision", "cell_invalid_json"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}
+
+func TestOwningCellAdapterDeniedBeforeStorage(t *testing.T) {
+	for _, mode := range []string{"direct/job", "direct/task"} {
+		for _, leaf := range []string{"wrong_job", "wrong_lease", "wrong_worker", "expire", "cancel", "archive", "replace"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+	for _, mode := range []string{"consumer-default/tenants", "consumer-default/projects", "consumer-options/tenants", "consumer-options/projects"} {
+		for _, leaf := range []string{"wrong_job", "wrong_lease", "wrong_worker", "expire", "cancel", "archive", "replace", "forged_token", "wrong_scope_token"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}
+
+func TestOwningCellAdapterLeaseLossInFlight(t *testing.T) {
+	for _, mode := range []string{"direct/job", "direct/task", "consumer-default/tenants", "consumer-default/projects", "consumer-options/tenants", "consumer-options/projects"} {
+		for _, leaf := range []string{"tenant/cancel", "tenant/archive", "tenant/replace", "tenant/expire", "cell/cancel", "cell/archive", "cell/replace", "cell/expire"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}

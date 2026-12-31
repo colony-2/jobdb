@@ -2,13 +2,14 @@ package cli
 
 import (
 	"context"
-	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 )
 
 func TestRootCommandDefaultsToSQLite(t *testing.T) {
@@ -35,7 +36,7 @@ func TestRootCommandDefaultsToSQLite(t *testing.T) {
 		return nil
 	}
 
-	cmd := newRootCmd()
+	cmd := NewServerRootCmd("jobdb-server")
 	cmd.SetArgs([]string{
 		"--listen", "127.0.0.1:9999",
 		"--db", filepath.Join(t.TempDir(), "jobdb.db"),
@@ -55,13 +56,13 @@ func TestRootCommandDefaultsToSQLite(t *testing.T) {
 }
 
 func TestRootCommandOnlyIncludesBaseBackends(t *testing.T) {
-	cmd := NewRootCmd()
-	for _, name := range []string{"sqlite", "toy", "healthcheck"} {
+	cmd := NewServerRootCmd("jobdb-server")
+	for _, name := range []string{"sqlite", "toy", "healthcheck", "project"} {
 		if found, _, err := cmd.Find([]string{name}); err != nil || found == cmd || found.Name() != name {
 			t.Fatalf("missing base command %q: %v", name, err)
 		}
 	}
-	for _, name := range []string{"direct", "serve"} {
+	for _, name := range []string{"direct", "serve", "cell", "jobs", "config", "secrets", "dependency-waits"} {
 		for _, child := range cmd.Commands() {
 			if child.Name() == name {
 				t.Fatalf("base CLI includes %q", name)
@@ -135,7 +136,7 @@ func TestLeaseEventCLIDefault(t *testing.T) {
 				args = append(args, backend)
 			}
 			args = append(args, "--db", filepath.Join(t.TempDir(), "jobdb.db"))
-			cmd := newRootCmd()
+			cmd := NewServerRootCmd("jobdb-server")
 			cmd.SetArgs(args)
 			if e := cmd.ExecuteContext(context.Background()); e != nil {
 				t.Fatal(e)

@@ -1,0 +1,6 @@
+package fixture
+
+import "testing"
+
+func TestJobIDEncoding(t *testing.T) {}
+func TestJobIDNew(t *testing.T)      {}

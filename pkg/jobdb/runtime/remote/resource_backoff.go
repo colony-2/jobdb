@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -158,38 +157,4 @@ func (s *proxyServer) RescheduleResourceBackoff(ctx context.Context, request run
 		return nil, err
 	}
 	return runtimeapi.RescheduleResourceBackoff200JSONResponse(receipt), nil
-}
-func (l *remoteExecutionLease) RescheduleResourceBackoff(ctx context.Context, req jobdb.ResourceBackoffRequest) (jobdb.ResourceBackoffReceipt, error) {
-	var zero jobdb.ResourceBackoffReceipt
-	if err := l.state.ResourceBackoff.Validate(false); err != nil {
-		return zero, err
-	}
-	if l.delegation != nil && !l.delegation.Permissions.ResourceBackoff {
-		return zero, jobdb.ErrLeasePermissionDenied
-	}
-	if err := req.Validate(); err != nil {
-		return zero, err
-	}
-	frozen, err := jobdb.CloneResourceBackoffRequest(req)
-	if err != nil {
-		return zero, err
-	}
-	req = frozen
-	// Generated transport retries, if configured by a caller, receive exactly the
-	// same immutable typed request. No new request ID or timing sample is made.
-	resp, err := l.runtime.client.RescheduleResourceBackoffWithResponse(ctx, l.jobKey.TenantId, l.jobKey.JobId, l.leaseID, &runtimeapi.RescheduleResourceBackoffParams{XJobDBLeaseToken: l.LeaseToken()}, req)
-	if err != nil {
-		return zero, jobdb.ClassifyRuntimeIO(err, "resource_backoff", &l.jobKey, nil)
-	}
-	if resp.StatusCode() != 200 || resp.JSON200 == nil {
-		if resp.StatusCode() == 501 {
-			return zero, jobdb.ErrResourceBackoffUnsupported
-		}
-		return zero, responseErrorAt("resource backoff", resp.StatusCode(), resp.Body, jobdb.ErrExecutionLeaseLost, &l.jobKey, nil)
-	}
-	receipt := jobdb.ResourceBackoffReceipt(*resp.JSON200)
-	if receipt.Version != 1 || receipt.RequestID != req.RequestID || receipt.JobKey != l.jobKey || receipt.LeaseID != l.leaseID {
-		return zero, fmt.Errorf("invalid resource receipt")
-	}
-	return receipt, nil
 }

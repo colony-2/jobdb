@@ -19,13 +19,11 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 
 	sqliteruntime "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 
 	secretplugin "github.com/colony-2/jobdb/pkg/jobdb/secrets/plugin"
-	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,88 +102,6 @@ func writeProviderFile(t *testing.T, dir string, cfg providerFile) string {
 	return path
 }
 
-func TestCLIComposesSQLiteAndPluginAndKeepsLocalAdministration(t *testing.T) {
-	for _, mode := range []string{"default", "sqlite", "toy"} {
-		t.Run(mode, func(t *testing.T) {
-			logs := captureProviderLogs(t)
-			t.Setenv("JOBDB_TEST_PROVIDER_OUTPUT", "normal")
-			dir := t.TempDir()
-			cfg := providerFile{Version: 1, DevelopmentAdminProvider: "local", Providers: []providerEntry{{ID: "local", Type: "sqlite", Path: "local.db"}, cliPlugin(t), {ID: "unselected", Type: "sqlite", Path: "unselected.db"}}}
-			path := writeProviderFile(t, dir, cfg)
-			original := serveHTTPFunc
-			defer func() { serveHTTPFunc = original }()
-			serveHTTPFunc = func(ctx context.Context, _ string, handler http.Handler, cleanup func(context.Context) error) error {
-				scope := createServingProject(t, handler)
-				s := httptest.NewServer(celltest.Handler(handler))
-				defer s.Close()
-				admin := func(op string, payload string) {
-					resp, err := s.Client().Post(s.URL+"/dev/v1/tenants/"+scope+"/secrets/"+op, "application/json", bytes.NewBufferString(payload))
-					require.NoError(t, err)
-					defer resp.Body.Close()
-					require.Equal(t, 204, resp.StatusCode)
-				}
-				admin("set", `{"name":"token","value":"local"}`)
-				unselected, err := sqlitesecrets.Open(ctx, filepath.Join(dir, "unselected.db"), jobdb.SecretLimits{})
-				require.NoError(t, err)
-				require.NoError(t, unselected.Set(ctx, scope, "must-not-list", "unselected-value"))
-				require.NoError(t, unselected.Close())
-				stdout, stderr, err := runListCLI(s.URL, "secrets", "list", "--project", scope)
-				require.NoError(t, err)
-				require.Empty(t, stderr)
-				require.Equal(t, "[\"token\"]\n", stdout)
-				require.NotContains(t, logs.String(), "provider stdout during resolution")
-				runtime, err := remote.New(s.URL, s.Client())
-				require.NoError(t, err)
-				job, err := celltest.Submit(runtime, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: scope, JobType: "test", Data: jobdb.NewTaskDataOrPanic(1)}})
-				require.NoError(t, err)
-				lease, err := runtime.GetJobLease(ctx, jobdb.GetJobLeaseRequest{JobKey: job.JobKey, WorkerID: "worker", Routes: []jobdb.Route{{JobType: "test"}}, LeaseDuration: time.Minute})
-				require.NoError(t, err)
-				r, err := lease.ResolveSecrets(ctx, []string{"token"})
-				require.NoError(t, err)
-				require.Equal(t, "local", r.Secrets["token"].ProviderID)
-				require.Equal(t, "local", r.Secrets["token"].Value)
-				renewed, err := lease.(jobdb.RenewableExecutionLease).Renew(ctx)
-				require.NoError(t, err)
-				lease = renewed
-				admin("remove", `{"name":"token"}`)
-				r, err = lease.ResolveSecrets(ctx, []string{"token"})
-				require.NoError(t, err)
-				require.Equal(t, "external", r.Secrets["token"].ProviderID)
-				require.True(t, r.Secrets["token"].LeaseBound)
-				require.Eventually(t, func() bool {
-					output := logs.String()
-					return bytes.Contains([]byte(output), []byte("provider stdout during resolution")) && bytes.Contains([]byte(output), []byte("provider stderr during resolution"))
-				}, 3*time.Second, 10*time.Millisecond)
-				if cleanup != nil {
-					return cleanup(ctx)
-				}
-				return nil
-			}
-			if mode != "toy" {
-				initializeCLIProjectFixture(t, filepath.Join(dir, "jobs.db"))
-			}
-			args := []string{"--db", filepath.Join(dir, "jobs.db"), "--secret-providers-file", path}
-			if mode != "default" {
-				args = append([]string{mode}, args...)
-			}
-			cmd := newRootCmd()
-			cmd.SetArgs(args)
-			require.NoError(t, cmd.ExecuteContext(celltest.Context(context.Background())))
-			output := logs.String()
-			require.Contains(t, output, "provider=local type=sqlite priority=1 development_admin=true")
-			require.Contains(t, output, "provider=external type=plugin priority=2 development_admin=false")
-			require.Contains(t, output, "count=3 development_admin_provider=local")
-			require.Contains(t, output, "provider startup diagnostic")
-			require.Contains(t, output, "stream=stdout")
-			require.Contains(t, output, "stream=stderr")
-			_, err := os.Stat(filepath.Join(dir, "local.db"))
-			require.NoError(t, err)
-			_, err = os.Stat(filepath.Join(dir, "jobs.db.secrets.db"))
-			require.True(t, os.IsNotExist(err), "configured membership should not open the automatic store")
-		})
-	}
-}
-
 func TestProviderFailedStartupOutputIsLogged(t *testing.T) {
 	logs := captureProviderLogs(t)
 	t.Setenv("JOBDB_TEST_PROVIDER_OUTPUT", "fail")
@@ -207,7 +123,7 @@ func TestDefaultProviderStartupIsLogged(t *testing.T) {
 			previous := serveHTTPFunc
 			defer func() { serveHTTPFunc = previous }()
 			serveHTTPFunc = func(context.Context, string, http.Handler, func(context.Context) error) error { return nil }
-			cmd := newRootCmd()
+			cmd := NewServerRootCmd("jobdb-server")
 			cmd.SetArgs([]string{mode, "--db", filepath.Join(t.TempDir(), "jobs.db")})
 			require.NoError(t, cmd.ExecuteContext(celltest.Context(context.Background())))
 			if mode == "sqlite" {
@@ -301,7 +217,7 @@ func TestProviderStartupAndListenerFailuresReapChildren(t *testing.T) {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
 				require.NoError(t, err)
 				defer listener.Close()
-				cmd := newRootCmd()
+				cmd := NewServerRootCmd("jobdb-server")
 				cmd.SetArgs([]string{"--db", filepath.Join(dir, "jobs.db"), "--listen", listener.Addr().String(), "--secret-providers-file", path})
 				require.Error(t, cmd.ExecuteContext(celltest.Context(context.Background())))
 			}

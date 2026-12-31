@@ -9,63 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
 )
-
-const (
-	jobFailedAttrKey          = "_jobdb_job_failed"
-	jobFailedKindAttrKey      = "_jobdb_job_failed_kind"
-	jobFailedCodeAttrKey      = "_jobdb_job_failed_code"
-	jobFailedComponentAttrKey = "_jobdb_job_failed_component"
-	jobFailedRetryableAttrKey = "_jobdb_job_failed_retryable"
-	jobFailedScopeAttrKey     = "_jobdb_job_failed_scope"
-	jobFailedAfterAttrKey     = "_jobdb_job_failed_after"
-)
-
-type jobInfoTaskData struct {
-	taskData jobdb.TaskData
-	err      error
-}
-
-func (d *jobInfoTaskData) GetData() (jobdb.Data, error) {
-	if d.taskData == nil {
-		return nil, d.err
-	}
-	data, err := d.taskData.GetData()
-	if err != nil {
-		return data, err
-	}
-	return data, d.err
-}
-
-func (d *jobInfoTaskData) GetDataOrPanic() jobdb.Data {
-	data, err := d.GetData()
-	if err != nil {
-		panic(err)
-	}
-	return data
-}
-
-func (d *jobInfoTaskData) GetArtifacts() ([]jobdb.Artifact, error) {
-	if jobdb.IsExecutionInfrastructureError(d.err) {
-		return nil, d.err
-	}
-	if d.taskData == nil {
-		return nil, d.err
-	}
-	return d.taskData.GetArtifacts()
-}
-
-func (d *jobInfoTaskData) TaskDataResult() (jobdb.TaskData, error) {
-	return d.taskData, d.err
-}
 
 func toAPIJobHandle(handle jobdb.JobHandle) runtimeapi.JobHandle {
 	out := runtimeapi.JobHandle{Cell: handle.Cell, CellId: handle.CellID, CellRepo: handle.CellRepo,
@@ -75,19 +25,6 @@ func toAPIJobHandle(handle jobdb.JobHandle) runtimeapi.JobHandle {
 		out.SupersedeOutcome = &runtimeapi.SupersedeOutcome{PreviousJobId: outcome.PreviousJobID, Status: runtimeapi.SupersedeOutcomeStatus(outcome.Status)}
 	}
 	return out
-}
-
-func fromAPIJobHandle(handle runtimeapi.JobHandle) (jobdb.JobHandle, error) {
-	if handle.Cell == "" || handle.CellId == "" || handle.CellRepo == "" {
-		return jobdb.JobHandle{}, fmt.Errorf("server response missing required cell fields")
-	}
-	out := jobdb.JobHandle{Cell: handle.Cell, CellID: handle.CellId, CellRepo: handle.CellRepo,
-		JobKey: fromAPIJobKey(handle.JobKey),
-	}
-	if outcome := handle.SupersedeOutcome; outcome != nil {
-		out.SupersedeOutcome = &jobdb.SupersedeOutcome{PreviousJobID: outcome.PreviousJobId, Status: jobdb.SupersedeStatus(outcome.Status)}
-	}
-	return out, nil
 }
 
 func toAPIJobKey(key jobdb.JobKey) runtimeapi.JobKey {
@@ -142,14 +79,6 @@ func applicationPayloadPointerToRaw(value *runtimeapi.ApplicationPayload) (json.
 	return applicationPayloadToRaw(*value)
 }
 
-func toAPIDurationPointer(d time.Duration) *string {
-	if d <= 0 {
-		return nil
-	}
-	value := d.String()
-	return &value
-}
-
 func fromAPIDurationPointer(value *string) (time.Duration, error) {
 	if value == nil || *value == "" {
 		return 0, nil
@@ -158,14 +87,6 @@ func fromAPIDurationPointer(value *string) (time.Duration, error) {
 }
 
 func toAPIDurationValue(value *jobdb.Duration) *string {
-	if value == nil {
-		return nil
-	}
-	v := value.String()
-	return &v
-}
-
-func toAPIStdDurationValue(value *time.Duration) *string {
 	if value == nil {
 		return nil
 	}
@@ -289,32 +210,6 @@ func retryPolicyIsZero(policy jobdb.RetryPolicy) bool {
 		policy.MaximumInterval == 0 &&
 		policy.MaximumAttempts == 0 &&
 		len(policy.NonRetryableErrorTypes) == 0
-}
-
-func metadataPredicatesToAPI(filter jobdb.MetadataFilter) (*[]runtimeapi.MetadataPredicate, error) {
-	predicates, err := jobdb.MetadataPredicates(filter)
-	if err != nil {
-		return nil, err
-	}
-	if len(predicates) == 0 {
-		return nil, nil
-	}
-	out := make([]runtimeapi.MetadataPredicate, 0, len(predicates))
-	for _, predicate := range predicates {
-		values := make([]runtimeapi.MetadataValue, 0, len(predicate.Values))
-		for _, value := range predicate.Values {
-			converted, err := metadataAnyValueToAPI(value)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, converted)
-		}
-		out = append(out, runtimeapi.MetadataPredicate{
-			Path:   append([]string(nil), predicate.Path...),
-			Values: values,
-		})
-	}
-	return &out, nil
 }
 
 func metadataFilterFromAPI(predicates *[]runtimeapi.MetadataPredicate) (jobdb.MetadataFilter, error) {
@@ -545,22 +440,6 @@ func chapterMetadataValueFromAPI(value runtimeapi.MetadataValue) (jobdb.ChapterM
 	}
 }
 
-func metadataAnyValueToAPI(value any) (runtimeapi.MetadataValue, error) {
-	raw, err := json.Marshal(map[string]any{"value": value})
-	if err != nil {
-		return runtimeapi.MetadataValue{}, err
-	}
-	metadata, err := runtimecodec.ChapterMetadataFromJSON(raw)
-	if err != nil {
-		return runtimeapi.MetadataValue{}, err
-	}
-	converted, ok := metadata.Fields["value"]
-	if !ok {
-		return runtimeapi.MetadataValue{}, fmt.Errorf("metadata value is missing")
-	}
-	return chapterMetadataValueToAPI(converted)
-}
-
 func metadataAPIValueToAny(value runtimeapi.MetadataValue) (any, error) {
 	converted, err := chapterMetadataValueFromAPI(value)
 	if err != nil {
@@ -596,28 +475,6 @@ func chapterMetadataValueToAny(value jobdb.ChapterMetadataValue) any {
 	default:
 		return nil
 	}
-}
-
-func taskDataToAPIWrite(ctx context.Context, data jobdb.TaskData) (runtimeapi.TaskDataWrite, error) {
-	if data == nil {
-		return runtimeapi.TaskDataWrite{}, fmt.Errorf("task data is required")
-	}
-	raw, err := data.GetData()
-	if err != nil {
-		return runtimeapi.TaskDataWrite{}, err
-	}
-	value, err := applicationPayloadRequired(raw)
-	if err != nil {
-		return runtimeapi.TaskDataWrite{}, err
-	}
-	artifacts, err := artifactsToAPIWrites(ctx, data)
-	if err != nil {
-		return runtimeapi.TaskDataWrite{}, err
-	}
-	return runtimeapi.TaskDataWrite{
-		Data:      value,
-		Artifacts: artifacts,
-	}, nil
 }
 
 func taskDataFromAPIWrite(write runtimeapi.TaskDataWrite) (jobdb.TaskData, error) {
@@ -658,14 +515,6 @@ func taskDataToAPIStored(ctx context.Context, data jobdb.TaskData, payloadErr er
 		Artifacts: artifacts,
 		Outcome:   outcome,
 	}, nil
-}
-
-func taskDataFromAPIStored(runtime *Runtime, jobKey jobdb.JobKey, data runtimeapi.StoredTaskData) (jobdb.TaskData, error) {
-	artifacts := make([]jobdb.Artifact, 0, len(data.Artifacts))
-	for _, artifact := range data.Artifacts {
-		artifacts = append(artifacts, newRemoteTaskDataArtifact(runtime, jobKey, nil, artifact))
-	}
-	return taskDataFromOutcome(artifacts, data.Outcome)
 }
 
 func toAPIStoredChapter(ctx context.Context, chapter jobdb.Chapter) (runtimeapi.ChapterRecord, error) {
@@ -801,40 +650,6 @@ func writableChapterToRuntimeChapter(chapter runtimeapi.ChapterRecord, artifactU
 	return out, uploads, nil
 }
 
-func runtimeChapterToAddRequest(ctx context.Context, chapter jobdb.Chapter, uploads []jobdb.ArtifactUpload) (runtimeapi.AddChapterRequest, error) {
-	record, err := toAPIStoredChapter(ctx, chapter)
-	if err != nil {
-		return runtimeapi.AddChapterRequest{}, err
-	}
-	artifacts := make([]runtimeapi.ArtifactWrite, 0, len(uploads))
-	storedArtifacts := make([]runtimeapi.StoredArtifact, 0, len(uploads))
-	for _, upload := range uploads {
-		rc, err := upload.Open()
-		if err != nil {
-			return runtimeapi.AddChapterRequest{}, err
-		}
-		content, readErr := io.ReadAll(rc)
-		_ = rc.Close()
-		if readErr != nil {
-			return runtimeapi.AddChapterRequest{}, readErr
-		}
-		artifacts = append(artifacts, runtimeapi.ArtifactWrite{
-			Name:          upload.Name,
-			Size:          upload.Size,
-			ContentBase64: content,
-		})
-		storedArtifacts = append(storedArtifacts, runtimeapi.StoredArtifact{
-			Name:   upload.Name,
-			Size:   upload.Size,
-			Digest: digestBytes(content),
-		})
-	}
-	if len(storedArtifacts) > 0 {
-		record.Artifacts = storedArtifacts
-	}
-	return runtimeapi.AddChapterRequest{Chapter: record, ArtifactUploads: optionalArtifactWrites(artifacts)}, nil
-}
-
 func taskOutcomeFromTaskData(data jobdb.TaskData, payloadErr error, raw json.RawMessage) (runtimeapi.TaskOutcome, error) {
 	switch payloadKindFromTaskData(data, payloadErr) {
 	case runtimecodec.PayloadKindTimeout:
@@ -869,86 +684,6 @@ func taskOutcomeFromTaskData(data jobdb.TaskData, payloadErr error, raw json.Raw
 		return systemErrorOutcomeToAPI(payload)
 	default:
 		return successOutcomeToAPI(raw)
-	}
-}
-
-func taskDataFromOutcome(artifacts []jobdb.Artifact, outcome runtimeapi.TaskOutcome) (jobdb.TaskData, error) {
-	discriminator, err := outcome.Discriminator()
-	if err != nil {
-		return nil, err
-	}
-	switch discriminator {
-	case "success":
-		converted, err := outcome.AsTaskOutcomeSuccess()
-		if err != nil {
-			return nil, err
-		}
-		raw, err := applicationPayloadToRaw(converted.Output)
-		if err != nil {
-			return nil, err
-		}
-		return envelopedTaskData(artifacts, runtimecodec.PayloadKindApp, raw), nil
-	case "appError":
-		converted, err := outcome.AsTaskOutcomeAppError()
-		if err != nil {
-			return nil, err
-		}
-		payload, err := appErrorFromAPI(converted.Error)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		td := envelopedTaskData(artifacts, runtimecodec.PayloadKindAppError, raw)
-		if err, ok := jobdb.DependencyFailureFromAppError(payload); ok {
-			return td, err
-		}
-		if err, ok := jobdb.GoalFailureFromAppError(payload); ok {
-			return td, err
-		}
-		if err, ok := decodeJobFailedAppError(payload); ok {
-			return td, err
-		}
-		return td, &jobdb.AppError{Payload: payload}
-	case "systemError":
-		converted, err := outcome.AsTaskOutcomeSystemError()
-		if err != nil {
-			return nil, err
-		}
-		payload := systemErrorFromAPI(converted.Error)
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		return envelopedTaskData(artifacts, runtimecodec.PayloadKindSystemError, raw), &jobdb.SystemError{Payload: payload}
-	case "timeout":
-		converted, err := outcome.AsTaskOutcomeTimeout()
-		if err != nil {
-			return nil, err
-		}
-		payload, err := timeoutFromAPI(converted.Timeout)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		return envelopedTaskData(artifacts, runtimecodec.PayloadKindTimeout, raw), &jobdb.TimeoutError{Payload: payload}
-	default:
-		return nil, fmt.Errorf("unsupported task outcome discriminator %q", discriminator)
-	}
-}
-
-func envelopedTaskData(artifacts []jobdb.Artifact, kind string, raw json.RawMessage) *jobdb.EnvelopedTaskData {
-	return &jobdb.EnvelopedTaskData{
-		SimpleTaskData: jobdb.SimpleTaskData{
-			Data:      cloneRawMessage(raw),
-			Artifacts: artifacts,
-		},
-		Kind: kind,
 	}
 }
 
@@ -1459,13 +1194,6 @@ func extendedMetadataToAPI(entries map[string]jobdb.JobMetadataEntry, complete b
 	return &entries
 }
 
-func extendedMetadataFromAPI(entries *map[string]jobdb.JobMetadataEntry, complete bool) (map[string]jobdb.JobMetadataEntry, bool) {
-	if entries == nil || *entries == nil {
-		return nil, false
-	}
-	return *entries, complete
-}
-
 func jobInfoToAPI(ctx context.Context, info jobdb.JobInfo) (runtimeapi.JobInfo, error) {
 	if err := info.ValidateRecord(); err != nil {
 		return runtimeapi.JobInfo{}, err
@@ -1498,48 +1226,6 @@ func jobInfoToAPI(ctx context.Context, info jobdb.JobInfo) (runtimeapi.JobInfo, 
 		return runtimeapi.JobInfo{Cell: info.Cell, CellId: info.CellID, CellRepo: info.CellRepo}, err
 	}
 	out.Data = stored
-	return out, nil
-}
-
-func jobInfoFromAPI(runtime *Runtime, jobKey jobdb.JobKey, info runtimeapi.JobInfo) (result jobdb.JobInfo, failure error) {
-	defer func() { failure = jobdb.ClassifyRuntimeIO(failure, "decode_job_response", &jobKey, nil) }()
-	state, err := executionStateFromAPI(info.ExecutionState)
-	if err != nil {
-		return jobdb.JobInfo{Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo}, err
-	}
-	revision, err := payloadRevision(info.ClientPayloadRevision)
-	if err != nil {
-		return jobdb.JobInfo{Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo}, err
-	}
-	out := jobdb.JobInfo{Superseded: stringValue(info.Superseded), AppendKey: stringValue(info.AppendKey), RecordKind: info.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(info.TerminalFailure), Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo, NextRoute: routePtrFromAPI(info.NextRoute), CompletionStatus: stringValue(info.CompletionStatus), CompletionDetail: stringValue(info.CompletionDetail), WaitFor: cloneStringSlice(info.WaitFor), BlockingWait: info.BlockingWait,
-		ExecutionState: state, ClientPayload: cloneRawMessage(info.ClientPayload), ClientPayloadRevision: revision,
-		Status:     jobdb.JobStatus(info.Status),
-		Data:       &jobInfoTaskData{err: jobdb.ErrJobNotComplete},
-		SchemaHash: stringValue(info.SchemaHash),
-	}
-	if info.RestartSource != nil {
-		source := fromAPIJobKey(*info.RestartSource)
-		out.RestartSource = &source
-	}
-	out.ExtendedMetadata, out.ExtendedMetadataComplete = extendedMetadataFromAPI(info.ExtendedMetadata, info.ExtendedMetadataComplete)
-	if err := out.ValidateRecord(); err != nil {
-		return jobdb.JobInfo{}, err
-	}
-	if out.RecordKind.IsTerminalRecord() {
-		if info.Data != nil {
-			return jobdb.JobInfo{}, fmt.Errorf("%w: protected record contains task data", jobdb.ErrInvalidJobRecord)
-		}
-		out.Data = &jobInfoTaskData{err: out.TerminalRecordFailure()}
-		return out, nil
-	}
-	if info.Data == nil {
-		return out, nil
-	}
-	taskData, payloadErr := taskDataFromAPIStored(runtime, jobKey, *info.Data)
-	if payloadErr != nil && taskData == nil {
-		return jobdb.JobInfo{Cell: info.Cell, CellID: info.CellId, CellRepo: info.CellRepo}, payloadErr
-	}
-	out.Data = &jobInfoTaskData{taskData: taskData, err: payloadErr}
 	return out, nil
 }
 
@@ -1582,60 +1268,6 @@ func jobSummaryToAPI(summary jobdb.JobSummary) (runtimeapi.JobSummary, error) {
 	return out, nil
 }
 
-func jobSummaryFromAPI(summary runtimeapi.JobSummary) (jobdb.JobSummary, error) {
-	revision, err := payloadRevision(summary.ClientPayloadRevision)
-	if err != nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait}, err
-	}
-	state, err := executionStateFromAPI(summary.ExecutionState)
-	if err != nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait}, err
-	}
-	metadata, err := metadataAPIToJSON(summary.Metadata)
-	if err != nil {
-		return jobdb.JobSummary{Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWait: summary.BlockingWait}, err
-	}
-	out := jobdb.JobSummary{Superseded: stringValue(summary.Superseded), AppendKey: stringValue(summary.AppendKey), RecordKind: summary.RecordKind, TerminalFailure: jobdb.CloneGoalFailure(summary.TerminalFailure), Cell: summary.Cell, CellID: summary.CellId, CellRepo: summary.CellRepo, BlockingWaitSummary: summary.BlockingWaitSummary, BlockingWait: summary.BlockingWait,
-		CompletionStatus:      stringValue(summary.CompletionStatus),
-		CompletionDetail:      stringValue(summary.CompletionDetail),
-		JobKey:                fromAPIJobKey(summary.JobKey),
-		Status:                jobdb.JobStatus(summary.Status),
-		JobType:               summary.JobType,
-		NextRoute:             routePtrFromAPI(summary.NextRoute),
-		WaitFor:               nonNilStrings(summary.WaitFor),
-		AvailableAt:           summary.AvailableAt,
-		ExpiresAt:             summary.ExpiresAt,
-		LeaseExpiresAt:        summary.LeaseExpiresAt,
-		LastLeaseUpdatedAt:    summary.LastLeaseUpdatedAt,
-		CancelRequested:       summary.CancelRequested,
-		CreatedAt:             summary.CreatedAt,
-		ArchivedAt:            summary.ArchivedAt,
-		ExecutionState:        state,
-		ClientPayload:         cloneRawMessage(summary.ClientPayload),
-		ClientPayloadRevision: revision,
-		Metadata:              metadata,
-		SchemaHash:            stringValue(summary.SchemaHash),
-		ParentJobID:           stringValue(summary.ParentJobId),
-	}
-	out.ExtendedMetadata, out.ExtendedMetadataComplete = extendedMetadataFromAPI(summary.ExtendedMetadata, summary.ExtendedMetadataComplete)
-	return out, out.ValidateRecord()
-}
-
-func jobSchemaSelectorToAPI(selector *jobdb.JobSchemaSelector) *runtimeapi.JobSchemaSelector {
-	if selector == nil {
-		return nil
-	}
-	out := runtimeapi.JobSchemaSelector{}
-	if selector.Hash != "" {
-		out.SchemaHash = schemaHashPtr(selector.Hash)
-	}
-	if len(selector.Schema) > 0 {
-		schema := runtimeapi.JobSchemaDocument(cloneRawMessage(selector.Schema))
-		out.Schema = &schema
-	}
-	return &out
-}
-
 func jobSchemaSelectorFromAPI(selector *runtimeapi.JobSchemaSelector) *jobdb.JobSchemaSelector {
 	if selector == nil {
 		return nil
@@ -1664,46 +1296,12 @@ func jobSchemaInfoToAPI(info jobdb.JobSchemaInfo) runtimeapi.JobSchemaInfo {
 	}
 }
 
-func jobSchemaInfoFromAPI(info runtimeapi.JobSchemaInfo) jobdb.JobSchemaInfo {
-	return jobdb.JobSchemaInfo{
-		TenantId:   info.TenantId,
-		SchemaHash: info.SchemaHash,
-		Schema:     cloneRawMessage(info.Schema),
-		State:      jobdb.JobSchemaState(info.State),
-		CreatedAt:  info.CreatedAt,
-		ArchivedAt: cloneTime(info.ArchivedAt),
-	}
-}
-
 func schemaHashPtr(hash string) *runtimeapi.JobSchemaHash {
 	if hash == "" {
 		return nil
 	}
 	value := runtimeapi.JobSchemaHash(hash)
 	return &value
-}
-
-func artifactsToAPIWrites(ctx context.Context, data jobdb.TaskData) ([]runtimeapi.ArtifactWrite, error) {
-	artifacts, err := data.GetArtifacts()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]runtimeapi.ArtifactWrite, 0, len(artifacts))
-	for _, artifact := range artifacts {
-		if artifact == nil {
-			return nil, fmt.Errorf("artifact is nil")
-		}
-		content, err := artifact.Bytes(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, runtimeapi.ArtifactWrite{
-			Name:          artifact.Name(),
-			Size:          artifact.Size(),
-			ContentBase64: content,
-		})
-	}
-	return out, nil
 }
 
 func storedArtifactsToAPI(ctx context.Context, data jobdb.TaskData) ([]runtimeapi.StoredArtifact, error) {
@@ -1763,21 +1361,6 @@ func taskWaitFromAPI(v *runtimeapi.TaskWait) *jobdb.TaskWait {
 func executionStateToAPI(v jobdb.ExecutionState) (runtimeapi.ExecutionState, error) {
 	p, err := runPolicyToAPI(v.RunPolicy)
 	return runtimeapi.ExecutionState{RunPolicy: p, TaskWait: taskWaitToAPI(v.TaskWait), CrashBudgetRemaining: v.CrashBudgetRemaining, ResourceBackoff: v.ResourceBackoff, ResourceResume: v.ResourceResume}, err
-}
-func executionStateFromAPI(v runtimeapi.ExecutionState) (jobdb.ExecutionState, error) {
-	p, err := runPolicyFromAPI(v.RunPolicy)
-	return jobdb.ExecutionState{RunPolicy: p, TaskWait: taskWaitFromAPI(v.TaskWait), CrashBudgetRemaining: v.CrashBudgetRemaining, ResourceBackoff: v.ResourceBackoff, ResourceResume: v.ResourceResume}, err
-}
-func payloadRevision(v string) (int64, error) {
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("invalid client payload revision %q", v)
-	}
-	return n, nil
-}
-
-func runPolicyIsZero(policy jobdb.RunPolicy) bool {
-	return retryPolicyIsZero(policy.Retry) && policy.InvocationTimeout == nil && policy.TotalTimeout == nil
 }
 
 func digestBytes(content []byte) string {
@@ -1848,240 +1431,6 @@ func stringPtrOrNil(value string) *string {
 	return &value
 }
 
-func cloneString(value *string) *string {
-	if value == nil {
-		return nil
-	}
-	out := *value
-	return &out
-}
-
-func cloneInt64(value *int64) *int64 {
-	if value == nil {
-		return nil
-	}
-	out := *value
-	return &out
-}
-
-type remoteTaskDataArtifact struct {
-	runtime *Runtime
-	jobKey  jobdb.JobKey
-	stored  runtimeapi.StoredArtifact
-
-	mu      sync.Mutex
-	ordinal *int64
-}
-
-func newRemoteTaskDataArtifact(runtime *Runtime, jobKey jobdb.JobKey, ordinal *int64, stored runtimeapi.StoredArtifact) jobdb.Artifact {
-	return &remoteTaskDataArtifact{
-		runtime: runtime,
-		jobKey:  jobKey,
-		stored: runtimeapi.StoredArtifact{
-			Name:   stored.Name,
-			Digest: stored.Digest,
-			Size:   stored.Size,
-		},
-		ordinal: cloneInt64(ordinal),
-	}
-}
-
-func (a *remoteTaskDataArtifact) Name() string { return a.stored.Name }
-
-func (a *remoteTaskDataArtifact) Size() int64 { return a.stored.Size }
-
-func (a *remoteTaskDataArtifact) Sha256(context.Context) (string, error) {
-	return a.stored.Digest, nil
-}
-
-func (a *remoteTaskDataArtifact) WriteTo(ctx context.Context, w io.Writer) error {
-	rc, err := a.Open()
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	_, err = io.Copy(w, rc)
-	return err
-}
-
-func (a *remoteTaskDataArtifact) SaveToFile(ctx context.Context, path string) error {
-	rc, err := a.Open()
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = io.Copy(f, rc)
-	return err
-}
-
-func (a *remoteTaskDataArtifact) Bytes(ctx context.Context) ([]byte, error) {
-	rc, err := a.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-	return io.ReadAll(rc)
-}
-
-func (a *remoteTaskDataArtifact) Open() (io.ReadCloser, error) {
-	ref, err := a.ref(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	reader, err := a.runtime.OpenArtifact(context.Background(), ref)
-	if err != nil {
-		return nil, err
-	}
-	return reader.Open()
-}
-
-func (a *remoteTaskDataArtifact) ArtifactKey() (jobdb.ArtifactKey, error) {
-	ref, err := a.ref(context.Background())
-	if err != nil {
-		return jobdb.ArtifactKey{}, err
-	}
-	return jobdb.ArtifactKey{
-		JobId:       ref.JobKey.JobId,
-		TaskOrdinal: ref.Ordinal,
-		Name:        ref.Name,
-		SizeBytes:   a.stored.Size,
-	}, nil
-}
-
-func (a *remoteTaskDataArtifact) Cleanup() error { return nil }
-
-func (a *remoteTaskDataArtifact) ref(ctx context.Context) (jobdb.ArtifactRef, error) {
-	ordinal, err := a.resolveOrdinal(ctx)
-	if err != nil {
-		return jobdb.ArtifactRef{}, err
-	}
-	return jobdb.ArtifactRef{
-		JobKey:  a.jobKey,
-		Ordinal: ordinal,
-		Name:    a.stored.Name,
-		Digest:  a.stored.Digest,
-	}, nil
-}
-
-func (a *remoteTaskDataArtifact) resolveOrdinal(ctx context.Context) (int64, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.ordinal != nil {
-		return *a.ordinal, nil
-	}
-	chapters, err := a.runtime.ListChapters(ctx, jobdb.ListChaptersRequest{
-		JobKey:       a.jobKey,
-		StartOrdinal: 0,
-	})
-	if err != nil {
-		return 0, err
-	}
-	for i := len(chapters) - 1; i >= 0; i-- {
-		for _, artifact := range chapters[i].Artifacts {
-			if artifact.Name != a.stored.Name {
-				continue
-			}
-			if a.stored.Digest != "" && artifact.Digest != a.stored.Digest {
-				continue
-			}
-			value := chapters[i].Ordinal
-			a.ordinal = &value
-			return value, nil
-		}
-	}
-	return 0, jobdb.ErrChapterNotFound
-}
-
-func decodeJobFailedAppError(payload jobdb.AppErrorPayload) (error, bool) {
-	if !jobFailedMarked(payload.Attrs) {
-		return nil, false
-	}
-
-	switch attrString(payload.Attrs, jobFailedKindAttrKey) {
-	case jobdb.TaskErrorKindTimeout:
-		after := jobdb.Duration(0)
-		if raw := attrString(payload.Attrs, jobFailedAfterAttrKey); raw != "" {
-			if parsed, err := time.ParseDuration(raw); err == nil {
-				after = jobdb.Duration(parsed)
-			}
-		}
-		return &jobdb.JobFailedError{Cause: &jobdb.TimeoutError{Payload: jobdb.TimeoutPayload{
-			Scope:     attrString(payload.Attrs, jobFailedScopeAttrKey),
-			After:     after,
-			Retryable: attrBool(payload.Attrs, jobFailedRetryableAttrKey),
-			InputRef:  payload.InputRef,
-			Component: attrString(payload.Attrs, jobFailedComponentAttrKey),
-			Code:      attrString(payload.Attrs, jobFailedCodeAttrKey),
-			Message:   payload.Message,
-		}}}, true
-	case jobdb.TaskErrorKindSystem:
-		return &jobdb.JobFailedError{Cause: &jobdb.SystemError{Payload: jobdb.SystemErrorPayload{
-			Message:    payload.Message,
-			Component:  attrString(payload.Attrs, jobFailedComponentAttrKey),
-			Code:       attrString(payload.Attrs, jobFailedCodeAttrKey),
-			Retryable:  attrBool(payload.Attrs, jobFailedRetryableAttrKey),
-			InputRef:   payload.InputRef,
-			Stacktrace: append([]string(nil), payload.Stacktrace...),
-		}}}, true
-	default:
-		return &jobdb.JobFailedError{Cause: &jobdb.AppError{Payload: jobdb.AppErrorPayload{
-			Message:    payload.Message,
-			Level:      payload.Level,
-			Attrs:      stripJobFailedAttrs(payload.Attrs),
-			InputRef:   payload.InputRef,
-			Stacktrace: append([]string(nil), payload.Stacktrace...),
-		}}}, true
-	}
-}
-
-func jobFailedMarked(attrs map[string]interface{}) bool {
-	if attrs == nil {
-		return false
-	}
-	value, ok := attrs[jobFailedAttrKey].(bool)
-	return ok && value
-}
-
-func stripJobFailedAttrs(attrs map[string]interface{}) map[string]interface{} {
-	if len(attrs) == 0 {
-		return nil
-	}
-	out := make(map[string]interface{}, len(attrs))
-	for key, value := range attrs {
-		switch key {
-		case jobFailedAttrKey, jobFailedKindAttrKey, jobFailedCodeAttrKey, jobFailedComponentAttrKey, jobFailedRetryableAttrKey, jobFailedScopeAttrKey, jobFailedAfterAttrKey:
-			continue
-		default:
-			out[key] = value
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func attrString(attrs map[string]interface{}, key string) string {
-	if attrs == nil {
-		return ""
-	}
-	value, _ := attrs[key].(string)
-	return value
-}
-
-func attrBool(attrs map[string]interface{}, key string) bool {
-	if attrs == nil {
-		return false
-	}
-	value, _ := attrs[key].(bool)
-	return value
-}
-
 func routePtrToAPI(route *jobdb.Route) *runtimeapi.Route {
 	if route == nil {
 		return nil
@@ -2096,24 +1445,10 @@ func routePtrFromAPI(route *runtimeapi.Route) *jobdb.Route {
 	v := jobdb.Route(*route)
 	return &v
 }
-func routesToAPI(routes []jobdb.Route) []runtimeapi.Route {
-	out := make([]runtimeapi.Route, len(routes))
-	for i, r := range routes {
-		out[i] = runtimeapi.Route(r)
-	}
-	return out
-}
 func routesFromAPI(routes []runtimeapi.Route) []jobdb.Route {
 	out := make([]jobdb.Route, len(routes))
 	for i, r := range routes {
 		out[i] = jobdb.Route(r)
 	}
 	return out
-}
-
-func optionalNonEmptyString(v string) *string {
-	if v == "" {
-		return nil
-	}
-	return &v
 }

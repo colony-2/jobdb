@@ -45,13 +45,3 @@ type withoutJobDeletion struct {
 	jobdb.WorkflowRuntime
 	jobdb.ConfigurationAdmin
 }
-
-func TestDeleteJobsUnsupportedBackend(t *testing.T) {
-	base := toy.New(toy.WithProjects(celltest.UnrestrictedProjects{}))
-	server := httptest.NewServer(celltest.Handler(remote.NewServer(withoutJobDeletion{base, base})))
-	defer server.Close()
-	rt, err := remote.New(server.URL, server.Client())
-	require.NoError(t, err)
-	_, err = rt.DeleteJobs(celltest.Context(context.Background()), jobdb.DeleteJobsRequest{TenantID: "tenant", All: true})
-	require.ErrorIs(t, err, jobdb.ErrJobDeletionUnsupported)
-}

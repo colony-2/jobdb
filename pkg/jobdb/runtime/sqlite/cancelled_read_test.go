@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	storagepb "github.com/colony-2/jobdb/pkg/internal/storagepb/v1"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -82,11 +80,7 @@ func TestCancelledRetainedChapterReads(t *testing.T) {
 				before := rawHistory(t, r, h.JobKey)
 				row, err := r.loadJobRow(ctx, h.JobKey)
 				require.NoError(t, err)
-				server := httptest.NewServer(celltest.Handler(remote.NewServer(r)))
-				defer server.Close()
-				client, err := remote.New(server.URL, server.Client())
-				require.NoError(t, err)
-				for _, reader := range []jobdb.WorkflowRuntime{r, client} {
+				for _, reader := range []jobdb.WorkflowRuntime{r} {
 					if successor != nil {
 						info, err := reader.GetJob(ctx, successor.JobKey)
 						require.NoError(t, err)
@@ -186,12 +180,6 @@ func TestCancelledCorruptChapterReads(t *testing.T) {
 			_, err = info.Data.GetData()
 			assertCancelledDecode(t, err, h.JobKey)
 			_, err = info.Data.GetArtifacts()
-			assertCancelledDecode(t, err, h.JobKey)
-			server := httptest.NewServer(celltest.Handler(remote.NewServer(r)))
-			defer server.Close()
-			client, err := remote.New(server.URL, server.Client())
-			require.NoError(t, err)
-			_, err = client.GetJob(ctx, h.JobKey)
 			assertCancelledDecode(t, err, h.JobKey)
 			require.NotContains(t, err.Error(), "private-marker")
 			require.Equal(t, before, rawHistory(t, r, h.JobKey))

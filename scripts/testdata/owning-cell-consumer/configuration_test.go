@@ -1,6 +1,7 @@
 package owningcell_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,8 +200,13 @@ func newFixture(t *testing.T, mode string, limits jobdb.ConfigurationLimits, noR
 	if state.scheduler.task {
 		route.TaskType = "task-type"
 	}
-	var client jobdb.ConsumerRuntime = core
-	if !strings.HasPrefix(mode, "direct/") {
+	if strings.HasPrefix(mode, "direct/") {
+		state.lease, err = core.GetJobLease(t.Context(), jobdb.GetJobLeaseRequest{JobKey: jobKey, WorkerID: "worker", Routes: []jobdb.Route{route}, LeaseDuration: time.Minute})
+		require.NoError(t, err)
+		require.NotNil(t, state.lease)
+		require.Equal(t, route, state.lease.Route())
+		require.Equal(t, sibling.CellID, state.lease.Job().CellID)
+	} else {
 		var handler http.Handler
 		if strings.HasPrefix(mode, "consumer-options/") {
 			handler, err = remote.NewConsumerServerWithOptions(core, remote.ServerOptions{LeaseTokenSigningKey: []byte(strings.Repeat("test-key", 4)), LeaseTokenAudience: "fixture"})
@@ -211,23 +217,34 @@ func newFixture(t *testing.T, mode string, limits jobdb.ConfigurationLimits, noR
 		state.server = httptest.NewServer(handler)
 		t.Cleanup(state.server.Close)
 		_, scope, _ := strings.Cut(mode, "/")
-		newClient := remote.New
-		if scope == "projects" {
-			newClient = remote.NewProjectRuntime
-		}
-		client, err = newClient(state.server.URL, state.server.Client())
+		jobPath := "/v1/" + scope + "/" + tenant + "/jobs/" + jobKey.JobId
+		body, err := json.Marshal(map[string]any{"workerId": "worker", "routes": []jobdb.Route{route}, "leaseDuration": "1m"})
 		require.NoError(t, err)
-		state.path = "/v1/" + scope + "/" + tenant + "/jobs/" + jobKey.JobId + "/leases/"
-	}
-	state.lease, err = client.GetJobLease(t.Context(), jobdb.GetJobLeaseRequest{JobKey: jobKey, WorkerID: "worker", Routes: []jobdb.Route{route}, LeaseDuration: time.Minute})
-	require.NoError(t, err)
-	require.NotNil(t, state.lease)
-	require.Equal(t, route, state.lease.Route())
-	require.Equal(t, sibling.CellID, state.lease.Job().CellID)
-	if state.server != nil {
-		state.token = state.lease.(interface{ LeaseToken() string }).LeaseToken()
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, state.server.URL+jobPath+"/lease", bytes.NewReader(body))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := state.server.Client().Do(request)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		var result struct {
+			Lease *struct {
+				ID    string      `json:"leaseId"`
+				Token string      `json:"leaseToken"`
+				Route jobdb.Route `json:"route"`
+				Job   struct {
+					CellID string `json:"cellId"`
+				} `json:"job"`
+			} `json:"lease"`
+		}
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
+		require.NotNil(t, result.Lease)
+		require.Equal(t, route, result.Lease.Route)
+		require.Equal(t, sibling.CellID, result.Lease.Job.CellID)
+		state.token = result.Lease.Token
 		require.NotEmpty(t, state.token)
-		state.path += state.lease.LeaseID() + "/configuration"
+		require.NotEmpty(t, result.Lease.ID)
+		state.path = jobPath + "/leases/" + result.Lease.ID + "/configuration"
 	}
 	state.updateTenant(t, tenant, snapshot("tenant-1", map[string]string{"base": fmt.Sprintf("%q", tenantMarker)}))
 	state.updateTenant(t, "foreign", snapshot("foreign-1", map[string]string{"intruder": `"foreign tenant"`}))

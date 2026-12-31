@@ -3,6 +3,7 @@ package metadataconformance_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
@@ -46,13 +47,45 @@ func TestJobExtendedMetadataReadScope(t *testing.T) {
 					{"legacy-detail-only", jobdb.CellAuthority{Principal: "reader", TenantID: key.TenantId, Permissions: map[string]bool{"jobs.get": true}}, false, jobdb.ErrCellForbidden},
 				} {
 					t.Run(test.name, func(t *testing.T) {
-						client, _, _ := metadataClient(t, store, surface, &test.authority)
+						if surface != "native-go" {
+							server, prefix := metadataServer(t, store, surface, &test.authority)
+							jobs := prefix + key.TenantId + "/jobs"
+							var detail struct {
+								httpMetadataProjection
+								CellID string          `json:"cellId"`
+								Status jobdb.JobStatus `json:"status"`
+							}
+							raw := metadataJSONRequest(t, server, http.MethodGet, jobs+"/"+key.JobId, "", http.StatusOK)
+							require.NoError(t, json.Unmarshal(raw, &detail))
+							require.Equal(t, legacy.CellID, detail.CellID)
+							require.Equal(t, legacy.Status, detail.Status)
+							if test.visible {
+								want := map[string]jobdb.JobMetadataEntry{"exact": entry, "removed": removed}
+								for _, projection := range readMetadataProjections(t, server, jobs, key.JobId) {
+									require.NotNil(t, projection.Complete)
+									require.True(t, *projection.Complete)
+									require.Equal(t, want, projection.Entries)
+								}
+								return
+							}
+							require.True(t, detail.Complete == nil || !*detail.Complete)
+							require.Empty(t, detail.Entries)
+							if test.listError != nil {
+								metadataJSONRequest(t, server, http.MethodPost, jobs+"/query", `{}`, http.StatusForbidden)
+								return
+							}
+							var page struct{ Jobs []httpMetadataProjection }
+							raw = metadataJSONRequest(t, server, http.MethodPost, jobs+"/query", `{}`, http.StatusOK)
+							require.NoError(t, json.Unmarshal(raw, &page))
+							require.Empty(t, page.Jobs)
+							return
+						}
 						caller := jobdb.WithCellAuthority(ctx, test.authority)
-						info, err := client.GetJob(caller, key)
+						info, err := store.GetJob(caller, key)
 						require.NoError(t, err)
 						require.Equal(t, legacy.CellID, info.CellID)
 						require.Equal(t, legacy.Status, info.Status)
-						page, err := client.ListJobs(caller, jobdb.ListJobsRequest{TenantIds: []string{key.TenantId}})
+						page, err := store.ListJobs(caller, jobdb.ListJobsRequest{TenantIds: []string{key.TenantId}})
 						if test.visible {
 							require.True(t, info.ExtendedMetadataComplete)
 							require.Equal(t, map[string]jobdb.JobMetadataEntry{"exact": entry, "removed": removed}, info.ExtendedMetadata)

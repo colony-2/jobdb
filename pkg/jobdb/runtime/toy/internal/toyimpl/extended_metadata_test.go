@@ -8,8 +8,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadataaudittest"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadataedit"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,25 +50,4 @@ func TestJobExtendedMetadataToyAuditAtomicity(t *testing.T) {
 		{Key: edit.Key, Entry: jobdb.JobMetadataEntry{Version: 1, Present: true, Value: resolved}},
 		{Key: edit.Key, Entry: removed},
 	}, record.jobMetadataEvents)
-}
-
-func TestJobExtendedMetadataToyHTTPAudit(t *testing.T) {
-	for _, surface := range []struct{ name, family string }{{"tenant-http", "tenants"}, {"project-http", "projects"}} {
-		t.Run(surface.name, func(t *testing.T) {
-			runtime := New(WithProjects(celltest.UnrestrictedProjects{}))
-			jobmetadataaudittest.RunHTTP(t, surface.family, runtime, func(key jobdb.JobKey) []jobmetadataaudittest.Event {
-				runtime.engine.mu.Lock()
-				defer runtime.engine.mu.Unlock()
-				record := runtime.engine.jobRecords[key]
-				require.NotNil(t, record)
-				record.mu.Lock()
-				defer record.mu.Unlock()
-				var events []jobmetadataaudittest.Event
-				for _, event := range record.jobMetadataEvents {
-					events = append(events, jobmetadataaudittest.Event{JobKey: key, Key: event.Key, Entry: jobmetadataedit.Clone(event.Entry)})
-				}
-				return events
-			})
-		})
-	}
 }

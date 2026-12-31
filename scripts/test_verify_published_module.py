@@ -85,13 +85,8 @@ class PublishedModuleTest(unittest.TestCase):
             output = self.flags
         elif args == ["go", "test", "-json", "-count=1", "./..."]:
             self.assertEqual(env["EXPECTED_JOBDB_VERSION"], VERSION)
-            fixture = (consumer / "append_test.go").read_text()
-            self.assertIn("TestPublishedCancelledReads", fixture)
-            self.assertIn("TestPublishedSemanticAppend", fixture)
-            self.assertIn("TestRetainedReadPermissionDenied", (consumer / "retained_read_test.go").read_text())
-            self.assertIn("TestResourceBackoffPublicSQLite", (consumer / "resource_main_test.go").read_text())
-            self.assertIn("type oldLease", (consumer / "resource_legacy_test.go").read_text())
-            self.assertIn("unknown execution kind", (consumer / "resource_legacy_decoder_test.go").read_text())
+            self.assertIn("TestPublishedLastLeaseUpdateLists", (consumer / "list_test.go").read_text())
+            self.assertIn("TestRetainedReaderRevocation", (consumer / "retained_read_test.go").read_text())
             self.assertIn("baselineBinary", (consumer / "compatibility_test.go").read_text())
             self.assertIn("func main", (consumer / "testdata/baseline.go.txt").read_text())
             output = "\n".join(json.dumps(e) for e in self.behavior_events)
@@ -226,7 +221,7 @@ class PublishedModuleTest(unittest.TestCase):
 
     def test_missing_skipped_or_failed_behavior_rejected(self):
         original = list(self.behavior_events)
-        name = "TestRetainedReadPermissionDenied/http/open/wrapped=true"
+        name = "TestRetainedReadBaselineCompatibility/native_and_v0.0.94_http/open/wrapped=true"
         for action in (None, "skip", "fail"):
             with self.subTest(action=action):
                 self.behavior_events = [e for e in original if e.get("Test") != name]

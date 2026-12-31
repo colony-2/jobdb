@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,16 +44,12 @@ func TestProjectCatalogLeavesExistingHistoryBytes(t *testing.T) {
 	_, err = catalog.CreateProject(admin, jobdb.CreateProjectRequest{Name: "another", RequestID: "new-project"})
 	require.NoError(t, err)
 	require.Equal(t, before, snapshot())
-	server := httptest.NewServer(celltest.Handler(remote.NewServer(runtime)))
-	defer server.Close()
-	retained, err := remote.New(server.URL, server.Client())
-	require.NoError(t, err)
-	chapter, err := retained.GetChapter(ctx, jobdb.ChapterRef{JobKey: handle.JobKey, Ordinal: 0})
+	chapter, err := runtime.GetChapter(ctx, jobdb.ChapterRef{JobKey: handle.JobKey, Ordinal: 0})
 	require.NoError(t, err)
 	start, ok := chapter.Body.(jobdb.JobStartChapter)
 	require.True(t, ok)
 	require.JSONEq(t, string(data.Data), string(start.Input.Data))
-	art, err := retained.OpenArtifact(ctx, jobdb.ArtifactRef{JobKey: handle.JobKey, Ordinal: 0, Name: "signed.txt"})
+	art, err := runtime.OpenArtifact(ctx, jobdb.ArtifactRef{JobKey: handle.JobKey, Ordinal: 0, Name: "signed.txt"})
 	require.NoError(t, err)
 	reader, err := art.Open()
 	require.NoError(t, err)

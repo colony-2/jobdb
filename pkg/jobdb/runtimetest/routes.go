@@ -2,111 +2,17 @@ package runtimetest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/workflow"
 )
 
-type routeJob struct {
-	name  string
-	tasks []string
-}
-
-func (j routeJob) Name() string { return j.name }
-func (j routeJob) Run(ctx workflow.ExecutionContext, data jobdb.JobData) (jobdb.JobData, error) {
-	var out jobdb.TaskData = data
-	for _, task := range j.tasks {
-		var err error
-		out, err = ctx.DoTask(workflow.TaskCall{Site: "task", Command: []byte("{}"), TaskType: task, ContractVersion: 1, Policy: jobdb.RunPolicy{}}, func(context.Context) (workflow.TaskData, error) { return out, nil })
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-type routeTask struct{ calls *atomic.Int32 }
-
-func (routeTask) Name() string { return "local:echo" }
-func (t routeTask) Run(_ workflow.TaskContext, data jobdb.TaskData) (jobdb.TaskData, error) {
-	t.calls.Add(1)
-	return data, nil
-}
-
-// RunRouteConformance verifies exact identifiers across workflow and scheduler APIs.
 func RunRouteConformance(t *testing.T, harnesses ...Harness) {
 	for _, harness := range harnesses {
 		t.Run(harness.Name, func(t *testing.T) {
-			t.Run("workflow_identity", func(t *testing.T) {
-				calls := &atomic.Int32{}
-				job := routeJob{name: "recipe:食谱", tasks: []string{"local:echo", "two-step-op:second", "input:collect_user_input"}}
-				built := buildFixture(t, harness, MustWorkSet(t, job, routeTask{calls: calls}))
-				defer built.Shutdown(t)
-				ctx, cancel := context.WithTimeout(celltest.Context(context.Background()), 20*time.Second)
-				defer cancel()
-				keyHandle, err := built.Engine.SubmitJob(ctx, jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: built.WorkerTenantID, JobType: job.Name(), Data: NumberTaskData(1)})
-				key := keyHandle.JobKey
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, taskType := range job.tasks[1:] {
-					handle := WaitForTaskHandle(t, ctx, built.Engine, job.Name(), taskType, []string{key.TenantId})
-					if handle.TaskType() != taskType {
-						t.Fatalf("task identity: %q", handle.TaskType())
-					}
-					if err := handle.Finish(ctx, NumberTaskData(2)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				for {
-					info, err := built.Runtime.GetJob(ctx, key)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if info.Status == jobdb.JobStatusCompleted {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						t.Fatal(ctx.Err())
-					case <-time.After(10 * time.Millisecond):
-					}
-				}
-				if _, err := built.Engine.ReplayJobRun(ctx, workflow.ReplayRunRequest{JobKey: key}); err != nil {
-					t.Fatal(err)
-				}
-				if calls.Load() != 1 {
-					t.Fatalf("local task executed %d times, including replay", calls.Load())
-				}
-				run, err := built.Engine.GetJobRun(ctx, jobdb.GetJobRunRequest{JobKey: key})
-				if err != nil {
-					t.Fatal(err)
-				}
-				seen := map[string]bool{}
-				for _, entry := range run.Execution {
-					if entry.Record.Kind != "task" {
-						continue
-					}
-					var descriptor struct {
-						Call workflow.TaskCall `json:"call"`
-					}
-					if err := json.Unmarshal(entry.Record.Descriptor, &descriptor); err != nil {
-						t.Fatal(err)
-					}
-					seen[descriptor.Call.TaskType] = true
-				}
-				for _, taskType := range job.tasks {
-					if !seen[taskType] {
-						t.Fatalf("missing exact execution task identity %q", taskType)
-					}
-				}
-			})
 			t.Run("distinct_routes", func(t *testing.T) {
 				built := buildFixture(t, harness)
 				defer built.Shutdown(t)

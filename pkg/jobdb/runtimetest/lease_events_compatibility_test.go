@@ -1,16 +1,16 @@
 package runtimetest
 
-import "github.com/colony-2/jobdb/pkg/jobdb/celltest"
-
 import (
 	"context"
 	"errors"
-	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 )
 
 type forwardingEventWrapper struct{ jobdb.ConsumerRuntime }
@@ -43,7 +43,7 @@ func TestLeaseEventConformanceCompatibility(t *testing.T) {
 		if strings.HasPrefix(mode, "strict") {
 			RunLeaseEventConformance(t, h)
 		} else {
-			RunWorkflowRuntimeConformance(t, h)
+			RunRuntimeConformance(t, h)
 		}
 		return
 	}

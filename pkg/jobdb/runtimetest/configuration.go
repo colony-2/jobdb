@@ -12,7 +12,7 @@ import (
 )
 
 // RunConfigurationConformance checks the required admin and lease read contract
-// on an isolated runtime. Backend adapters can also call it through remote.New.
+// on an isolated runtime, including through an independently supplied adapter.
 func RunConfigurationConformance(t *testing.T, rt jobdb.ConsumerRuntime) {
 	t.Helper()
 	ctx := celltest.Context(context.Background())

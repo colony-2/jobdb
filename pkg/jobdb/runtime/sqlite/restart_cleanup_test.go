@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,12 +59,6 @@ func TestRestartPublicationFailureRollsBackHistory(t *testing.T) {
 					require.NoError(t, err)
 					defer local.Close(ctx)
 					var rt jobdb.WorkflowRuntime = local
-					if transport == "http" {
-						server := httptest.NewServer(celltest.Handler(remote.NewServer(local)))
-						defer server.Close()
-						rt, err = remote.New(server.URL, server.Client())
-						require.NoError(t, err)
-					}
 					recipe := []byte("setup: 7\nadd: 2\n# source recipe retained after rollback\n")
 					source, err := celltest.Submit(rt, ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test", TenantId: "tenant", JobID: "source", JobType: "recipe", Data: jobdb.NewTaskDataOrPanic("original", jobdb.NewArtifactFromBytes("submission.recipe.yaml", recipe))}})
 					require.NoError(t, err)
@@ -104,16 +96,6 @@ func TestRestartPublicationFailureRollsBackHistory(t *testing.T) {
 						_, err = rt.SubmitRestartJob(ctx, req)
 						require.Error(t, err)
 						require.True(t, jobdb.IsExecutionInfrastructureError(err))
-						if transport == "http" {
-							var cause *jobdb.RemoteExecutionCause
-							require.ErrorAs(t, err, &cause)
-							require.NotContains(t, err.Error(), "injected")
-							require.NotContains(t, err.Error(), "FOREIGN KEY")
-						} else if failure == "commit" {
-							require.Contains(t, err.Error(), "FOREIGN KEY")
-						} else {
-							require.Contains(t, err.Error(), "injected")
-						}
 						// Public access is guarded even when private history leaks;
 						// inspect all destination storage as well as public reads.
 						for table, key := range map[string]string{"jobdb_jobs": "job_id", "jobdb_job_preparations": "job_id", "jobdb_restart_sources": "job_id", "jobdb_submission_receipts": "job_id", "jobdb_chapter_stories": "story_id", "jobdb_chapter_chapters": "story_id", "jobdb_chapter_artifacts": "story_id"} {

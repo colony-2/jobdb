@@ -8,13 +8,13 @@ accepted but never interpreted as shell code. Checks always cover the whole repo
 | Workflow behavior | Native task |
 | --- | --- |
 | `test.yaml`: native Linux Go tests with integration tag | `test_integration`: `go test -count=1 -p=2 -timeout=20m -v -tags=integration -exec "python3 $PWD/scripts/verify-test-exec.py" ./...` |
-| `test.yaml`: workflow/provider and shared/embedded runtime race check | `test_races`: `GOMAXPROCS=2 go test -count=1 -timeout=25m -p=1 -parallel=2 -v -race ./pkg/workflow ./pkg/jobdb/secrets/... ./pkg/jobdb/cli ./examples/secret-provider ./pkg/jobdb/runtime/remote ./pkg/jobdb ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/toy/... ./pkg/jobdb/runtimetest ./pkg/jobdb/projectcatalog ./pkg/jobdb/internal/projectwire` |
+| `test.yaml`: Server provider, CLI and runtime race checks | `test_races`: bounded native race runs, including SQLite, toy, HTTP handlers and providers. |
 | Immutable-goal migration, admission and protected records | `test_integration`: focused goal/terminal/manual-migration/availability/restart checks; `test_races`: three repetitions of independent goal writers and controlled closure/admission/wait commit orders |
-| Crash-concern live state, expiry and same-job recovery | `test_integration`: three repetitions of the built-in and HTTP `crash_concern_excludes_ready_work` conformance cases, with a five-minute package budget |
+| Crash-concern live state and expiry | `test_integration`: three repetitions of `TestBuiltInRuntimeConformance/crash_concern_excludes_ready_work` with Toy and SQLite. |
 | Infrastructure preservation, provenance and synchronous legacy renewal | `test_races`: `go test -count=1 -p=1 -timeout=20m -v -race ./pkg/jobdb/runtime/core ./pkg/jobdb/runtime/sqlite ./pkg/jobdb/runtime/remote -run 'TestInfrastructure\|TestProvenance\|TestLegacyKeepAlive'` |
-| Completion fallback, input recovery, accepted-prefix replay, ignored SDK failures and HTTP source identity | `test_races`: ten race-instrumented repetitions of `TestInfrastructureCompletionSource`, `TestExecutionUncertainFinalCompletion`, `TestInfrastructureSDKFailures`, `TestInfrastructureHTTPFallbackRetainsKnownSource`, `TestInfrastructureHTTPOperationSource`, `TestInfrastructureHTTPArtifactBodySource`, `TestExecutionRecoveryInputSnapshots` and `TestReplayPayloadAcceptedPrefix` in workflow and HTTP |
-| Owning-cell configuration adapters | `test_integration`: require exact named Go JSON run/pass events for core and the separate public-API consumer module; `test_races`: repeat the exact in-flight core cases with `-race`. The manifest and JSON events are captured in the existing integration/race logs. |
-| Generated runtime inventories and public API snapshot | `test_integration`: checksum legacy, consumer and project HTTP inventories plus project route/envelope plans before/after `go generate`, then check the combined public API snapshot |
+| SDK recovery, outbound fallback and paired transport behavior | Separate Client/paired checks; not certified by the Server hook. |
+| Owning-cell configuration | Native core authorization, deadline and in-flight lease loss cases; the outbound adapter fixture is paired. |
+| Generated runtime inventories and API snapshot | `test_integration`: checksum inbound HTTP artifacts, verify the Server package graphs and check the public API snapshot. |
 | Extended metadata reads | `test_integration`: separate HTTP checks for toy/SQLite attestation and first-write CAS, a backend that cannot attest, and old-peer responses; read-scope regression checks |
 | Recognizable job IDs and historical keys | `test_integration`: run the allocator vectors, direct and HTTP allocation, grouped concurrency and recovery, exact-key replay, and SQLite goal conversion before the full sweep |
 | Cell retirement and restore | `test_integration`: verify retirement regressions, direct and HTTP restore on toy and SQLite, SQLite reopen, optional-port compatibility and both bundled serving commands before the full sweep |
@@ -22,6 +22,12 @@ accepted but never interpreted as shell code. Checks always cover the whole repo
 | Immutable-goal external consumer checks | `test_integration`: rejection fixtures for `check-published-goals.py` and public toy/SQLite consumer tests in the complete integration sweep; external acquisition/execution follows publication |
 | Tools/platform metadata | `check_environment` |
 | Local result and durable evidence | `summarize` |
+
+`go test -list` can confirm top-level test names, but it does not enumerate
+subtests. A `-run` selector for a missing subtest can still report a pass for
+its parent and package. When checking coverage after moving or splitting a
+test, use `go test -json` to confirm a `pass` for each expected full subtest
+name in the intended package and build-tag configuration.
 
 Every operation is const and independently declares pinned tools. The existing
 Nixpkgs pin supplies Go 1.26.8; CI requests 1.26.1. This deliberately records a
@@ -44,22 +50,6 @@ instrumentation. The existing SQLite and HTTP selections exercise a scheduler
 without attachment and full shared conformance through attachment-free consumer
 decorators. Live fixture VH-039 proves a failure in the newly added shared race
 package fails verification while preserving all four evidence artifacts.
-The ten-repeat selection also includes input-snapshot recovery across toy,
-SQLite and HTTP. Its lease stays valid until the append fault fires; expiry is
-then explicit, keeping recovery independent of storage and HTTP speed.
-
-The accepted-prefix replay fixture uses a ten-second lease for its initial live
-execution, matching the existing oversized-payload execution fixture. Its former
-one-second lease could expire during race-instrumented HTTP payload rejection
-while a terminal mutation blocks renewal. Replay still checks the exact retained
-prefix, terminal payload failure, read-only operations and unchanged durable
-history. Live fixture VH-042 passes the broad sweep and fails only when this
-test is selected with count ten, proving the repeated gate retains its failure
-and all four evidence artifacts. Lease expiry and renewal failure tests retain
-their own deliberately short authority windows.
-The repeated-failure fixtures also supply the toy runtime package selected by
-the hook, so each reaches its intended injected failure rather than stopping at
-a missing fixture package.
 
 Integration retains the legacy and consumer generated-file checks and public API
 snapshot check, and adds the project HTTP inventory and compiled envelope/route plans. The snapshot includes
@@ -135,15 +125,6 @@ jobs, matrix-wide certification, tagging, GoReleaser, cross compilation,
 signing, registry/npm/Homebrew publication, and deployment. No Docker, hosted
 service, cloud credentials, privileged mounts, or remote CI are invoked.
 
-Contract regression checks:
-
-Integration explicitly runs `TestGoalCandidatesPreservesTerminalFailure` before
-the complete suite. It invokes the CLI against a loopback runtime and checks the
-protected failure discriminator, complete snapshot, ordinary row, project identity
-and pagination through both selector spellings. The live hook fixture
-`VH-054-goal-candidate-cli-failure` fails only that focused invocation and requires
-rejected integration, successful independent races and all four evidence artifacts.
-
 ```sh
 c2j test run --file tests/verify-hook/verify.test.json
 c2j test run --file tests/verify-hook/absent.test.json
@@ -151,16 +132,23 @@ c2j test run --file tests/verify-hook/platform.live.test.json --include-live
 c2j test run --file tests/verify-hook/live.test.json --include-live --parallelism 1 --case-timeout 10m
 ```
 
-The live suite uses disposable source fixtures to run real commands, load the
-candidate hook, assert const preservation, and demonstrate integration, runtime
-race, repeated completion source, repeated SDK and repeated HTTP source failures without merging or publishing.
+The live suite uses disposable Server source fixtures to run real commands, load
+the candidate hook, and assert const preservation without merging or publishing.
+It loads the real Server dependency, owning-cell and named-case verifier scripts.
+`VH-031-native-fixture-pass` requires integration and repeated race success.
+`VH-058-missing-wide-instant-leaf` omits only the synthetic year-2300 leaf:
+Go succeeds with other leaves, the exact-event gate rejects the missing leaf,
+and independent races and all four artifacts survive. The driver checks markers
+in the full rebound log files rather than relying on inline artifact previews. On
+the real Server, the same gate requires the native year-1, 2300 and 9999 tests; only outbound HTTP
+variants belong in the paired suite.
 The fixtures include stable generated files, a deterministic Go generator, and a
 small stand-in snapshot checker. Generation and stale-snapshot failure fixtures
 verify those gates independently while the real repository generation/snapshot
 commands are checked separately. They do not certify actual API compatibility.
 They also load the real receipt unit fixtures with a minimal example input;
 those controlled subprocess checks do not establish module availability.
-The repeated crash-concern failure fixture passes the initial integration sweep,
+The repeated crash-concern failure fixture passes its earlier prerequisites,
 fails only at count three, and requires failed verification, successful independent
 races, all four evidence artifacts and an unchanged fixture checkout.
 Application-suite results must also be checked on the actual candidate; fixture success alone does not certify JobDB's tests.
@@ -214,12 +202,6 @@ There is no repository publish hook in the current lifecycle. The recipe owns
 Git publication. Do not restore the removed publish hook or `.c2j` files.
 The immutable-goal consumer check described below runs after actual publication.
 
-The completion source fixture passes integration and the initial races, then fails
-only the ten-repeat completion regression. It requires a failed verdict, all four
-evidence artifacts and a clean fixture checkout. The actual regressions cover
-lost acknowledgements after terminal writes, known zero/positive ordinals, absent
-chapters and authoritative typed origins (including explicitly unknown sources).
-
 The focused migration and repeated goal-race live fixtures pass the broad sweep
 and fail only at the newly added focused command. They require failed verification,
 all four diagnostic artifacts and unchanged fixture source. They test the hook's
@@ -232,19 +214,12 @@ fixture source. This proves a checker-fixture failure cannot be silently omitted
 The published-module consumer README gives the post-publication command and
 explains the fresh caches, exact origins/checksums and actual API execution.
 
-The integration hook also runs `scripts/testdata/published-append-consumer`
-explicitly because Go excludes `testdata` from `./...`. This exercises the public
-SQLite/HTTP cancellation and semantic append fixture against the candidate. The
-publication verifier copies that same fixture into its separate downloaded-module
-consumer and requires its behavioral checks to pass, alongside linked build
-identity and the existing public examples. Candidate execution establishes source
-behavior; the later external execution establishes published behavior.
-
-Live fixture VH-041 forces the public consumer test to fail. It requires failed
-verification, successful independent races, all four evidence artifacts and an
-unchanged fixture checkout. Use the documented ten-minute case budget for these
-live fixtures; their isolated Go caches require fresh compilation.
-
+The integration hook runs the owning-cell and retained-read fixtures explicitly
+because Go excludes `testdata` from `./...`. It requires exact package and case
+events for cutover regressions, including metadata backend/authority variants,
+native append conformance, and the inbound long-poll and lease-list routes.
+The old outbound append consumer stays in the combined baseline (`2375e8c9`).
+The Server hook does not certify Client decoding, fallback, or response loss.
 
 Project catalog verification covers receipt replay after deletion, competing creates,
 query-bound cursors, durable admission seals, SQLite process termination and
@@ -260,47 +235,14 @@ Generated project models, route inventory and envelope plans are hashed before
 regeneration, alongside the retained legacy and consumer output. The public API
 snapshot includes runtime admission composition and explicit SQLite maintenance.
 
-The existing race commands retain upstream's 25-minute initial package budget, 90-minute
-operation budget, elapsed-time recording and broad ten-repeat replay selection.
-An additional exact HTTP external-input command repeats that boundary ten times.
-Its live failure fixture injects only for that exact filter, preserving the
-upstream broad-selection failure fixture independently. All live fixtures include
-both the upstream published-append consumer and the project-specific packages.
-
-The project append contract explicitly documents HTTP 403 `lease_permission_denied`
-on ordinary and lease-authorized start-or-append. Integration runs
-`TestProjectAppendPermissionDeniedResponses` against both generated HTTP clients,
-checking typed JSON403 fields, retained body/status, one request, lease headers
-and malformed error-body rejection. The project client package also runs in the
-initial race sweep. Live fixture `VH-055-project-append-permission-decoding-failure`
-proves failure of this focused regression rejects integration while independent
-races complete and all four artifacts survive.
-
-Retained-read denial verification runs `TestRetainedRead` explicitly before the
-broad integration sweep. Its public-only remote test fixture closes and reopens
-SQLite, then checks selected metadata, chapter list/detail, original-producer
-artifact lookup and reader opening with bare/wrapped denials, revocation and
-restored access. The initial remote race sweep also exercises this fixture.
-
-The hook separately runs `scripts/testdata/retained-read-compatibility`, which Go
-excludes from `./...`. It compiles an isolated helper at exact baseline commit
-`f885723cc03ce9c8b52365390dca9601109d2c7e` (canonical tag `v0.0.94`), checks its
-resolution/download origins and linked dependency, and tests both clients
-against the candidate ConsumerServer. Authorized job detail explicitly fails to
-decode in the pinned client because it requires retired goal fields; the current
-client must read it successfully. Both clients must preserve typed denials and
-authorized chapter and artifact reads, including artifact stream authorization.
-The fixture also creates real baseline storage: format-16 constructors refuse its
-format 11 without explicit conversion. That
-reopening compatibility is reported as failed; the assessment checks unchanged
-files and successful reopening by the baseline reader. HTTP behavior and the
-assessment itself are required gates. This does not certify whole-module API or
-storage compatibility with the baseline.
-
-Live fixtures VH-056 and VH-057 inject failures into the focused retained-read
-command and the baseline-client command. Each requires a failed hook result,
-independently successful races, all four evidence files and an unchanged fixture
-checkout. VH-031 retains the passing control.
+The Server checks native reader revocation and separately runs
+`scripts/testdata/retained-read-compatibility`, which Go excludes from `./...`.
+Its direct checks use the current backend; its real HTTP caller is built at
+`f885723cc03ce9c8b52365390dca9601109d2c7e` (`v0.0.94`). The old decoder still
+rejects authorized job detail with retired goal fields absent. The storage
+check requires format-11 refusal without conversion, unchanged files and
+successful reopen by the baseline reader. This is not current Client HTTP
+acceptance; exact-pin denial, revocation and recovery are paired gates.
 
 The published-module verifier copies the same public remote fixture and baseline
 helper into its external consumer. It reads named Go JSON test events and rejects
@@ -310,29 +252,10 @@ Run it against the actual managed publication commit after publication; source
 checks and hook fixture results do not identify that future commit.
 
 
-Resource backoff has a dedicated required selection in `test_integration`, including
-the external public fixture excluded by `./...`. `scripts/check-resource-tests.py`
-reads the real Go JSON output and requires all 63 prepublication resource IDs plus
-C03 retained-read controls, SQLite durable conformance and toy memory conformance.
-It rejects empty selections, failed or skipped test cases and missing IDs. The
-public toy forwarding package itself has no test files. Python negative controls
-exercise this inventory checker before the feature selection.
-
-The existing complete integration and race commands remain intact. `test_races`
-also repeats the real resource selection three times with `-race`, including
-competing claims, the held-transaction acknowledgment barrier, rollback boundaries,
-format-13 migration, actual storage reopen and HTTP authority checks. Feature
-fixtures inject backend clock/RNG; workflow fixtures use separate original task
-deadlines and a 30-second transport lease to tolerate instrumentation overhead.
-
-The public-module verifier now includes the resource consumer, frozen required
-interfaces and old execution decoder. Its SQLite fixture closes and reopens real
-storage behind a stable HTTP authority and checks immutable receipt replay and
-exact large int64 values. These local fixture checks do not establish publication.
-After managed publication, run the existing verifier with the exact published
-full commit; it resolves the version in a new external module with `GOWORK=off`,
-an empty module cache and no replacements or overlays, and records the actual
-version, origin, checksums and named public test results.
+Resource backoff has a native Toy/SQLite conformance selection in
+`test_integration` and repeated race selections in `test_races`. The former
+mixed outbound consumer remains reproducible at `2375e8c9`; it is not part of
+the Server published-module verifier.
 
 The integration hook checks project installation inspection and the supported
 SQLite offline migration commands before the long sweeps. The CLI fixtures now

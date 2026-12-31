@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,14 +14,13 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/core"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/stretchr/testify/require"
 
 	modernsqlite "modernc.org/sqlite"
 )
 
 func TestRestartLinksLegacyHistoryWithoutRevalidation(t *testing.T) {
-	for _, transport := range []string{"local", "remote"} {
+	for _, transport := range []string{"local"} {
 		t.Run(transport, func(t *testing.T) {
 			ctx := celltest.Context(context.Background())
 			counted := &listCountingConnector{dsn: filepath.Join(t.TempDir(), "restart.db"), drv: &modernsqlite.Driver{}}
@@ -64,12 +62,6 @@ func TestRestartLinksLegacyHistoryWithoutRevalidation(t *testing.T) {
 			// Simulate reopening legacy history with today's default write limit.
 			local.maxChapterApplicationPayloadBytes = 0
 			var rt jobdb.WorkflowRuntime = local
-			if transport == "remote" {
-				server := httptest.NewServer(celltest.Handler(remote.NewServer(local)))
-				defer server.Close()
-				rt, err = remote.New(server.URL, server.Client())
-				require.NoError(t, err)
-			}
 			// The new schema deliberately excludes every retained chapter.
 			schema, err := local.RegisterJobSchema(ctx, jobdb.RegisterJobSchemaRequest{TenantId: "tenant", Schema: json.RawMessage(`{"chapterShape":{"properties":{"ordinal":{"minimum":43}}}}`)})
 			require.NoError(t, err)

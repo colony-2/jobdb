@@ -49,7 +49,7 @@ func cliMigrationFile(t *testing.T, format int) string {
 
 func executeMigrationCheck(t *testing.T, args ...string) (sqliteruntime.GoalMigrationReport, error, string) {
 	t.Helper()
-	cmd := NewRootCmd()
+	cmd := NewServerRootCmd("jobdb-server")
 	cmd.SetArgs(args)
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)

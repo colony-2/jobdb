@@ -36,8 +36,8 @@ jobs:
       - name: Run tests (Unix)
         run: go test -v -tags=integration ./...
 
-      - name: Check workflow and provider races
-        run: go test -timeout=20m -race ./pkg/workflow ./pkg/jobdb/secrets/... ./pkg/jobdb/cli ./examples/secret-provider
+      - name: Check runtime and provider races
+        run: go test -timeout=20m -race ./pkg/jobdb/runtime/... ./pkg/jobdb/secrets/... ./pkg/jobdb/cli ./examples/secret-provider
 
   # Summary job that depends on all matrix jobs completing
   test-summary:
@@ -57,7 +57,9 @@ jobs:
 
   release:
     needs: [test-summary]
-    if: github.event_name == 'push' && needs.test-summary.result == 'success'
+    if: |
+      github.event_name == 'push' && needs.test-summary.result == 'success' &&
+      vars.JOBDB_RELEASE_COMMIT == github.sha && vars.JOBDB_RELEASE_REF == github.ref
     permissions:
       contents: write
       packages: write

@@ -26,19 +26,6 @@ type metadataRuntime interface {
 	jobdb.JobDeletionRuntime
 }
 
-func TestJobExtendedMetadataConformance(t *testing.T) {
-	for _, backend := range []string{"toy", "sqlite"} {
-		for _, surface := range []string{"native-go", "tenant-http", "project-http"} {
-			t.Run(backend+"/"+surface, func(t *testing.T) {
-				ctx := celltest.Context(context.Background())
-				store := metadataStore(t, ctx, backend)
-				client, server, prefix := metadataClient(t, store, surface, nil)
-				runMetadataChecks(t, ctx, client, store, server, prefix)
-			})
-		}
-	}
-}
-
 func metadataStore(t *testing.T, ctx context.Context, backend string) metadataRuntime {
 	t.Helper()
 	admin := jobdb.WithProjectAdministration(ctx, func(context.Context) error { return nil })
@@ -60,22 +47,6 @@ func metadataStore(t *testing.T, ctx context.Context, backend string) metadataRu
 	require.NoError(t, err)
 	require.NoError(t, sqlite.InstallProjectCatalog(admin, db, inv, seeds))
 	return store
-}
-
-func metadataClient(t *testing.T, store metadataRuntime, surface string, defaultAuthority *jobdb.CellAuthority) (metadataRuntime, *httptest.Server, string) {
-	t.Helper()
-	if surface == "native-go" {
-		return store, nil, ""
-	}
-	server, prefix := metadataServer(t, store, surface, defaultAuthority)
-	if surface == "project-http" {
-		client, err := remote.NewProjectRuntime(server.URL, server.Client())
-		require.NoError(t, err)
-		return client, server, prefix
-	}
-	client, err := remote.New(server.URL, server.Client())
-	require.NoError(t, err)
-	return client, server, prefix
 }
 
 func metadataServer(t *testing.T, store jobdb.WorkflowRuntime, surface string, defaultAuthority *jobdb.CellAuthority) (*httptest.Server, string) {

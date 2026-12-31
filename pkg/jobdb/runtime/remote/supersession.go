@@ -27,17 +27,3 @@ func requireSupersession(runtime jobdb.WorkflowRuntime, target string) error {
 	}
 	return nil
 }
-
-func (r *Runtime) requireSupersession(ctx context.Context, target string) error {
-	if target == "" {
-		return nil
-	}
-	response, err := r.client.GetJobSupersessionCapabilityWithResponse(ctx)
-	if err != nil {
-		return err
-	}
-	if response.JSON200 == nil || !response.JSON200.Supported {
-		return jobdb.ErrJobSupersessionUnsupported
-	}
-	return nil
-}

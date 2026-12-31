@@ -1,4 +1,4 @@
-project_name: jobdb
+project_name: jobdb-server
 version: 2
 
 before:
@@ -6,9 +6,9 @@ before:
     - go mod tidy
 
 builds:
-  - id: jobdb
-    binary: jobdb
-    main: ./cmd/jobdb
+  - id: jobdb-server
+    binary: jobdb-server
+    main: ./cmd/jobdb-server
     env:
       - CGO_ENABLED=0
     goos:
@@ -81,7 +81,7 @@ notarize:
   macos:
     - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
       ids:
-        - jobdb
+        - jobdb-server
       sign:
         # Path to the .p12 file or its base64 content
         certificate: "{{.Env.MACOS_SIGN_P12}}"
@@ -96,7 +96,7 @@ notarize:
 
 # npm publishing - GoReleaser Pro feature
 npms:
-  - name: "@colony2/jobdb"
+  - name: "@colony2/jobdb-server"
     homepage: https://github.com/colony-2/jobdb
     description: jobdb job system
     license: Apache-2.0
@@ -121,7 +121,7 @@ npms:
 
 # Homebrew tap publishing
 homebrew_casks:
-  - name: jobdb
+  - name: jobdb-server
     url:
       template: "https://github.com/colony-2/jobdb/releases/download/{{ .Tag }}/{{ .ArtifactName }}"
     repository:

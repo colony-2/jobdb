@@ -3,14 +3,11 @@ package remote
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,89 +48,6 @@ func terminalHTTPFixture(kind jobdb.JobRecordKind) *terminalReadContractRuntime 
 			Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: failure.Message, CreatedAt: at, ArchivedAt: &at},
 		info: jobdb.JobInfo{Cell: "work", CellID: "cell", CellRepo: "example.test/work", RecordKind: kind,
 			TerminalFailure: jobdb.CloneGoalFailure(failure), Status: jobdb.JobStatusCompleted, CompletionStatus: "failed", CompletionDetail: failure.Message},
-	}
-}
-
-func TestTerminalRecordHTTPReadContract(t *testing.T) {
-	for _, kind := range []jobdb.JobRecordKind{jobdb.JobRecordGoalFailure, jobdb.JobRecordMigratedGoalFailure} {
-		t.Run(string(kind), func(t *testing.T) {
-			backend := terminalHTTPFixture(kind)
-			server := httptest.NewServer(NewServer(backend))
-			defer server.Close()
-			rt, err := New(server.URL, server.Client())
-			require.NoError(t, err)
-			info, err := rt.GetJob(context.Background(), backend.summary.JobKey)
-			require.NoError(t, err)
-			require.Equal(t, kind, info.RecordKind)
-			require.Equal(t, backend.info.TerminalFailure, info.TerminalFailure)
-			data, err := info.Data.GetData()
-			require.Nil(t, data)
-			require.ErrorIs(t, err, jobdb.ErrJobFailed)
-			require.ErrorIs(t, err, jobdb.ErrGoalFailed)
-			var failure *jobdb.GoalFailedError
-			require.ErrorAs(t, err, &failure)
-			require.Equal(t, *backend.info.TerminalFailure, failure.Failure)
-			list, err := rt.ListJobs(context.Background(), jobdb.ListJobsRequest{TenantIds: []string{"tenant"}})
-			require.NoError(t, err)
-			require.Len(t, list.Jobs, 1)
-			require.Equal(t, kind, list.Jobs[0].RecordKind)
-			require.Equal(t, backend.summary.TerminalFailure, list.Jobs[0].TerminalFailure)
-			run, err := jobdb.GetJobRun(context.Background(), rt, jobdb.GetJobRunRequest{JobKey: backend.summary.JobKey})
-			require.NoError(t, err)
-			require.Equal(t, kind, run.Job.RecordKind)
-			require.Equal(t, backend.summary.CellID, run.Job.CellID)
-			require.Empty(t, run.Attempts)
-			require.Empty(t, run.Execution)
-			require.Zero(t, run.Start)
-			output, err := run.GetOutput(nil, "tenant")
-			require.Nil(t, output)
-			require.ErrorIs(t, err, jobdb.ErrGoalFailed)
-			require.ErrorIs(t, err, jobdb.ErrJobFailed)
-			require.Zero(t, backend.chapterReads.Load())
-			_, err = rt.GetJob(context.Background(), jobdb.JobKey{TenantId: "other", JobId: "failure"})
-			require.ErrorIs(t, err, jobdb.ErrJobNotFound)
-			response, err := server.Client().Get(server.URL + "/v1/tenants/tenant/jobs/failure")
-			require.NoError(t, err)
-			defer response.Body.Close()
-			var wire map[string]any
-			require.NoError(t, json.NewDecoder(response.Body).Decode(&wire))
-			require.Equal(t, string(kind), wire["recordKind"])
-			require.Contains(t, wire, "terminalFailure")
-			require.Nil(t, wire["data"])
-		})
-	}
-}
-
-func TestTerminalRecordHTTPRejectsMalformedDetail(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mutate func(*runtimeapi.JobInfo)
-	}{
-		{"unknown", func(i *runtimeapi.JobInfo) { i.RecordKind = "UNKNOWN" }},
-		{"missing-snapshot", func(i *runtimeapi.JobInfo) { i.TerminalFailure = nil }},
-		{"missing-historical-goal", func(i *runtimeapi.JobInfo) {
-			i.TerminalFailure = jobdb.CloneGoalFailure(i.TerminalFailure)
-			i.TerminalFailure.GoalID = ""
-		}},
-		{"wrong-completion", func(i *runtimeapi.JobInfo) { s := "success"; i.CompletionStatus = &s }},
-		{"task-data", func(i *runtimeapi.JobInfo) { i.Data = &runtimeapi.StoredTaskData{} }},
-		{"runnable", func(i *runtimeapi.JobInfo) { i.NextRoute = &runtimeapi.Route{JobType: "work"} }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			backend := terminalHTTPFixture(jobdb.JobRecordGoalFailure)
-			wire, err := jobInfoToAPI(context.Background(), backend.info)
-			require.NoError(t, err)
-			tc.mutate(&wire)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(wire)
-			}))
-			defer server.Close()
-			rt, err := New(server.URL, server.Client())
-			require.NoError(t, err)
-			_, err = rt.GetJob(context.Background(), backend.summary.JobKey)
-			require.ErrorIs(t, err, jobdb.ErrInvalidJobRecord)
-		})
 	}
 }
 

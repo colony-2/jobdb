@@ -3,14 +3,11 @@ package secretplugin
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 
 	pb "github.com/colony-2/jobdb/pkg/jobdb/secrets/plugin/proto/v1"
 	"github.com/stretchr/testify/require"
@@ -45,27 +42,4 @@ func TestPluginBoundsFullRequestEnvelope(t *testing.T) {
 	r, err := p.ResolveSecrets(celltest.Context(context.Background()), req)
 	require.ErrorIs(t, err, jobdb.ErrSecretRequestTooLarge)
 	require.Empty(t, r.Secrets)
-}
-
-func TestOptionalProvenanceAcceptsOlderHTTPRepresentations(t *testing.T) {
-	for _, body := range []string{`{"secrets":{"token":{"value":""}}}`, `{"secrets":{"token":{"value":"","providerId":"local"}}}`} {
-		server := httptest.NewServer(celltest.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			require.Equal(t, "POST", r.Method)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(body))
-		})))
-		client, err := remote.New(server.URL, server.Client())
-		require.NoError(t, err)
-		r, err := client.ResolveSecrets(celltest.Context(context.Background()), jobdb.ResolveSecretsRequest{
-			JobKey: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, LeaseID: "lease", LeaseToken: "test-capability", Names: []string{"token"},
-		})
-		server.Close()
-		require.NoError(t, err)
-		require.Contains(t, r.Secrets, "token")
-		if strings.Contains(body, "providerId") {
-			require.Equal(t, "local", r.Secrets["token"].ProviderID)
-		} else {
-			require.Empty(t, r.Secrets["token"].ProviderID)
-		}
-	}
 }

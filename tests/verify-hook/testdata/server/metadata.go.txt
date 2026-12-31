@@ -1,0 +1,42 @@
+package fixture
+
+import "testing"
+
+func TestJobExtendedMetadataReadScope(t *testing.T) {
+	t.Run("toy/native-go/in-scope", func(t *testing.T) {})
+	t.Run("toy/native-go/cross-tenant", func(t *testing.T) {})
+	t.Run("toy/native-go/wrong-cell", func(t *testing.T) {})
+	t.Run("toy/native-go/legacy-detail-only", func(t *testing.T) {})
+	t.Run("toy/tenant-http/in-scope", func(t *testing.T) {})
+	t.Run("toy/tenant-http/cross-tenant", func(t *testing.T) {})
+	t.Run("toy/tenant-http/wrong-cell", func(t *testing.T) {})
+	t.Run("toy/tenant-http/legacy-detail-only", func(t *testing.T) {})
+	t.Run("toy/project-http/in-scope", func(t *testing.T) {})
+	t.Run("toy/project-http/cross-tenant", func(t *testing.T) {})
+	t.Run("toy/project-http/wrong-cell", func(t *testing.T) {})
+	t.Run("toy/project-http/legacy-detail-only", func(t *testing.T) {})
+	t.Run("sqlite/native-go/in-scope", func(t *testing.T) {})
+	t.Run("sqlite/native-go/cross-tenant", func(t *testing.T) {})
+	t.Run("sqlite/native-go/wrong-cell", func(t *testing.T) {})
+	t.Run("sqlite/native-go/legacy-detail-only", func(t *testing.T) {})
+	t.Run("sqlite/tenant-http/in-scope", func(t *testing.T) {})
+	t.Run("sqlite/tenant-http/cross-tenant", func(t *testing.T) {})
+	t.Run("sqlite/tenant-http/wrong-cell", func(t *testing.T) {})
+	t.Run("sqlite/tenant-http/legacy-detail-only", func(t *testing.T) {})
+	t.Run("sqlite/project-http/in-scope", func(t *testing.T) {})
+	t.Run("sqlite/project-http/cross-tenant", func(t *testing.T) {})
+	t.Run("sqlite/project-http/wrong-cell", func(t *testing.T) {})
+	t.Run("sqlite/project-http/legacy-detail-only", func(t *testing.T) {})
+}
+
+func TestJobExtendedMetadataHTTPAttestedProjection(t *testing.T) {
+	t.Run("toy/tenant-http", func(t *testing.T) {})
+	t.Run("toy/project-http", func(t *testing.T) {})
+	t.Run("sqlite/tenant-http", func(t *testing.T) {})
+	t.Run("sqlite/project-http", func(t *testing.T) {})
+}
+
+func TestJobExtendedMetadataHTTPUnsupportedBackend(t *testing.T) {
+	t.Run("tenant-http", func(t *testing.T) {})
+	t.Run("project-http", func(t *testing.T) {})
+}

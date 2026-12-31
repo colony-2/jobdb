@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,8 +9,6 @@ import (
 	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-
-	remoteruntime "github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 )
 
 func TestRuntimeSubmitJobCreatesInitialChapter(t *testing.T) {
@@ -43,32 +40,6 @@ func TestRuntimeSubmitJobCreatesInitialChapter(t *testing.T) {
 	}
 	if chapterType != chapterTypeJobStart {
 		t.Fatalf("chapter type = %s, want %s", chapterType, chapterTypeJobStart)
-	}
-}
-
-func TestRuntimeThroughRemoteServerSubmitJob(t *testing.T) {
-	ctx := celltest.Context(context.Background())
-	embedded, err := StartEmbeddedRuntime(ctx, WithProjects(celltest.UnrestrictedProjects{}))
-	if err != nil {
-		t.Fatalf("start runtime: %v", err)
-	}
-	defer embedded.Shutdown()
-
-	server := httptest.NewServer(celltest.Handler(remoteruntime.NewServer(embedded.Runtime)))
-	defer server.Close()
-	remote, err := remoteruntime.New(server.URL, server.Client())
-	if err != nil {
-		t.Fatalf("remote runtime: %v", err)
-	}
-	_, err = celltest.Submit(remote, ctx, jobdb.SubmitJobRequest{
-		Job: jobdb.SubmitJob{Cell: "test", CellRepo: "example.test/test",
-			TenantId: "tenant",
-			JobType:  "job",
-			Data:     jobdb.NewTaskDataOrPanic(map[string]int{"n": 1}),
-		},
-	})
-	if err != nil {
-		t.Fatalf("remote submit job: %v", err)
 	}
 }
 

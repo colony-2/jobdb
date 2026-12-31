@@ -5,7 +5,7 @@ low-level contract used by runtime implementations and by the HTTP runtime
 adapter.
 
 This package does not define job workers, task workers, or the worker engine.
-For worker processes, use [pkg/workflow](../workflow/README.md).
+For worker processes, use [the Client worker SDK](https://github.com/colony-2/jobdb-client/tree/main/pkg/workflow).
 
 The named-cell release requires a fresh execution store. Submit requests need
 `Cell`; creating an ordinary cell with its first job also needs `CellRepo` and
@@ -60,7 +60,8 @@ and references.
 
 ### `runtime/remote`
 
-HTTP client/server adapter for the JobDB runtime REST API.
+Inbound HTTP adapter for the JobDB runtime REST API. The outbound adapter
+is in `github.com/colony-2/jobdb-client/pkg/jobdb/runtime/remote`.
 
 Create a client for a running `jobdb` server:
 
@@ -154,7 +155,7 @@ err = lease.Complete(ctx, jobdb.CompleteExecutionRequest{
 ```
 
 Most applications should not implement worker execution directly against leases.
-Use [pkg/workflow](../workflow/README.md) for job and task workers.
+Use [the Client worker SDK](https://github.com/colony-2/jobdb-client/tree/main/pkg/workflow) for job and task workers.
 
 Secret providers receive verified lease identity and expiry in
 `SecretResolveRequest.Lease`. Individual `SecretValue` results may opt into

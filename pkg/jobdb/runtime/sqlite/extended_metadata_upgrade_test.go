@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,12 +106,8 @@ func TestJobExtendedMetadataSQLiteUpgradeFromMain(t *testing.T) {
 	var stored []byte
 	require.NoError(t, runtime.db.QueryRow(`SELECT value FROM `+jobMetadataEventsTable+` WHERE tenant_id='c2' AND job_id='retained' AND key='exact' AND version=1`).Scan(&stored))
 	require.Equal(t, []byte(entry.Value), stored)
-	server := httptest.NewServer(localProjectTestHandler(remote.NewServer(runtime)))
-	defer server.Close()
-	project, err := remote.NewProjectRuntime(server.URL, server.Client())
-	require.NoError(t, err)
-	assertExisting(project, runtime, goalStates)
-	info, err := project.GetJob(ctx, key)
+	assertExisting(runtime, runtime, goalStates)
+	info, err := runtime.GetJob(ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, entry, info.ExtendedMetadata["exact"])
 	readyKey := jobdb.JobKey{TenantId: "c2", JobId: "ready"}
@@ -121,14 +115,14 @@ func TestJobExtendedMetadataSQLiteUpgradeFromMain(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, lease)
 	require.NoError(t, lease.Complete(ctx, jobdb.CompleteExecutionRequest{Status: "success", Chapter: &jobdb.Chapter{Ordinal: 1, TaskType: "work", CreatedAt: time.Now(), Body: jobdb.JobAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`3`)}}}}}))
-	completed, err := project.GetJob(ctx, readyKey)
+	completed, err := runtime.GetJob(ctx, readyKey)
 	require.NoError(t, err)
 	require.Equal(t, jobdb.JobStatusCompleted, completed.Status)
 	require.Equal(t, "success", completed.CompletionStatus)
-	chapter, err := project.GetChapter(ctx, jobdb.ChapterRef{JobKey: readyKey, Ordinal: 1})
+	chapter, err := runtime.GetChapter(ctx, jobdb.ChapterRef{JobKey: readyKey, Ordinal: 1})
 	require.NoError(t, err)
 	require.Equal(t, "3", string(chapter.Body.(jobdb.JobAttemptOutcomeChapter).Outcome.(jobdb.ApplicationOutputOutcome).Output.Data))
-	assertExisting(project, runtime, goalStates)
+	assertExisting(runtime, runtime, goalStates)
 	_, err = db.ExecContext(context.Background(), `CREATE TABLE unforeseen_participant (tenant_id TEXT)`)
 	require.NoError(t, err)
 	_, err = InspectProjectInstallation(ctx, db, manifest)

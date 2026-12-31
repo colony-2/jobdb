@@ -9,9 +9,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
 )
 
 func TestLeaseTokenMintForLeaseUsesExpiryAndSchemaHash(t *testing.T) {
@@ -105,57 +103,6 @@ func TestNewServerWithOptionsValidatesSigningKey(t *testing.T) {
 		LeaseTokenSigningKey: bytes.Repeat([]byte{1}, minimumLeaseTokenKeySize),
 	}); err != nil {
 		t.Fatalf("NewServerWithOptions returned error: %v", err)
-	}
-}
-
-func TestAddChapterWithLeasePassesValidatedClaimsToRuntime(t *testing.T) {
-	signer := &leaseTokenSigner{key: bytes.Repeat([]byte{9}, 32)}
-	jobKey := jobdb.JobKey{TenantId: "tenant-server", JobId: "job-server"}
-	leaseID := "lease-server"
-	schemaHash := "sha256:server-schema"
-	token, err := signer.mintForLeaseExpiry(jobKey, leaseID, "worker-server", schemaHash, time.Now().UTC().Add(5*time.Second), 5*time.Second)
-	if err != nil {
-		t.Fatalf("mint token: %v", err)
-	}
-	runtime := &claimsCapturingRuntime{}
-	server := &proxyServer{runtime: runtime, tokens: signer}
-
-	chapter := jobdb.Chapter{
-		Ordinal:   1,
-		TaskType:  "server-task",
-		CreatedAt: time.Now().UTC(),
-		Body: jobdb.TaskAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{
-			Output: jobdb.ApplicationOutputBytes{Data: []byte(`{"ok":true}`)},
-		}},
-	}
-	body, err := runtimeChapterToAddRequest(celltest.Context(context.Background()), chapter, nil)
-	if err != nil {
-		t.Fatalf("build add chapter body: %v", err)
-	}
-	resp, err := server.AddChapterWithLease(celltest.Context(context.Background()), runtimeapi.AddChapterWithLeaseRequestObject{
-		TenantId: jobKey.TenantId,
-		JobId:    jobKey.JobId,
-		LeaseId:  leaseID,
-		Params:   runtimeapi.AddChapterWithLeaseParams{XJobDBLeaseToken: token},
-		Body:     &body,
-	})
-	if err != nil {
-		t.Fatalf("add chapter with lease: %v", err)
-	}
-	if _, ok := resp.(runtimeapi.AddChapterWithLease204Response); !ok {
-		t.Fatalf("response = %T, want AddChapterWithLease204Response", resp)
-	}
-	if runtime.req.LeaseID != leaseID || runtime.req.Ref.JobKey != jobKey {
-		t.Fatalf("unexpected put chapter request %+v", runtime.req)
-	}
-	if !runtime.sawClaims {
-		t.Fatal("runtime did not receive lease claims")
-	}
-	if runtime.claims.SchemaHash != schemaHash {
-		t.Fatalf("schema hash = %q, want %q", runtime.claims.SchemaHash, schemaHash)
-	}
-	if !leaseauth.Matches(runtime.claims, jobKey, leaseID) {
-		t.Fatalf("claims do not match job/lease: %+v", runtime.claims)
 	}
 }
 

@@ -1,0 +1,9 @@
+package fixture
+
+import "testing"
+
+func TestAppendRecoversWinningChapter(t *testing.T)          {}
+func TestAppendRejectsCompetingStarts(t *testing.T)          {}
+func TestAppendRejectsMismatchedStartFacts(t *testing.T)     {}
+func TestAppendLiveClaimConcurrentFirstCreator(t *testing.T) {}
+func TestCoreLongPoll(t *testing.T)                          {}

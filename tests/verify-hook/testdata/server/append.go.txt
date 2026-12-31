@@ -1,0 +1,16 @@
+package fixture
+
+import "testing"
+
+func TestStartOrAppendConformance(t *testing.T) {
+	t.Run("toy/concurrent-first-creator", func(t *testing.T) {})
+	t.Run("toy/per-call-cap-and-worker-lease", func(t *testing.T) {})
+	t.Run("toy/worker-chapter-permanently-closes-prefix", func(t *testing.T) {})
+	t.Run("toy/schema-budget-availability-and-discovery", func(t *testing.T) {})
+	t.Run("toy/validation", func(t *testing.T) {})
+	t.Run("sqlite/concurrent-first-creator", func(t *testing.T) {})
+	t.Run("sqlite/per-call-cap-and-worker-lease", func(t *testing.T) {})
+	t.Run("sqlite/worker-chapter-permanently-closes-prefix", func(t *testing.T) {})
+	t.Run("sqlite/schema-budget-availability-and-discovery", func(t *testing.T) {})
+	t.Run("sqlite/validation", func(t *testing.T) {})
+}

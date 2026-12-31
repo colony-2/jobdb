@@ -27,7 +27,7 @@ type MigrationRequiredError struct {
 }
 
 func (e *MigrationRequiredError) Error() string {
-	return fmt.Sprintf("sqlite runtime: database %q format %d requires manual upgrade to %d; stop every writer, back up the database, run jobdb sqlite check-retire-goals --db PATH, then jobdb sqlite retire-goals --db PATH --backup BACKUP --writers-stopped", e.Path, e.SourceFormat, currentFormat)
+	return fmt.Sprintf("sqlite runtime: database %q format %d requires manual upgrade to %d; stop every writer, back up the database, run jobdb-server sqlite check-retire-goals --db PATH, then jobdb-server sqlite retire-goals --db PATH --backup BACKUP --writers-stopped", e.Path, e.SourceFormat, currentFormat)
 }
 
 func (e *MigrationRequiredError) Unwrap() error { return ErrMigrationRequired }

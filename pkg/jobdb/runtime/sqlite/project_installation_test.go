@@ -104,7 +104,7 @@ func TestProjectInstallerRejectsFutureFormat(t *testing.T) {
 	require.NoError(t, runtime.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='jobdb_project_catalog'").Scan(&entries))
 	require.Zero(t, entries)
 }
-func TestProjectHTTPHistoryOnReopenedInstalledSQLite(t *testing.T) {
+func TestProjectHistoryOnReopenedInstalledSQLite(t *testing.T) {
 	ctx := projectAdminContext()
 	cfg := Config{DBPath: filepath.Join(t.TempDir(), "history.db"), Projects: celltest.UnrestrictedProjects{}}
 	old, e := NewFromConfig(ctx, cfg)
@@ -122,13 +122,7 @@ func TestProjectHTTPHistoryOnReopenedInstalledSQLite(t *testing.T) {
 	r, e := NewFromConfig(ctx, cfg)
 	require.NoError(t, e)
 	defer r.Close(ctx)
-	server := httptest.NewServer(localProjectTestHandler(remote.NewServer(r)))
-	defer server.Close()
-	legacy, e := remote.New(server.URL, server.Client())
-	require.NoError(t, e)
-	project, e := remote.NewProjectRuntime(server.URL, server.Client())
-	require.NoError(t, e)
-	for _, client := range []*remote.Runtime{legacy, project} {
+	for _, client := range []*Runtime{r} {
 		ch, e := client.GetChapter(ctx, jobdb.ChapterRef{JobKey: h.JobKey, Ordinal: 0})
 		require.NoError(t, e)
 		require.JSONEq(t, string(raw), string(ch.Body.(jobdb.JobStartChapter).Input.Data))
@@ -140,8 +134,11 @@ func TestProjectHTTPHistoryOnReopenedInstalledSQLite(t *testing.T) {
 	var after []byte
 	require.NoError(t, r.db.QueryRow("SELECT body FROM jobdb_chapter_chapters WHERE story_id='old-link' AND ordinal=0").Scan(&after))
 	require.Equal(t, before, after)
-	_, e = project.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"missing"}})
-	require.Error(t, e)
+	request := httptest.NewRequest(http.MethodPost, "/v1/projects/missing/jobs/query", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	localProjectTestHandler(remote.NewServer(r)).ServeHTTP(response, request)
+	require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
 }
 
 func localProjectTestHandler(next http.Handler) http.Handler {
@@ -200,13 +197,7 @@ func TestProjectInstallationAfterExplicitGoalMigration(t *testing.T) {
 	require.NoError(t, err)
 	defer r.Close(ctx)
 	key := jobdb.JobKey{TenantId: "c2", JobId: "saved"}
-	server := httptest.NewServer(localProjectTestHandler(remote.NewServer(r)))
-	defer server.Close()
-	legacy, err := remote.New(server.URL, server.Client())
-	require.NoError(t, err)
-	project, err := remote.NewProjectRuntime(server.URL, server.Client())
-	require.NoError(t, err)
-	for _, client := range []*remote.Runtime{legacy, project} {
+	for _, client := range []*Runtime{r} {
 		result, err := client.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"c2"}, JobKeys: []jobdb.JobKey{key}})
 		require.NoError(t, err)
 		require.Len(t, result.Jobs, 1)

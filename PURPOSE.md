@@ -1,7 +1,6 @@
 # JobDB purpose
 
-JobDB provides the runtime contracts, storage-backed execution services, and Go
-worker SDK for durable jobs and tasks. It supports both embedded execution and a
+JobDB provides the runtime contracts and storage-backed execution services for durable jobs and tasks. It supports both embedded execution and a
 standalone HTTP server, allowing workflow code to use the same runtime interface
 across local and remote deployments.
 
@@ -12,26 +11,26 @@ across local and remote deployments.
   artifacts, schedules, goals and dependencies, tenant configuration, and
   lease-scoped secret access. Its `WorkflowRuntime` and `ExecutionLease`
   interfaces connect workers, clients, and runtime implementations.
-- [pkg/workflow](pkg/workflow/README.md) owns the higher-level worker SDK and
-  execution engine: job and task workers, worker loops, durable task calls,
-  waits and child jobs, retries, recovery, and read-only history replay and
-  determinism inspection. Application code supplies the actual workers.
 - [runtime/sqlite](pkg/jobdb/runtime/sqlite) provides durable embedded storage;
   [runtime/toy](pkg/jobdb/runtime/toy) provides in-memory execution for tests and
   experiments. [runtime/remote](pkg/jobdb/runtime/remote) implements the HTTP
-  client/server adapter using the [runtime REST contract](openapi/jobdb-runtime.yaml).
+  server adapter using the [runtime REST contract](openapi/jobdb-runtime.yaml).
 - [runtime/core](pkg/jobdb/runtime/core) supplies shared runtime semantics and
   public backend ports for scheduler, chapter/artifact, schema, and configuration
   persistence. Backend implementations own durable state and atomic lease
   mutations behind these ports.
-- [cmd/jobdb](cmd/jobdb) and [pkg/jobdb/cli](pkg/jobdb/cli) provide the standalone
-  SQLite or toy runtime server, health checks, and runtime administration commands.
+- [cmd/jobdb-server](cmd/jobdb-server) and [pkg/jobdb/cli](pkg/jobdb/cli) provide the standalone
+  SQLite or toy runtime server, health checks, and local maintenance commands.
   [Blob storage](pkg/jobdb/blobstore) supports artifact persistence, with optional
   Go CDK provider registration for executable/server consumers.
 - The repository maintains the public contracts and compatibility guidance in
   [docs/API-SURFACE.md](docs/API-SURFACE.md), runtime conformance support in
-  [pkg/jobdb/runtimetest](pkg/jobdb/runtimetest), and tests for runtime and workflow
+  [pkg/jobdb/runtimetest](pkg/jobdb/runtimetest), and tests for runtime and wire
   behavior.
+
+The separate `jobdb-client` repository owns the Go worker SDK, outbound HTTP
+client, and combined `jobdb` command. It imports the JobDB runtime contract;
+JobDB does not depend on Client.
 
 ## Ownership boundaries
 

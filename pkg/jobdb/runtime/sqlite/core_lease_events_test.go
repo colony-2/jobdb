@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -16,7 +15,6 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
 	"github.com/stretchr/testify/require"
 )
@@ -31,11 +29,8 @@ func TestParentIdentityCoreConformance(t *testing.T) {
 	runCoreSQLiteConformance(t, runtimetest.RunParentIdentityConformance)
 }
 func runCoreSQLiteConformance(t *testing.T, run func(*testing.T, ...runtimetest.Harness)) {
-	for _, overHTTP := range []bool{false, true} {
+	{
 		name := "core-sqlite"
-		if overHTTP {
-			name = "remote-" + name
-		}
 		run(t, runtimetest.Harness{Name: name, New: func(tb testing.TB) runtimetest.Fixture {
 			ctx := celltest.Context(context.Background())
 			storage, err := NewFromConfig(ctx, Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(tb.TempDir(), "core.db")})
@@ -49,21 +44,9 @@ func runCoreSQLiteConformance(t *testing.T, run func(*testing.T, ...runtimetest.
 				jobdb.ConsumerRuntime
 				coreLeaseValidator
 			}{core, core}
-			if overHTTP {
-				server := httptest.NewServer(celltest.Handler(remote.NewConsumerServer(core)))
-				tb.Cleanup(server.Close)
-				runtime, err = remote.New(server.URL, server.Client())
-				require.NoError(tb, err)
-			}
-			if overHTTP {
-				runtime = struct{ jobdb.ConsumerRuntime }{runtime}
-			}
 			_, mutation := reflect.TypeOf(runtime).MethodByName("AddGoalCandidate")
 			require.False(tb, mutation)
 			fixture := runtimetest.Fixture{Runtime: runtime}
-			if overHTTP {
-				fixture.LeaseEventLeaseValidity = core.ValidateExecutionLeaseByID
-			}
 			return fixture
 		}})
 	}

@@ -3,11 +3,10 @@ package remote
 import (
 	"encoding/json"
 	"errors"
-	"github.com/colony-2/jobdb/pkg/jobdb"
-	"io"
 	"net/http"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
 )
 
 type infrastructureEnvelope struct {
@@ -76,69 +75,4 @@ func writeInfrastructureError(w http.ResponseWriter, err error) bool {
 	w.WriteHeader(500)
 	_, _ = w.Write(raw)
 	return true
-}
-func infrastructureResponseError(body []byte) error {
-	if len(body) > 16<<10 || !utf8.Valid(body) {
-		return nil
-	}
-	var v infrastructureEnvelope
-	if json.Unmarshal(body, &v) != nil || v.Code != "execution_infrastructure_error" || v.Infrastructure == nil {
-		return nil
-	}
-	d := v.Infrastructure
-	if !validInfrastructureEnvelope(body, v) {
-		return nil
-	}
-	d.Cause.Truncated = d.CauseTruncated
-	cause := error(&d.Cause)
-	if d.Reason == jobdb.ExecutionInfrastructureDeterminism {
-		cause = errors.Join(jobdb.ErrWorkflowNotDeterministic, cause)
-	}
-	var key *jobdb.JobKey
-	if d.TenantID != nil && d.JobID != nil {
-		key = &jobdb.JobKey{TenantId: *d.TenantID, JobId: *d.JobID}
-	}
-	return &jobdb.ExecutionInfrastructureError{Reason: d.Reason, Operation: d.Operation, JobKey: key, Ordinal: d.Ordinal, Err: cause}
-}
-
-func validInfrastructureEnvelope(body []byte, v infrastructureEnvelope) bool {
-	d := v.Infrastructure
-	switch d.Reason {
-	case jobdb.ExecutionInfrastructureDeterminism, jobdb.ExecutionInfrastructureDurableDecode, jobdb.ExecutionInfrastructureRuntimeIO:
-	default:
-		return false
-	}
-	if len(v.Message) == 0 || len(v.Message) > 4096 || len(d.Operation) > 128 || len(d.Cause.Code) == 0 || len(d.Cause.Code) > 128 || len(d.Cause.Message) == 0 || len(d.Cause.Message) > 4096 || d.Ordinal != nil && *d.Ordinal < 0 {
-		return false
-	}
-	if (d.TenantID == nil) != (d.JobID == nil) {
-		return false
-	}
-	if d.TenantID != nil && (strings.TrimSpace(*d.TenantID) == "" || strings.TrimSpace(*d.JobID) == "" || len(*d.TenantID) > 4096 || len(*d.JobID) > 4096) {
-		return false
-	}
-	// Missing or null required fields are malformed, even when Go's zero value
-	// could otherwise make them look like valid absent source information.
-	var envelope, detail, cause map[string]json.RawMessage
-	if json.Unmarshal(body, &envelope) != nil || json.Unmarshal(envelope["infrastructure"], &detail) != nil || json.Unmarshal(detail["cause"], &cause) != nil {
-		return false
-	}
-	required := func(fields map[string]json.RawMessage, nullable bool, names ...string) bool {
-		for _, name := range names {
-			raw, ok := fields[name]
-			if !ok || !nullable && string(raw) == "null" {
-				return false
-			}
-		}
-		return true
-	}
-	return required(envelope, false, "code", "message", "infrastructure") &&
-		required(detail, false, "reason", "operation", "cause", "causeTruncated") &&
-		required(detail, true, "tenantId", "jobId", "ordinal") &&
-		required(cause, false, "code", "message")
-}
-
-type infrastructureDiagnosticBody struct {
-	io.Reader
-	io.Closer
 }

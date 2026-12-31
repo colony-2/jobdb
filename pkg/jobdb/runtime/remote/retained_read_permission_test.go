@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 )
 
@@ -249,164 +247,6 @@ func (f retainedFixture) snapshot(t *testing.T) []byte {
 type retainedTransport func(*http.Request) (*http.Response, error)
 
 func (f retainedTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestRetainedReadPermissionDenied(t *testing.T) {
-	f := newRetainedFixture(t)
-	before := f.snapshot(t)
-	server := httptest.NewServer(celltest.Handler(remote.NewConsumerServer(f.gate)))
-	defer server.Close()
-	var status int
-	var raw []byte
-	client, err := remote.New(server.URL, &http.Client{Transport: retainedTransport(func(req *http.Request) (*http.Response, error) {
-		resp, err := server.Client().Transport.RoundTrip(req)
-		if err != nil {
-			return nil, err
-		}
-		status = resp.StatusCode
-		raw, err = io.ReadAll(resp.Body)
-		resp.Body.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(raw))
-		return resp, err
-	})})
-	retainedCheck(t, err)
-	for _, mode := range []string{"direct", "http"} {
-		rt := jobdb.ConsumerRuntime(f.gate)
-		if mode == "http" {
-			rt = client
-		}
-		for _, wrapped := range []bool{false, true} {
-			for _, op := range []string{"job", "list", "chapter", "artifact", "open"} {
-				t.Run(fmt.Sprintf("%s/%s/wrapped=%t", mode, op, wrapped), func(t *testing.T) {
-					t.Cleanup(func() { f.gate.set("", jobdb.JobKey{}, nil) })
-					key := f.selected
-					if op == "artifact" || op == "open" {
-						key = f.producer
-					}
-					readFrom := func(reader jobdb.ConsumerRuntime) ([]byte, error) {
-						switch op {
-						case "job":
-							info, err := reader.GetJob(f.ctx, key)
-							if err != nil {
-								if !reflect.DeepEqual(info, jobdb.JobInfo{}) {
-									t.Fatal("denied metadata returned")
-								}
-								return nil, err
-							}
-							if mode == "http" && reader == f.backend {
-								// The retained-read gate intentionally hides optional mutation
-								// ports; HTTP must not advertise resource support through it.
-								info.ExecutionState.ResourceBackoff = nil
-							}
-							return retainedJob(t, info, "retained-result"), nil
-						case "list":
-							chapters, err := reader.ListChapters(f.ctx, jobdb.ListChaptersRequest{JobKey: key})
-							if err != nil {
-								if len(chapters) != 0 {
-									t.Fatal("denied chapters returned")
-								}
-								return nil, err
-							}
-							return json.Marshal(chapters)
-						case "chapter":
-							chapter, err := reader.GetChapter(f.ctx, jobdb.ChapterRef{JobKey: key, Ordinal: 0})
-							if err != nil {
-								if !reflect.DeepEqual(chapter, jobdb.Chapter{}) {
-									t.Fatal("denied chapter returned")
-								}
-								return nil, err
-							}
-							return json.Marshal(chapter)
-						default:
-							return retainedArtifact(t, reader, f.ctx, key)
-						}
-					}
-					read := func() ([]byte, error) { return readFrom(rt) }
-					// A previously authorized selected-job check cannot authorize future reads.
-					_, err := rt.GetJob(f.ctx, f.selected)
-					retainedCheck(t, err)
-					expectedResult, err := readFrom(f.backend)
-					retainedCheck(t, err)
-					allowed, err := read()
-					retainedCheck(t, err)
-					if !bytes.Equal(allowed, expectedResult) {
-						t.Fatalf("authorized %s result differs from retained backend: got %s want %s", op, allowed, expectedResult)
-					}
-					if (op == "artifact" || op == "open") && !bytes.Equal(allowed, f.payload) {
-						t.Fatal("wrong original-producer bytes")
-					}
-					failure := error(jobdb.ErrLeasePermissionDenied)
-					if wrapped {
-						failure = fmt.Errorf("private-wrapper-marker: %w", failure)
-					}
-					f.gate.set(op, key, failure)
-					if key == f.producer {
-						_, err := rt.GetJob(f.ctx, f.selected)
-						retainedCheck(t, err)
-					}
-					start := len(f.gate.trace())
-					status = 0
-					raw = nil
-					denied, err := read()
-					if !errors.Is(err, jobdb.ErrLeasePermissionDenied) || jobdb.IsExecutionInfrastructureError(err) || errors.Is(err, jobdb.ErrExecutionLeaseLost) || len(denied) != 0 {
-						t.Fatalf("denial identity/data: %v %q", err, denied)
-					}
-					expected := []retainedCall{{op, key}}
-					if op == "open" {
-						expected = []retainedCall{{"artifact", key}, {"open", key}}
-					}
-					if got := f.gate.trace()[start:]; !reflect.DeepEqual(got, expected) {
-						t.Fatalf("retry/reference changed: got %+v want %+v", got, expected)
-					}
-					if mode == "http" {
-						var envelope struct{ Code, Message string }
-						retainedCheck(t, json.Unmarshal(raw, &envelope))
-						if status != 403 || envelope.Code != "lease_permission_denied" || envelope.Message != jobdb.ErrLeasePermissionDenied.Error() {
-							t.Fatalf("unsafe HTTP denial: %d %s", status, raw)
-						}
-						var fields map[string]json.RawMessage
-						retainedCheck(t, json.Unmarshal(raw, &fields))
-						if len(fields) != 2 {
-							t.Fatalf("unexpected denial data: %s", raw)
-						}
-					}
-					f.gate.set("", jobdb.JobKey{}, nil)
-					restored, err := read()
-					retainedCheck(t, err)
-					if !bytes.Equal(allowed, restored) {
-						t.Fatal("authorized result changed after revocation")
-					}
-					if !bytes.Equal(before, f.snapshot(t)) {
-						t.Fatal("reads mutated retained records or artifact bytes")
-					}
-				})
-			}
-		}
-	}
-}
-
-func TestRetainedReadInfrastructureControl(t *testing.T) {
-	f := newRetainedFixture(t)
-	source := f.selected
-	failure := jobdb.ClassifyExecutionInfrastructure(errors.New("private-storage-cause"), jobdb.ExecutionInfrastructureRuntimeIO, "get_job", &source, nil)
-	f.gate.set("job", source, failure)
-	server := httptest.NewServer(celltest.Handler(remote.NewConsumerServer(f.gate)))
-	defer server.Close()
-	client, err := remote.New(server.URL, server.Client())
-	retainedCheck(t, err)
-	_, err = client.GetJob(f.ctx, source)
-	var detail *jobdb.ExecutionInfrastructureError
-	if !errors.As(err, &detail) || errors.Is(err, jobdb.ErrLeasePermissionDenied) || detail.Reason != jobdb.ExecutionInfrastructureRuntimeIO || detail.Operation != "get_job" || detail.JobKey == nil || *detail.JobKey != source {
-		t.Fatalf("infrastructure diagnostic changed: %v", err)
-	}
-	resp, err := server.Client().Get(server.URL + "/v1/tenants/tenant/jobs/" + source.JobId)
-	retainedCheck(t, err)
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	retainedCheck(t, err)
-	if resp.StatusCode != 500 || bytes.Contains(b, []byte("private-storage-cause")) {
-		t.Fatalf("unsafe infrastructure response: %d %s", resp.StatusCode, b)
-	}
-}
 
 func TestRetainedReaderRevocation(t *testing.T) {
 	f := newRetainedFixture(t)

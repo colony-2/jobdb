@@ -33,17 +33,14 @@ def validate_checksum(value, label):
 
 def required_behavior_tests():
     required = {
-        "TestResourceBackoffPublicC01", "TestResourceBackoffPublicSQLite", "TestResourceBackoffOldReaderB02c",
-        "TestPublishedCancelledReads", "TestPublishedSemanticAppend", "TestPublishedPayloadRejection",
-        "TestRetainedReadPermissionDenied", "TestRetainedReadInfrastructureControl", "TestRetainedReaderRevocation",
-        "TestRetainedReadBaselineCompatibility/client",
+        "TestPublishedLastLeaseUpdateLists/tenants", "TestPublishedLastLeaseUpdateLists/projects",
+        "TestRetainedReaderRevocation",
+        "TestRetainedReadBaselineCompatibility/native_and_v0.0.94_http",
         "TestRetainedReadBaselineCompatibility/baseline_storage_assessment",
     }
     for wrapped in ("false", "true"):
         for operation in ("job", "list", "chapter", "artifact", "open"):
-            for mode in ("direct", "http"):
-                required.add(f"TestRetainedReadPermissionDenied/{mode}/{operation}/wrapped={wrapped}")
-            required.add(f"TestRetainedReadBaselineCompatibility/client/{operation}/wrapped={wrapped}")
+            required.add(f"TestRetainedReadBaselineCompatibility/native_and_v0.0.94_http/{operation}/wrapped={wrapped}")
     return required
 
 
@@ -128,13 +125,8 @@ def verify(commit, report):
             examples = examples.replace("package jobdb_test", "package main")
             examples = examples.replace("func Example", "func Example_jobdb")
             (consumer / "execution_test.go").write_text(examples, encoding="utf-8")
-            fixture = Path("scripts/testdata/published-append-consumer/main_test.go").read_text(encoding="utf-8")
-            (consumer / "append_test.go").write_text(fixture, encoding="utf-8")
-            # These fixtures use only public JobDB APIs. Sharing the actual source
-            # keeps candidate and downloaded-module behavior identical.
-            for source in sorted(Path("scripts/testdata/resource-backoff-consumer").glob("*.go")):
-                (consumer / ("resource_" + source.name)).write_text(
-                    source.read_text(encoding="utf-8").replace("package resourceconsumer", "package main", 1), encoding="utf-8")
+            fixture = Path("pkg/jobdb/runtime/remote/last_lease_update_http_test.go").read_text(encoding="utf-8")
+            (consumer / "list_test.go").write_text(fixture.replace("package remote_test", "package main", 1), encoding="utf-8")
             retained = Path("pkg/jobdb/runtime/remote/retained_read_permission_test.go").read_text(encoding="utf-8")
             (consumer / "retained_read_test.go").write_text(
                 retained.replace("package remote_test", "package main", 1), encoding="utf-8")

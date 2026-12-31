@@ -49,15 +49,16 @@ python3 -B scripts/verify-published-module.py FULL_PUBLISHED_HASH /absolute/path
 
 Run from a checkout at that exact published hash. The external consumer downloads
 that module into a fresh cache with workspace mode disabled and no replacement.
-It runs the public retained-SQLite denial/revocation fixture and separately builds
+It runs the raw HTTP lease-list checks, native retained-SQLite denial/revocation and separately builds
 the exact `f885723cc03ce9c8b52365390dca9601109d2c7e` baseline client (`v0.0.94`).
 The report requires named passing behavioral cases, records repository, main ref,
 full commit, canonical module version, origins, checksums and linked build identity.
 
 Current main cannot reopen the baseline format-11 database without conversion.
 The report explicitly marks that compatibility failed, while checking unchanged
-baseline files and baseline-reader recovery. Passing HTTP/client acceptance does
+baseline files and baseline-reader recovery. Passing the pinned historical HTTP checks does
 not establish full baseline API or storage compatibility. No conversion is run.
+Current split Client HTTP acceptance is a separate exact-pin paired gate.
 
 ## Job metadata consumer
 

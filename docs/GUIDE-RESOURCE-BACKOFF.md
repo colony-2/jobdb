@@ -155,8 +155,9 @@ chapter APIs for backend checks. The shared suite covers policy/count isolation,
 atomic validation/faults, immutable duplicates, competing transitions and reclaim,
 independent eligibility gates, countdown boundaries, snapshots and retention.
 Workflow, offline migration, HTTP authority and old-reader compatibility have
-additional JobDB tests. `scripts/testdata/resource-backoff-consumer` contains a
-public consumer and frozen required-interface/old-reader controls.
+additional JobDB tests. The mixed outbound consumer and frozen old-reader controls are preserved
+in `scripts/testdata/resource-backoff-consumer` at baseline `2375e8c9`;
+the split Server hook runs the native resource-backoff conformance cases.
 
 PostgreSQL owns its physical schema, database time, configurable defaults,
 threshold-preserving migration and P01–P04 acceptance. Adopt the exact published

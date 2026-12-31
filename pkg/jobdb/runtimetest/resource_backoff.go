@@ -12,7 +12,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -410,76 +409,6 @@ func RunResourceBackoffConformance(t *testing.T, h ResourceBackoffHarness) {
 		})
 	}
 
-	for _, external := range []bool{false, true} {
-		run(fmt.Sprintf("B11_zero_credit_engine_timeout_external_%t", external), func(t *testing.T, c *resourceCase) {
-			var calls, builds atomic.Int32
-			task := resourceDeadlineTask{run: func(ctx workflow.TaskContext, in jobdb.TaskData) (jobdb.TaskData, error) {
-				calls.Add(1)
-				return nil, workflow.EAGAINWait(ctx, workflow.WithInitialWait(30*time.Second), workflow.WithBackoffJitter(0), workflow.WithCrashBudget(1))
-			}}
-			worker := workflow.ExecutionWorker{JobType: "resource-engine", Execute: func(ctx workflow.ExecutionContext, in jobdb.JobData) (jobdb.JobData, error) {
-				return ctx.DoTask(workflow.TaskCall{Site: "work", Command: json.RawMessage(`{}`), TaskType: task.Name(), ContractVersion: 1, Policy: jobdb.RunPolicy{TotalTimeout: jobdb.AsDuration(5 * time.Second)}}, func(context.Context) (jobdb.TaskData, error) { builds.Add(1); return in, nil })
-			}}
-			handle, err := celltest.Submit(c.f.Runtime, c.ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: c.key.TenantId, Cell: "test", CellRepo: "example.test/test", JobID: "engine-timeout", JobType: worker.Name(), Data: jobdb.NewTaskDataOrPanic("durable")}})
-			require.NoError(t, err)
-			run := func(tasks ...workflow.TaskWorker) workflow.JobRunOutcome {
-				r, err := workflow.GetJobForRun(c.ctx, c.f.Runtime, workflow.GetJobForRunRequest{JobKey: handle.JobKey, JobWorker: worker, TaskWorkers: tasks, WorkerID: "engine", LeaseDuration: time.Minute})
-				require.NoError(t, err)
-				out, err := r.Run(nil)
-				require.NoError(t, err)
-				return out
-			}
-			if external {
-				out := run()
-				require.Equal(t, workflow.JobRunSuspended, out.Status, "%+v", out.JobError)
-			}
-			out := run(task)
-			require.Equal(t, workflow.JobRunSuspended, out.Status, "%+v", out.JobError)
-			chapters, err := c.f.Runtime.ListChapters(c.ctx, jobdb.ListChaptersRequest{JobKey: handle.JobKey})
-			require.NoError(t, err)
-			var deadline time.Time
-			for _, ch := range chapters {
-				if body, ok := ch.Body.(jobdb.ExecutionChapter); ok {
-					rec, err := jobdb.DecodeExecutionRecord(body.Record)
-					require.NoError(t, err)
-					if rec.Kind == "resource_checkpoint" {
-						deadline = rec.TotalDeadline
-					}
-				}
-			}
-			require.False(t, deadline.IsZero())
-			// Scheduler time is injected: reclaim twice without running the body.
-			at := c.at.Add(time.Minute)
-			claim := func() jobdb.ExecutionLease {
-				l, err := c.f.Runtime.GetJobLease(c.ctx, jobdb.GetJobLeaseRequest{JobKey: handle.JobKey, WorkerID: "crash", Routes: []jobdb.Route{{JobType: worker.Name()}}, LeaseDuration: time.Second})
-				require.NoError(t, err)
-				require.NotNil(t, l)
-				return l
-			}
-			c.f.SetTime(at)
-			require.EqualValues(t, 1, *claim().ExecutionState().CrashBudgetRemaining)
-			c.f.SetTime(at.Add(time.Second))
-			require.EqualValues(t, 0, *claim().ExecutionState().CrashBudgetRemaining)
-			c.f.SetTime(at.Add(2 * time.Second))
-			if h.Durable {
-				c.f.Runtime = c.f.Reopen()
-			}
-			// Execution timers are real original timers, separate from backend time.
-			time.Sleep(max(time.Until(deadline), 0))
-			out = run(task)
-			require.Equal(t, workflow.JobRunFailed, out.Status)
-			require.EqualValues(t, 1, calls.Load(), "timeout recovery must not reenter the task body")
-			require.EqualValues(t, 1, builds.Load(), "durable input must not be rebuilt")
-			info, err := c.f.Runtime.GetJob(c.ctx, handle.JobKey)
-			require.NoError(t, err)
-			require.Equal(t, jobdb.JobStatusCompleted, info.Status)
-			require.EqualValues(t, 0, *info.ExecutionState.CrashBudgetRemaining)
-			var timeout jobdb.TimeoutError
-			require.ErrorAs(t, out.JobError, &timeout)
-			require.Equal(t, jobdb.TimeoutScopeTotal, timeout.Payload.Scope)
-		})
-	}
-
 	run("B09a_ordinary_join_alternative", func(t *testing.T, c *resourceCase) {
 		dep, err := celltest.Submit(c.f.Runtime, c.ctx, jobdb.SubmitJobRequest{Job: jobdb.SubmitJob{TenantId: c.key.TenantId, Cell: "test", JobType: "dependency", Data: jobdb.NewTaskDataOrPanic("pending")}})
 		require.NoError(t, err)
@@ -699,11 +628,3 @@ func (c *resourceCase) taskRoute() {
 }
 
 // Real task adapter used by the zero-credit deadline engine conformance check.
-type resourceDeadlineTask struct {
-	run func(workflow.TaskContext, jobdb.TaskData) (jobdb.TaskData, error)
-}
-
-func (resourceDeadlineTask) Name() string { return "resource-deadline-task" }
-func (t resourceDeadlineTask) Run(ctx workflow.TaskContext, in jobdb.TaskData) (jobdb.TaskData, error) {
-	return t.run(ctx, in)
-}

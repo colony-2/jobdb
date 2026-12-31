@@ -3,7 +3,6 @@ package remote
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,61 +16,6 @@ func consumerSubmission(id string) jobdb.SubmitJobRequest {
 		TenantId: "tenant", JobID: id, Cell: "work", CellRepo: "example.test/work", JobType: "work",
 		Data: jobdb.NewTaskDataOrPanic("valid"),
 	}}
-}
-
-func runConsumerRejectionRace(t *testing.T, runtime *Runtime) {
-	t.Helper()
-	ctx := celltest.Context(context.Background())
-	valid := consumerSubmission("destination")
-	_, err := celltest.Submit(runtime, ctx, consumerSubmission("source"))
-	require.NoError(t, err)
-	obsolete := valid
-	obsolete.Job.GoalID = "unreadable-goal"
-	obsolete.Job.Data = jobdb.NewTaskDataOrPanic("must not be published")
-	type result struct {
-		handle jobdb.JobHandle
-		body   []byte
-		err    error
-	}
-	started := make(chan struct{})
-	accepted, rejected := make(chan result, 1), make(chan result, 1)
-	go func() {
-		<-started
-		handle, err := runtime.SubmitJob(ctx, valid)
-		accepted <- result{handle: handle, err: err}
-	}()
-	go func() {
-		<-started
-		body := strings.NewReader(`{"job":{"goalId":"unreadable-goal","cell":"work","jobType":"work"}}`)
-		response, err := runtime.client.PutJobWithBodyWithResponse(ctx, valid.Job.TenantId, valid.Job.JobID, "application/json", body)
-		if err != nil {
-			rejected <- result{err: err}
-			return
-		}
-		rejected <- result{body: response.Body, err: explicitJobCreateError("put obsolete job", response.StatusCode(), response.Body, response.JSON409)}
-	}()
-	close(started)
-	good, bad := <-accepted, <-rejected
-	require.NoError(t, good.err)
-	require.ErrorIs(t, bad.err, jobdb.ErrPrimaryGoalSelectionUnsupported)
-	require.NotContains(t, string(bad.body), "jobKey")
-	require.NotContains(t, string(bad.body), "unreadable-goal")
-	before, err := runtime.GetJob(ctx, good.handle.JobKey)
-	require.NoError(t, err)
-	bad.handle, bad.err = runtime.SubmitJob(ctx, obsolete)
-	require.ErrorIs(t, bad.err, jobdb.ErrPrimaryGoalSelectionUnsupported)
-	require.Empty(t, bad.handle)
-	handle, err := runtime.SubmitJob(ctx, valid)
-	require.NoError(t, err)
-	require.Equal(t, good.handle, handle)
-	after, err := runtime.GetJob(ctx, handle.JobKey)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	chapter, err := runtime.GetChapter(ctx, jobdb.ChapterRef{JobKey: handle.JobKey, Ordinal: 0})
-	require.NoError(t, err)
-	start, ok := chapter.Body.(jobdb.JobStartChapter)
-	require.True(t, ok, "expected start chapter, got %T", chapter.Body)
-	require.JSONEq(t, `"valid"`, string(start.Input.Data))
 }
 
 func runConsumerExactFailureIsolation(t *testing.T, runtime jobdb.ConsumerRuntime) {

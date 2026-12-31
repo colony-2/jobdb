@@ -1,13 +1,14 @@
 package remote_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,9 +22,9 @@ import (
 
 func TestLongPollHTTP(t *testing.T) {
 	for _, project := range []bool{false, true} {
-		name, query, newClient := "tenant", "/v1/tenants/tenant/jobs/query", remote.New
+		name, query, poll := "tenant", "/v1/tenants/tenant/jobs/query", "/v1/jobs/poll"
 		if project {
-			name, query, newClient = "project", "/v1/projects/tenant/jobs/query", remote.NewProjectRuntime
+			name, query, poll = "project", "/v1/projects/tenant/jobs/query", "/v1/projects/tenant/jobs/poll"
 		}
 		t.Run(name, func(t *testing.T) {
 			backend := toy.New(toy.WithProjects(celltest.UnrestrictedProjects{}))
@@ -39,8 +40,6 @@ func TestLongPollHTTP(t *testing.T) {
 				handler.ServeHTTP(w, req.WithContext(ctx))
 			}))
 			t.Cleanup(server.Close)
-			client, err := newClient(server.URL, server.Client())
-			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(celltest.Context(context.Background()), 5*time.Second)
 			defer cancel()
 			until := time.Now().Add(3 * time.Second)
@@ -53,40 +52,46 @@ func TestLongPollHTTP(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, http.StatusBadRequest, response.StatusCode, string(raw))
 			}
-			routes := []jobdb.Route{{JobType: "ready"}}
-			list := jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, AvailableRoutes: routes, LongPollUntil: &until}
 			out := make(chan error, 1)
-			var page jobdb.ListJobsResponse
+			var page struct {
+				Jobs []struct {
+					JobKey         struct{ JobID string }
+					LeaseExpiresAt *time.Time
+				}
+			}
 			go func() {
-				var err error
-				page, err = client.ListJobs(ctx, list)
-				out <- err
+				body := map[string]any{"availableRoutes": []jobdb.Route{{JobType: "ready"}}, "longPollUntil": until}
+				out <- rawWaitRequest(ctx, server, query, body, &page)
 			}()
 			awaitHTTPWait(t, parked, out)
 			key := submitHTTPReadyJob(t, ctx, backend, "listed", "ready")
 			require.NoError(t, receiveHTTPWait(t, out))
 			require.Len(t, page.Jobs, 1)
-			require.Equal(t, key, page.Jobs[0].JobKey)
+			require.Equal(t, key.JobId, page.Jobs[0].JobKey.JobID)
 			require.Nil(t, page.Jobs[0].LeaseExpiresAt)
-			leases, err := client.PollWork(ctx, jobdb.PollWorkRequest{TenantId: "tenant", WorkerID: "test", Routes: routes})
-			require.NoError(t, err)
-			require.Len(t, leases, 1)
-			require.Equal(t, key, leases[0].Job().JobKey)
-			var polled []jobdb.ExecutionLease
-			go func() {
-				var err error
-				polled, err = client.PollWork(ctx, jobdb.PollWorkRequest{TenantId: "tenant", WorkerID: "waiter", Routes: routes, LongPollUntil: &until})
-				out <- err
-			}()
+			pollBody := map[string]any{"workerId": "waiter", "routes": []jobdb.Route{{JobType: "ready"}}}
+			if !project {
+				pollBody["tenantId"] = "tenant"
+			}
+			var result struct {
+				Leases []struct {
+					Job struct{ JobKey struct{ JobID string } }
+				}
+			}
+			require.NoError(t, rawWaitRequest(ctx, server, poll, pollBody, &result))
+			require.Len(t, result.Leases, 1)
+			require.Equal(t, key.JobId, result.Leases[0].Job.JobKey.JobID)
+			pollBody["longPollUntil"] = until
+			go func() { out <- rawWaitRequest(ctx, server, poll, pollBody, &result) }()
 			awaitHTTPWait(t, parked, out)
 			key = submitHTTPReadyJob(t, ctx, backend, "polled", "ready")
 			require.NoError(t, receiveHTTPWait(t, out))
-			require.Len(t, polled, 1)
-			require.Equal(t, key, polled[0].Job().JobKey)
+			require.Len(t, result.Leases, 1)
+			require.Equal(t, key.JobId, result.Leases[0].Job.JobKey.JobID)
 			expires := time.Now().Add(120 * time.Millisecond)
-			leases, err = client.PollWork(ctx, jobdb.PollWorkRequest{TenantId: "tenant", WorkerID: "empty", Routes: routes, LongPollUntil: &expires})
-			require.NoError(t, err)
-			require.Empty(t, leases)
+			pollBody["longPollUntil"] = expires
+			require.NoError(t, rawWaitRequest(ctx, server, poll, pollBody, &result))
+			require.Empty(t, result.Leases)
 			require.False(t, time.Now().Before(expires))
 		})
 	}
@@ -123,53 +128,6 @@ func submitHTTPReadyJob(t *testing.T, ctx context.Context, runtime jobdb.Consume
 	return handle.JobKey
 }
 
-func TestLongPollListLegacyHTTP(t *testing.T) {
-	for _, project := range []bool{false, true} {
-		name, newClient := "tenant", remote.New
-		if project {
-			name, newClient = "project", remote.NewProjectRuntime
-		}
-		t.Run(name, func(t *testing.T) {
-			var attempts, withDeadline atomic.Int32
-			backend := toy.New(toy.WithProjects(celltest.UnrestrictedProjects{}))
-			ctx := celltest.Context(context.Background())
-			key := submitHTTPReadyJob(t, ctx, backend, "legacy", "ready")
-			handler := celltest.Handler(remote.NewServer(backend))
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				attempts.Add(1)
-				var fields map[string]json.RawMessage
-				if err := json.NewDecoder(req.Body).Decode(&fields); err != nil {
-					t.Error(err)
-					w.WriteHeader(http.StatusInternalServerError)
-					return
-				}
-				if _, ok := fields["longPollUntil"]; ok {
-					withDeadline.Add(1)
-					http.Error(w, "unknown field longPollUntil", http.StatusBadRequest)
-					return
-				}
-				raw, _ := json.Marshal(fields)
-				req.Body = io.NopCloser(strings.NewReader(string(raw)))
-				handler.ServeHTTP(w, req)
-			}))
-			t.Cleanup(server.Close)
-			client, err := newClient(server.URL, server.Client())
-			require.NoError(t, err)
-			until := time.Now().Add(time.Second)
-			for range 2 {
-				list, err := client.ListJobs(ctx, jobdb.ListJobsRequest{
-					TenantIds: []string{"tenant"}, AvailableRoutes: []jobdb.Route{{JobType: "ready"}}, LongPollUntil: &until,
-				})
-				require.NoError(t, err)
-				require.Len(t, list.Jobs, 1)
-				require.Equal(t, key, list.Jobs[0].JobKey)
-			}
-			require.EqualValues(t, 3, attempts.Load())
-			require.EqualValues(t, 1, withDeadline.Load())
-		})
-	}
-}
-
 func TestLongPollCancellationHTTP(t *testing.T) {
 	for _, listing := range []bool{false, true} {
 		name := "poll"
@@ -191,20 +149,17 @@ func TestLongPollCancellationHTTP(t *testing.T) {
 				finished <- struct{}{}
 			}))
 			t.Cleanup(server.Close)
-			client, err := remote.New(server.URL, server.Client())
-			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			routes := []jobdb.Route{{JobType: "ready"}}
 			until := time.Now().Add(5 * time.Second)
 			out := make(chan error, 1)
 			go func() {
+				var result json.RawMessage
 				if listing {
-					_, err := client.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{"tenant"}, AvailableRoutes: routes, LongPollUntil: &until})
-					out <- err
+					out <- rawWaitRequest(ctx, server, "/v1/tenants/tenant/jobs/query", map[string]any{"availableRoutes": routes, "longPollUntil": until}, &result)
 				} else {
-					_, err := client.PollWork(ctx, jobdb.PollWorkRequest{TenantId: "tenant", WorkerID: "cancel", Routes: routes, LongPollUntil: &until})
-					out <- err
+					out <- rawWaitRequest(ctx, server, "/v1/jobs/poll", map[string]any{"tenantId": "tenant", "workerId": "cancel", "routes": routes, "longPollUntil": until}, &result)
 				}
 			}()
 			awaitHTTPWait(t, parked, out)
@@ -217,4 +172,26 @@ func TestLongPollCancellationHTTP(t *testing.T) {
 			}
 		})
 	}
+}
+
+func rawWaitRequest(ctx context.Context, server *httptest.Server, path string, payload map[string]any, result any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		raw, err := io.ReadAll(response.Body)
+		return fmt.Errorf("%s: status %d: %s (read error: %v)", path, response.StatusCode, raw, err)
+	}
+	return json.NewDecoder(response.Body).Decode(result)
 }

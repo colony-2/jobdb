@@ -4,16 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
-	"github.com/stretchr/testify/require"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
+	"github.com/stretchr/testify/require"
 )
 
 func leaseEventFixture(t *testing.T) (*Runtime, Config, jobdb.JobKey) {
@@ -117,13 +116,9 @@ func TestLeaseEventQueriesAndPlans(t *testing.T) {
 	original := r.db
 	r.db = db
 	defer func() { r.db = original }()
-	server := httptest.NewServer(celltest.Handler(remote.NewServer(r)))
-	defer server.Close()
-	client, e := remote.New(server.URL, server.Client())
-	require.NoError(t, e)
 	for _, size := range []int{1, 100, 200} {
 		for _, cardinality := range []int{1, 100} {
-			for _, rt := range []jobdb.WorkflowRuntime{r, client} {
+			for _, rt := range []jobdb.WorkflowRuntime{r} {
 				ids := []string{"job"}
 				for i := 1; i < cardinality; i++ {
 					ids = append(ids, fmt.Sprint("job-", i))

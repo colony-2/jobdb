@@ -248,6 +248,15 @@ func checkCompatibleRead(test *testing.T, ctx context.Context, client jobdb.Cons
 	case "artifact", "open":
 		reader, err := client.OpenArtifact(ctx, jobdb.ArtifactRef{JobKey: req.Key, Ordinal: 0, Name: "same.bin"})
 		readErr = err
+		if req.Denied && req.Operation == "open" && err == nil && reader != nil {
+			stream, openErr := reader.Open()
+			if stream != nil {
+				_ = stream.Close()
+				test.Fatal("denied artifact returned a stream")
+			}
+			readErr = openErr
+			break
+		}
 		if !req.Denied && err == nil {
 			if reader == nil || reader.Name() != "same.bin" || reader.Size() != int64(len(req.Expected)) {
 				test.Fatal("unexpected producer artifact descriptor")
@@ -300,7 +309,7 @@ func TestRetainedReadBaselineCompatibility(t *testing.T) {
 	binary := baselineBinary(t)
 	ctx := celltest.Context(context.Background())
 	payload := bytes.Repeat([]byte{0, 255, 10, 128}, 4096)
-	t.Run("client", func(t *testing.T) {
+	t.Run("native_and_v0.0.94_http", func(t *testing.T) {
 		cfg := sqlite.Config{Projects: celltest.UnrestrictedProjects{}, DBPath: filepath.Join(t.TempDir(), "current.db"), MaxInlineArtifactBytes: 1}
 		r, err := sqlite.NewFromConfig(ctx, cfg)
 		compatCheck(t, err)
@@ -330,8 +339,6 @@ func TestRetainedReadBaselineCompatibility(t *testing.T) {
 		gate := &compatGate{ConsumerRuntime: r, ConfigurationAdmin: r, JobSchemaRegistry: r}
 		server := httptest.NewServer(celltest.Handler(remote.NewConsumerServer(gate)))
 		defer server.Close()
-		client, err := remote.New(server.URL, server.Client())
-		compatCheck(t, err)
 		for _, wrapped := range []bool{false, true} {
 			for _, op := range []string{"job", "list", "chapter", "artifact", "open"} {
 				t.Run(fmt.Sprintf("%s/wrapped=%t", op, wrapped), func(t *testing.T) {
@@ -342,17 +349,17 @@ func TestRetainedReadBaselineCompatibility(t *testing.T) {
 						key = keys[1]
 					}
 					req := baselineRequest{URL: server.URL, Operation: op, Key: key, Expected: payload}
-					checkBothClients := func(denied bool) {
+					checkNativeAndHistoricalHTTP := func(denied bool) {
 						read := req
 						read.Denied = denied
-						checkCompatibleRead(t, ctx, client, read)
+						checkCompatibleRead(t, ctx, gate, read)
 						read.ExpectMissingGoalFields = op == "job" && !denied
 						out := runBaseline(t, binary, read)
 						if read.ExpectMissingGoalFields {
 							t.Logf("baseline job response incompatibility: %s", bytes.TrimSpace(out))
 						}
 					}
-					checkBothClients(false)
+					checkNativeAndHistoricalHTTP(false)
 					// Selected metadata remains accessible when only the producer is revoked.
 					failure := error(jobdb.ErrLeasePermissionDenied)
 					if wrapped {
@@ -360,11 +367,11 @@ func TestRetainedReadBaselineCompatibility(t *testing.T) {
 					}
 					gate.set(op, key, failure)
 					if key == keys[1] {
-						checkCompatibleRead(t, ctx, client, baselineRequest{Operation: "job", Key: keys[0]})
+						checkCompatibleRead(t, ctx, gate, baselineRequest{Operation: "job", Key: keys[0]})
 					}
-					checkBothClients(true)
+					checkNativeAndHistoricalHTTP(true)
 					resetGate()
-					checkBothClients(false)
+					checkNativeAndHistoricalHTTP(false)
 				})
 			}
 		}

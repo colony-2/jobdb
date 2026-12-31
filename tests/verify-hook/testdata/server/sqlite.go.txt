@@ -1,0 +1,44 @@
+package fixture
+
+import "testing"
+
+func TestLongPollPhaseA(t *testing.T)                                         {}
+func TestLongPollPhaseB(t *testing.T)                                         {}
+func TestLastLeaseUpdateFormat14Upgrade(t *testing.T)                         {}
+func TestGoalMigrationConvertsPreservingRetainedState(t *testing.T)           {}
+func TestJobIDCoreRuntime(t *testing.T)                                       {}
+func TestJobIDLegacyRestartReservation(t *testing.T)                          {}
+func TestAppendRecoveryAfterReopen(t *testing.T)                              {}
+func TestAppendLegacyChainAndOrdering(t *testing.T)                           {}
+func TestSubmissionCreationRetryBoundaries(t *testing.T)                      {}
+func TestSubmissionCreationGeneratedOrphan(t *testing.T)                      {}
+func TestSubmissionCreationRejectsUnboundLegacyHistory(t *testing.T)          {}
+func TestSubmissionCreationGeneratedRetirementBeforePublication(t *testing.T) {}
+func TestSubmissionCreationFormat16Upgrade(t *testing.T)                      {}
+func TestSubmissionCreationRejectsIncompatibleFormat16(t *testing.T)          {}
+func TestSubmissionCreationMalformedArtifactsLeaveNoReservation(t *testing.T) {}
+func TestAppendRetirementAfterClaim(t *testing.T)                             {}
+func TestCells(t *testing.T)                                                  {}
+func TestRetireGoalsFencedBackupAndRestore(t *testing.T)                      {}
+func TestRetireGoalsRefusesAndRollsBack(t *testing.T)                         {}
+func TestRetireGoalsStageInterruption(t *testing.T)                           {}
+func TestRetireGoalsStagesPreserveSettledExactProducer(t *testing.T)          {}
+func TestRetireGoalsCommittedRestartChainAndRetries(t *testing.T)             {}
+func TestRetireGoalsRejectsContradictoryRestartSource(t *testing.T)           {}
+func TestRetireGoalsPinnedScopedRestart(t *testing.T)                         {}
+func TestRetireGoalsPendingExactWorkerLifecycle(t *testing.T)                 {}
+func TestGoalMigrationRealLegacyRuntimePreservesReaders(t *testing.T)         {}
+func TestObsoleteSubmissionCannotRecoverConvertedReceipt(t *testing.T)        {}
+func TestResourceBackoffUpgradedStore(t *testing.T)                           {}
+func TestGuardedCompletionRejectsLeaseReplacedDuringStaging(t *testing.T)     {}
+func TestGuardedCompletionRejectsCancellationDuringStaging(t *testing.T)      {}
+func TestGuardedCompletionRejectsExpiryWhileWaitingForWriter(t *testing.T)    {}
+func TestGuardedCompletionCommitsDespiteExpiryAfterAcceptance(t *testing.T)   {}
+func TestGuardedCompletionRollsBackAfterSchedulerUpdate(t *testing.T)         {}
+func TestGuardedCompletionReusesDurableIdenticalChapter(t *testing.T)         {}
+func TestGuardedCompactCompletionExpiry(t *testing.T)                         {}
+func TestCommentsV2SQLiteAdditiveMigrationAndPersistence(t *testing.T)        {}
+func TestCommentsV2SQLiteBeforeChapterZero(t *testing.T)                      {}
+func TestCommentsV2SQLiteCommentWinsPublication(t *testing.T)                 {}
+func TestCommentsV2SQLiteInvocationRefreshFence(t *testing.T)                 {}
+func TestCommentsV2SQLiteSnapshotRaceAndWriteRollback(t *testing.T)           {}

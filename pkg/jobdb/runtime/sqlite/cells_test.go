@@ -3,7 +3,6 @@ package sqlite_test
 import (
 	"context"
 	"fmt"
-	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimetestopts"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtimetest"
@@ -19,10 +17,10 @@ import (
 )
 
 func TestCells(t *testing.T) {
-	for _, backend := range []string{"toy", "sqlite", "remote-toy", "remote-sqlite"} {
+	for _, backend := range []string{"toy", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
 			var rt jobdb.WorkflowRuntime
-			if backend == "toy" || backend == "remote-toy" {
+			if backend == "toy" {
 				rt = toy.New(toy.WithProjects(celltest.UnrestrictedProjects{}))
 			} else {
 				r, e := sqlite.NewFromConfig(context.Background(), sqlite.Config{Projects: celltest.UnrestrictedProjects{}, DBPath: t.TempDir() + "/jobdb.db"})
@@ -30,14 +28,7 @@ func TestCells(t *testing.T) {
 				t.Cleanup(func() { _ = r.Close(context.Background()) })
 				rt = r
 			}
-			if backend == "remote-toy" || backend == "remote-sqlite" {
-				server := httptest.NewServer(celltest.Handler(remote.NewServer(rt)))
-				t.Cleanup(server.Close)
-				client, e := remote.New(server.URL, server.Client())
-				require.NoError(t, e)
-				rt = client
-			}
-			if backend == "sqlite" || backend == "remote-sqlite" {
+			if backend == "sqlite" {
 				rt = runtimetestopts.SQLite{ConsumerRuntime: rt}
 			}
 			runtimetest.RunCellConformance(t, rt)

@@ -1,0 +1,27 @@
+package fixture
+
+import "testing"
+
+func TestCoreOwningCellConfigurationLeaseChecks(t *testing.T) {
+	for _, mode := range []string{"request", "handle"} {
+		for _, leaf := range []string{"no_lease_projection", "missing_job", "wrong_job", "wrong_lease", "wrong_worker", "cancelled", "archived", "replaced", "expired"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}
+
+func TestCoreOwningCellConfigurationDeadline(t *testing.T) {
+	for _, mode := range []string{"request", "handle"} {
+		for _, leaf := range []string{"configuration_timeout", "caller_deadline", "issued_expiry", "scheduler_expiry", "caller_cancel"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}
+
+func TestCoreOwningCellConfigurationInFlightLeaseLoss(t *testing.T) {
+	for _, mode := range []string{"request", "handle"} {
+		for _, leaf := range []string{"tenant/cancel", "cell/replace"} {
+			t.Run(mode+"/"+leaf, func(t *testing.T) {})
+		}
+	}
+}

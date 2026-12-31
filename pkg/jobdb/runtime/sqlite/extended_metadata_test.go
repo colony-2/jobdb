@@ -9,7 +9,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadataaudittest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,30 +68,4 @@ func TestJobExtendedMetadataSQLiteAuditAtomicity(t *testing.T) {
 	}
 	require.False(t, rows.Next())
 	require.NoError(t, rows.Err())
-}
-
-func TestJobExtendedMetadataSQLiteHTTPAudit(t *testing.T) {
-	for _, surface := range []struct{ name, family string }{{"tenant-http", "tenants"}, {"project-http", "projects"}} {
-		t.Run(surface.name, func(t *testing.T) {
-			ctx := celltest.Context(context.Background())
-			runtime, err := NewFromConfig(ctx, Config{DBPath: filepath.Join(t.TempDir(), "jobs.db"), Projects: celltest.UnrestrictedProjects{}})
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, runtime.Close(ctx)) })
-			jobmetadataaudittest.RunHTTP(t, surface.family, runtime, func(jobdb.JobKey) []jobmetadataaudittest.Event {
-				rows, err := runtime.db.Query(`SELECT tenant_id,job_id,key,version,value FROM ` + jobMetadataEventsTable)
-				require.NoError(t, err)
-				defer rows.Close()
-				var events []jobmetadataaudittest.Event
-				for rows.Next() {
-					var event jobmetadataaudittest.Event
-					var value []byte
-					require.NoError(t, rows.Scan(&event.JobKey.TenantId, &event.JobKey.JobId, &event.Key, &event.Entry.Version, &value))
-					event.Entry.Present, event.Entry.Value = value != nil, value
-					events = append(events, event)
-				}
-				require.NoError(t, rows.Err())
-				return events
-			})
-		})
-	}
 }

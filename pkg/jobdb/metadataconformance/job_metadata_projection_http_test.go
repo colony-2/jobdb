@@ -11,7 +11,6 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -173,56 +172,5 @@ func TestJobExtendedMetadataHTTPUnsupportedBackend(t *testing.T) {
 				require.Nil(t, projection.firstVersion("label"), shape)
 			}
 		})
-	}
-}
-
-func TestJobExtendedMetadataHTTPLegacyPeer(t *testing.T) {
-	job := jobdb.JobKey{TenantId: "c2", JobId: "old-job"}
-	const fields = `"goalId":"legacy-goal","otherGoalIds":[],"clientPayloadRevision":"0","executionState":{},"status":"READY","cell":"test","cellId":"old-cell","cellRepo":"example.test/test"`
-	for _, family := range []string{"tenants", "projects"} {
-		for _, fixture := range []struct{ name, fields string }{
-			{"omitted", ""},
-			{"unattested-empty-map", `,"extendedMetadata":{}`},
-			{"attestation-without-map", `,"extendedMetadataComplete":true`},
-			{"attestation-with-null-map", `,"extendedMetadataComplete":true,"extendedMetadata":null`},
-		} {
-			t.Run(family+"/"+fixture.name, func(t *testing.T) {
-				jobs := "/v1/" + family + "/" + job.TenantId + "/jobs"
-				scopeKey := "tenantId"
-				if family == "projects" {
-					scopeKey = "projectId"
-				}
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					switch {
-					case r.Method == http.MethodGet && r.URL.Path == jobs+"/"+job.JobId:
-						_, _ = io.WriteString(w, `{`+fields+fixture.fields+`}`)
-					case r.Method == http.MethodPost && r.URL.Path == jobs+"/query":
-						_, _ = io.WriteString(w, `{"jobs":[{`+fields+fixture.fields+`,"jobKey":{"`+scopeKey+`":"c2","jobId":"old-job"}}]}`)
-					default:
-						http.NotFound(w, r)
-					}
-				}))
-				t.Cleanup(server.Close)
-				newClient := remote.New
-				if family == "projects" {
-					newClient = remote.NewProjectRuntime
-				}
-				client, err := newClient(server.URL, server.Client())
-				require.NoError(t, err)
-				info, err := client.GetJob(t.Context(), job)
-				require.NoError(t, err)
-				require.False(t, info.ExtendedMetadataComplete)
-				require.Nil(t, firstMetadataVersion(info.ExtendedMetadata, info.ExtendedMetadataComplete, "label"))
-
-				page, err := client.ListJobs(t.Context(), jobdb.ListJobsRequest{TenantIds: []string{job.TenantId}})
-				require.NoError(t, err)
-				require.Len(t, page.Jobs, 1)
-				item := page.Jobs[0]
-				require.Equal(t, job, item.JobKey)
-				require.False(t, item.ExtendedMetadataComplete)
-				require.Nil(t, firstMetadataVersion(item.ExtendedMetadata, item.ExtendedMetadataComplete, "label"))
-			})
-		}
 	}
 }

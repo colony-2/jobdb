@@ -35,12 +35,3 @@ func TestClearCrashConcernHTTPValidation(t *testing.T) {
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }
-
-func TestDelegationCannotClearCrashConcern(t *testing.T) {
-	f := newDelegationFixture(t, "toy", nil)
-	l := f.create(t, jobdb.CreateDelegationRequest{Permissions: delegationPolicy()})
-	path := "/v1/tenants/tenant/jobs/" + l.Job().JobKey.JobId + "/clear-crash-concern"
-	status, body := delegationHTTP(t, f, http.MethodPost, path, l.LeaseToken(), map[string]string{"reason": "clear"})
-	require.Equal(t, http.StatusForbidden, status)
-	require.ErrorIs(t, responseError("clear", status, body, nil), jobdb.ErrLeasePermissionDenied)
-}

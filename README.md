@@ -1,6 +1,6 @@
-# jobdb
+# JobDB Server
 
-`jobdb` is a runtime server for durable jobs. The installed `jobdb` command
+`jobdb` is a runtime server for durable jobs. The `jobdb-server` command
 serves the JobDB runtime REST API over HTTP using one of the available storage
 backends.
 
@@ -15,7 +15,7 @@ name `c2`; names never address resources. The tenant HTTP family remains availab
 through manual deployment. See [catalog, admission and upgrade details](docs/DESIGN-Project-Catalog.md).
 
 Resource writes require an explicitly installed catalog. For a fresh SQLite
-database, first run `jobdb project installation initialize --database jobdb.db
+database, first run `jobdb-server project installation initialize --database jobdb.db
 --participants-sha256 SHA256` with the SHA-256 of the independently verified
 participant inventory. Formats 11–14 require the separate explicit offline migration first.
 For existing format-15 storage, fence writers, inspect
@@ -56,17 +56,16 @@ contract, authorization hooks, and integration guides.
 
 ## Installation
 
-Install the CLI with npm:
+Build the Server from this checkout with `go build ./cmd/jobdb-server`.
+After the split is published, install `github.com/colony-2/jobdb/cmd/jobdb-server`
+at an explicit released version. The Server npm package and Homebrew cask are
+`@colony2/jobdb-server` and `jobdb-server`, respectively.
 
-```bash
-npm install -g @colony2/jobdb
-```
-
-Verify the command is available:
-
-```bash
-jobdb --help
-```
+The separate Client publishes the combined `jobdb` CLI. Use it for HTTP
+administration (including `jobdb project create`). Its Go install path is
+`github.com/colony-2/jobdb-client/cmd/jobdb`, replacing the old Server
+`github.com/colony-2/jobdb/cmd/jobdb` path for new releases. Do not switch
+installations until the matching release channels are available.
 
 ## Container Image
 
@@ -79,7 +78,7 @@ The Postgres container is released from the
 Run the default SQLite-backed server:
 
 ```bash
-jobdb --listen 127.0.0.1:9047 --db jobdb.db
+jobdb-server --listen 127.0.0.1:9047 --db jobdb.db
 ```
 
 This starts the runtime API at `http://127.0.0.1:9047`. SQLite is the default
@@ -89,7 +88,7 @@ blob bucket URL that defaults to a local `blobfs://` directory at `<db>.blobs`.
 The explicit SQLite subcommand is equivalent:
 
 ```bash
-jobdb sqlite --listen 127.0.0.1:9047 --db jobdb.db
+jobdb-server sqlite --listen 127.0.0.1:9047 --db jobdb.db
 ```
 
 Stop the server with `Ctrl-C` or `SIGTERM`; the command shuts the HTTP server
@@ -102,7 +101,7 @@ down before closing backend resources.
 SQLite is the default embedded durable backend.
 
 ```bash
-jobdb sqlite \
+jobdb-server sqlite \
   --listen 127.0.0.1:9047 \
   --db ./jobdb.db \
   --blob-store-uri 'file:///var/lib/jobdb/blobs'
@@ -129,7 +128,7 @@ The toy backend is in-memory. It is useful for local experiments and tests, not
 for durable execution.
 
 ```bash
-jobdb toy --listen 127.0.0.1:9047
+jobdb-server toy --listen 127.0.0.1:9047
 ```
 
 ### Postgres
@@ -213,18 +212,18 @@ Postgres maintainers should follow the [pgjobdb update guide](docs/GUIDE-PGJOBDB
 
 Workflow workers are intentionally documented separately from the server. If you
 are writing job workers, task workers, or a process that runs worker loops, use
-the `pkg/workflow` package.
+`github.com/colony-2/jobdb-client/pkg/workflow`.
 
-See [pkg/workflow/README.md](pkg/workflow/README.md). To hand a claimed lease to
+See [the Client repository](https://github.com/colony-2/jobdb-client). To hand a claimed lease to
 another worker process without acquiring it again, see
 [supplied-lease execution](docs/SUPPLIED-LEASE-EXECUTION.md).
 
 ## Development
 
-The CLI source lives in `cmd/jobdb`. To run it directly from a checkout:
+The CLI source lives in `cmd/jobdb-server`. To run it directly from a checkout:
 
 ```bash
-go run ./cmd/jobdb --listen 127.0.0.1:9047 --db jobdb.db
+go run ./cmd/jobdb-server --listen 127.0.0.1:9047 --db jobdb.db
 ```
 
 Run the full test suite:
@@ -236,7 +235,7 @@ go test ./...
 Useful references:
 
 - [pkg/jobdb/README.md](pkg/jobdb/README.md): runtime API, data types, and backend packages.
-- [pkg/workflow/README.md](pkg/workflow/README.md): workflow SDK, workers, and engines.
+- [the Client repository](https://github.com/colony-2/jobdb-client): workflow SDK, workers, and engines.
 - [docs/MIGRATION-SWF-GO-TO-JOBDB.md](docs/MIGRATION-SWF-GO-TO-JOBDB.md): concise import migration from `swf-go`.
 - [docs/API-SURFACE.md](docs/API-SURFACE.md): supported public packages.
 - [docs/GUIDE-EXTENDED-METADATA.md](docs/GUIDE-EXTENDED-METADATA.md): independently edit versioned job metadata.
