@@ -9,8 +9,8 @@ import (
 	"reflect"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/core"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/story"
 )
 
 func (r *Runtime) reconcileExistingSubmitJob(ctx context.Context, req jobdb.SubmitJobRequest, jobKey jobdb.JobKey, inputHash string, prereqs []jobdb.JobPrerequisite, waitFor []string, jobPolicy jobdb.RunPolicy, schemaHash string, parentJobID string) (jobdb.JobHandle, bool, error) {

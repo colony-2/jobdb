@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
 )
 
 // retainedGoalStore is the format-13 transition store. The embedded legacy

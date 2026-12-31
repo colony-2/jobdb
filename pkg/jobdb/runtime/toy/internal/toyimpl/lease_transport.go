@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadata"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 )
 

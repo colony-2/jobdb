@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/secretsutil"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/secretsutil"
+	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore"
 	providers "github.com/colony-2/jobdb/pkg/jobdb/secrets/providers"
-	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
 )
 
 // CellSecretBinding pairs an ordered collection with its first SQLite store.

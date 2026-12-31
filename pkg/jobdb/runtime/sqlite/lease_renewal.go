@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadata"
 )
 
 func (l *executionLease) Renew(ctx context.Context) (jobdb.RenewableExecutionLease, error) {

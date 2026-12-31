@@ -120,4 +120,4 @@ an append is not a transaction coupling scheduler revocation to a separate chapt
 store. This feature introduces no such transaction or exactly-once guarantee.
 
 For PostgreSQL adapter requirements, see
-[the pgjobdb owner request](GUIDE-PGJOBDB-SUPPLIED-LEASE.md).
+the owning provider’s documentation.

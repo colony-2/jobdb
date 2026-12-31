@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/waitstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 )

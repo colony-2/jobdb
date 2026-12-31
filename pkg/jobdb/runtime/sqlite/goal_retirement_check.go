@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/waitstate"
 )
 
 func inspectRetirementInput(ctx context.Context, tx *sql.Tx, report *GoalMigrationReport) error {

@@ -11,12 +11,12 @@ import (
 	"strings"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/secretsutil"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/secretsutil"
 	sqliteruntime "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite"
+	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/toy"
 	secretplugin "github.com/colony-2/jobdb/pkg/jobdb/secrets/plugin"
 	secretproviders "github.com/colony-2/jobdb/pkg/jobdb/secrets/providers"
-	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
 )
 
 type providerFile struct {

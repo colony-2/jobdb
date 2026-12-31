@@ -7,14 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/configstore"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
-	rowsqlite "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/sqlite"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
+	rowsqlite "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/sqlite"
 )
 
 // ProjectInventory is a content inventory of this runtime database, together
@@ -312,6 +312,6 @@ func InitializeProjectStorage(ctx context.Context, db *sql.DB) error {
 	if _, err := rowsqlite.New(db); err != nil {
 		return err
 	}
-	_, err := configuration.NewSQLStore(ctx, db, configuration.SQLite)
+	_, err := configstore.New(ctx, db)
 	return err
 }

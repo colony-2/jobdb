@@ -118,7 +118,7 @@ Configure `SecretLimits` in either runtime config, or use
 configured on their server, through the same lease and workflow context API.
 
 The SQLite development provider is public at
-`github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite` (package `sqlitesecrets`):
+`github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore` (package `sqlitesecrets`):
 
 ```go
 provider, err := sqlitesecrets.Open(ctx, "secrets.db", jobdb.SecretLimits{})

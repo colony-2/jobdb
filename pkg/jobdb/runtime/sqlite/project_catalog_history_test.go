@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"encoding/json"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/catalogstore"
 	"io"
 	"path/filepath"
 	"testing"
@@ -32,7 +33,7 @@ func TestProjectCatalogLeavesExistingHistoryBytes(t *testing.T) {
 		return [][]byte{body, payload, metadata, artifact}
 	}
 	before := snapshot()
-	catalogStore, err := projectcatalog.NewSQLStore(runtime.db, projectcatalog.SQLite)
+	catalogStore, err := catalogstore.New(runtime.db)
 	require.NoError(t, err)
 	require.NoError(t, catalogStore.CreateSchema(ctx))
 	catalog := &projectcatalog.Service{Store: catalogStore}

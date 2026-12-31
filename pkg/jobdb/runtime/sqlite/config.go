@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/catalogstore"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/configstore"
 	"log/slog"
 	"net/url"
 	"os"
@@ -14,13 +16,13 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/blobstore"
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/blobstore"
-	sqliterowstore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/sqlite"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/projectcatalog"
-	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/workwait"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore"
+	sqliterowstore "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/sqlite"
+	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore"
 	"github.com/segmentio/ksuid"
 	_ "modernc.org/sqlite"
 )
@@ -77,7 +79,7 @@ type Runtime struct {
 
 	maxChapterApplicationPayloadBytes int64
 	*configuration.Service
-	configurationStore *configuration.SQLStore
+	configurationStore *configstore.SQLStore
 	secretProvider     jobdb.SecretProvider
 	devSecrets         *sqlitesecrets.Store
 	cellSecretStore    *sqlitesecrets.Store
@@ -123,13 +125,13 @@ func New(db *sql.DB, opts ...Option) (*Runtime, error) {
 		return nil, err
 	}
 	if cfg.projects == nil {
-		catalogStore, e := projectcatalog.NewSQLStore(db, projectcatalog.SQLite)
+		catalogStore, e := catalogstore.New(db)
 		if e != nil {
 			return nil, e
 		}
 		cfg.projects = &projectcatalog.Service{Store: catalogStore}
 	}
-	storeConfig, err := configuration.NewSQLStore(context.Background(), db, configuration.SQLite, cfg.projects)
+	storeConfig, err := configstore.New(context.Background(), db, cfg.projects)
 	if err != nil {
 		_ = chapterStore.Close(context.Background())
 		return nil, err
@@ -226,13 +228,13 @@ func NewFromConfig(ctx context.Context, cfg Config) (*Runtime, error) {
 		}
 	}
 	if cfg.Projects == nil {
-		catalogStore, e := projectcatalog.NewSQLStore(db, projectcatalog.SQLite)
+		catalogStore, e := catalogstore.New(db)
 		if e != nil {
 			return nil, e
 		}
 		cfg.Projects = &projectcatalog.Service{Store: catalogStore}
 	}
-	storeConfig, err := configuration.NewSQLStore(ctx, db, configuration.SQLite, cfg.Projects)
+	storeConfig, err := configstore.New(ctx, db, cfg.Projects)
 	if err != nil {
 		_ = chapterStore.Close(ctx)
 		if store != nil {

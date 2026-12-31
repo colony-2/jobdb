@@ -1,7 +1,7 @@
 # Tenant cells
 
 This is the JobDB implementation contract. Integrations are described separately
-in [C2J](GUIDE-C2J-CELLS.md), [pgjobdb](GUIDE-PGJOBDB-CELLS.md), and
+in [C2J](GUIDE-C2J-CELLS.md), and
 [recipes](GUIDE-RECIPES-CELLS.md). The authoritative HTTP schema is
 [OpenAPI](../openapi/jobdb-runtime.yaml); the historical cell-focused proposal is
 [jobdb-cells.proposed.yaml](../openapi/jobdb-cells.proposed.yaml).

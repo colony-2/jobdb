@@ -67,12 +67,6 @@ administration (including `jobdb project create`). Its Go install path is
 `github.com/colony-2/jobdb/cmd/jobdb` path for new releases. Do not switch
 installations until the matching release channels are available.
 
-## Container Image
-
-The Postgres container is released from the
-[`pgjobdb` repository](https://github.com/colony-2/pgjobdb) as
-`ghcr.io/colony-2/pgjobdb:<release-tag>`.
-
 ## Quick Start
 
 Run the default SQLite-backed server:
@@ -131,22 +125,15 @@ for durable execution.
 jobdb-server toy --listen 127.0.0.1:9047
 ```
 
-### Postgres
+### Artifact storage
 
-The base `jobdb` CLI provides SQLite and toy backends. The Postgres runtime,
-`direct` and `serve` commands, and container image are provided by
-[`pgjobdb`](https://github.com/colony-2/pgjobdb). It composes JobDB's public
-runtime core with the typed Postgres scheduler.
-
-Library embedders of `runtime/sqlite` only gets `blobfs://`
+Library embedders of `runtime/sqlite` only get `blobfs://`
 support by default. Import
 `github.com/colony-2/jobdb/pkg/jobdb/blobstore/gocdk` from executable/server
 code to enable Go CDK provider URI registration.
 
-Library users can import `github.com/colony-2/pgjobdb/pkg/pgjobdb/runtime`
-for Postgres or import another runtime implementation. The public
-`github.com/colony-2/jobdb/pkg/jobdb` and `runtime/core` packages do not
-import pgjobdb.
+External storage implementations can compose JobDB through the public
+[provider contract](docs/MIGRATION-CHAPTER-APPEND.md#backend-implementers).
 
 References:
 
@@ -203,10 +190,9 @@ by its tasks. Whole-job retries and resumptions start fresh. Secrets use the sam
 scope, caching each requested name. See the
 [cache lifecycle and migration guide](docs/MIGRATION-Workflow-Read-Caching.md) and the
 [configuration contract](docs/SPEC-Tenant-Configuration-Store.md), including
-replay rules and the companion Postgres runtime upgrade.
+replay rules.
 
 For implementation examples, see the [Go configuration guide](docs/GUIDE-GO-CONFIGURATION.md).
-Postgres maintainers should follow the [pgjobdb update guide](docs/GUIDE-PGJOBDB-CONFIGURATION-UPDATE.md).
 
 ## Go Workflow Workers
 

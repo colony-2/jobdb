@@ -6,5 +6,13 @@ trap 'rm -rf "$scratch"' EXIT
 cp "$root"/scripts/testdata/chapter-provider/* "$scratch/"
 cd "$scratch"
 export GOWORK=off
-go mod edit -replace "github.com/colony-2/jobdb=$root"
-go test -mod=mod -count=1 -v .
+if [[ $# -eq 0 ]]; then
+  go mod edit -replace "github.com/colony-2/jobdb=$root"
+  go test -mod=mod -count=1 -v .
+else
+  go mod edit -require "github.com/colony-2/jobdb@$1"
+  go mod download -json github.com/colony-2/jobdb
+  go mod tidy
+  go mod verify
+  go test -mod=readonly -count=1 -v .
+fi

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/secretsbroker"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/secretsbroker"
 )
 
 func (r *Runtime) SecretResolutionLimits() jobdb.SecretLimits { return r.secretLimits.WithDefaults() }

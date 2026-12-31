@@ -6,10 +6,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/segmentio/ksuid"

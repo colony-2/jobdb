@@ -7,10 +7,10 @@ import (
 	"io"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore"
-	chapterrows "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/sqlite"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore"
+	chapterrows "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/sqlite"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/storage"
 )
 
 func resolveRetirementRestartFork(ctx context.Context, tx *sql.Tx, request jobdb.SubmitRestartJob) (fork int64, witnessed bool, err error) {

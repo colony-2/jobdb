@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/waitstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/waitstate"
 )
 
 type preparedGoalJob struct {

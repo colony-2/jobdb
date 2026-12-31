@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	internalblobstore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/blobstore"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storagetest"
+	internalblobstore "github.com/colony-2/jobdb/pkg/jobdb/blobstore"
+	"github.com/colony-2/jobdb/pkg/jobdb/blobstore/internal/storagetest"
 	"gocloud.dev/blob"
 )
 

@@ -12,9 +12,6 @@ resources:
       - name: uname
         command: uname -a
     mounts:
-      - source: /src/pgjobdb
-        target: /pgjobdb
-        mode: rw
       - source: /src/recipes/
         target: /recipes
         mode: rw

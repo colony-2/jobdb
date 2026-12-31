@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/exactinput"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
 )
 
 var (

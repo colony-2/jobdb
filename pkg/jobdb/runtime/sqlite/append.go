@@ -6,14 +6,14 @@ import (
 	"errors"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	chaptercore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/core"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	chaptercore "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/storage"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/story"
 	"github.com/segmentio/ksuid"
 )
 

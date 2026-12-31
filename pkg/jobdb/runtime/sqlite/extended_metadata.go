@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadataedit"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadataedit"
+	leaseauth "github.com/colony-2/jobdb/pkg/jobdb/provider/leasecontext"
 )
 
 const jobMetadataTable = "jobdb_extended_job_metadata"

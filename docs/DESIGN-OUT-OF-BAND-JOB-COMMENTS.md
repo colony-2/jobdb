@@ -1,6 +1,6 @@
 # Out-of-band job comments
 
-[Provider design](DESIGN-OUT-OF-BAND-JOB-COMMENTS-PROVIDERS.md) · [REST contract](DESIGN-OUT-OF-BAND-JOB-COMMENTS-REST.md) · [Validation](#validation)
+[Current provider handoff](MIGRATION-PROVIDER-STORAGE.md) · [REST contract](DESIGN-OUT-OF-BAND-JOB-COMMENTS-REST.md) · [Validation](#validation)
 
 ## Problem
 
@@ -138,8 +138,9 @@ fresh job/task context. When asked for both, derive the numbered summary
 and mixed timeline from one pinned history view, not two moving tails.
 Treat display bytes as untrusted data. A mixed read not supported or
 denied is not an empty view; forming context never implicitly delivers
-to an already-running task. See the source-backed
-consumer inventory in [Providers](DESIGN-OUT-OF-BAND-JOB-COMMENTS-PROVIDERS.md).
+to an already-running task. The original source-backed consumer inventory is in
+`docs/DESIGN-OUT-OF-BAND-JOB-COMMENTS-PROVIDERS.md` at JobDB revision
+`73dd9f0e3f0a7c58711be487becb775cbc82ffbc`.
 
 ## Affected interfaces
 
@@ -189,8 +190,9 @@ and provider owners before enabling it.
   view; a fresh view sees them. Check inclusive end, a replay prefix,
   exhausted/expired/wrong-job/range/authority cursors and denied versus
   empty. Bind cursor across tenant/project aliases only within the same
-  canonical identity and policy. P0, integration; chapter store tests
-  in [Providers](DESIGN-OUT-OF-BAND-JOB-COMMENTS-PROVIDERS.md) and `pkg/workflow/replay_frontier_test.go`.
+  canonical identity and policy. P0, integration. See the historical provider
+  design at the revision above for the original chapter store tests, and
+  `pkg/workflow/replay_frontier_test.go` for replay coverage.
 - Numbered consumers — Feed mixed and legacy views from one history.
   Check `len`-based ordinal, catch prefix validation, `GetJobRun` ordinal
   map, lookup/clone/artifacts, and identical execution callbacks, inputs
@@ -231,9 +233,10 @@ and provider owners before enabling it.
   PostgreSQL exercise actual story and job lock order, both winner
   orders, lock conflict, same/different jobs and retirement with serving
   roles. Measure normal save latency and errors with races and load.
-  P0, SQLite and pgjobdb integration; [Providers](DESIGN-OUT-OF-BAND-JOB-COMMENTS-PROVIDERS.md) has
-  fixtures. Normal native contention is allowed; compare numbered
-  success and rejection against the existing next-ordinal, authority
+  P0, SQLite and pgjobdb integration. The historical provider design at the
+  revision above lists the original native fixtures. Normal native contention is
+  allowed; compare numbered success and rejection against the existing
+  next-ordinal, authority
   and transaction rules in both writer orders.
 
 ### Future rollout gate

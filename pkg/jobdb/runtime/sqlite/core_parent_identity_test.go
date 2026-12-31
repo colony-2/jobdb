@@ -10,10 +10,10 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	chaptercore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/core"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	chaptercore "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/core"
 	"github.com/stretchr/testify/require"
 )
 

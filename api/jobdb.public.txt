@@ -1671,27 +1671,6 @@ package github.com/colony-2/jobdb/pkg/jobdb/jobid
 func New func() string
 const Prefix untyped string = "C2"
 
-package github.com/colony-2/jobdb/pkg/jobdb/chapterstore/postgres
-type Config struct
-  field Projects github.com/colony-2/jobdb/pkg/jobdb.ProjectAdmission
-  field BlobStoreURI string
-  field MaxInlineArtifactBytes int64
-  field Logger *log/slog.Logger
-func NewSQLDB func(ctx context.Context, db *database/sql.DB, cfg Config) (*Store, error)
-func OpenDSN func(ctx context.Context, dsn string, cfg Config) (*Store, error)
-type Store struct
-method Store.Append func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey, chapter github.com/colony-2/jobdb/pkg/jobdb/runtime/core.EncodedChapter) error
-method Store.ChapterViewInTx func(ctx context.Context, tx *database/sql.Tx, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, terminal bool, write bool) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterView, error)
-method Store.ClonePrefix func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ClonePrefixRequest) error
-method Store.Close func(ctx context.Context) error
-method Store.Count func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey) (int64, error)
-method Store.Create func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey, initial github.com/colony-2/jobdb/pkg/jobdb/runtime/core.EncodedChapter) error
-method Store.ExecutionProvenanceCeiling func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey) (*int64, error)
-method Store.Get func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey, ordinal int64) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.EncodedChapter, error)
-method Store.List func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterLogKey, rng github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ChapterRange) ([]github.com/colony-2/jobdb/pkg/jobdb/runtime/core.EncodedChapter, error)
-method Store.OpenArtifact func(ctx context.Context, lookup github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ArtifactLookup) (github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, error)
-method Store.ReadProvenanceChapterPage func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ProvenanceChapterPageRequest) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ProvenanceChapterPage, error)
-
 package github.com/colony-2/jobdb/pkg/jobdb/runtimetest
 const AddOneTaskName untyped string = "add"
 type Capabilities struct
@@ -1921,8 +1900,8 @@ type EncodedChapter struct
   field ArtifactUploads []github.com/colony-2/jobdb/pkg/jobdb.ArtifactUpload
   field Artifacts []github.com/colony-2/jobdb/pkg/jobdb.StoredArtifact
 func ExecutionCompletion func(ctx context.Context, r executionHistoryReader, req github.com/colony-2/jobdb/pkg/jobdb.CompleteTaskIfWaitingRequest, inputOrdinal int64) (*github.com/colony-2/jobdb/pkg/jobdb.ExecutionRecord, error)
-type HandoffIntent = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffIntent
-type HandoffReceipt = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.HandoffReceipt
+type HandoffIntent = github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate.HandoffIntent
+type HandoffReceipt = github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate.HandoffReceipt
 type InterludeFile struct
   field Descriptor github.com/colony-2/jobdb/pkg/jobdb.StoredArtifact
   field Data []byte
@@ -1958,7 +1937,7 @@ type JobLeaseRequest struct
   field Selector WorkSelector
   field LeaseDuration time.Duration
   field Now time.Time
-type JobPreparation = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.Preparation
+type JobPreparation = github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate.Preparation
 type JobPreparationStore interface
   method DiscardJobPreparation func(context.Context, github.com/colony-2/jobdb/pkg/jobdb.JobKey) error
   method PrepareJob func(context.Context, JobPreparation) (PreparedJob, error)
@@ -2018,7 +1997,7 @@ const MaxInterludeArtifactBytes untyped int = 33554432
 const MaxInterludeArtifacts untyped int = 32
 func NewRuntime func(cfg Config) (*Runtime, error)
 func NewSchemaRegistry func(cfg SchemaRegistryConfig) (*SchemaRegistry, error)
-type PreparedJob = github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.Prepared
+type PreparedJob = github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate.Prepared
 func PrimeSchema func(ctx context.Context, registry github.com/colony-2/jobdb/pkg/jobdb.JobSchemaRegistry, key github.com/colony-2/jobdb/pkg/jobdb.JobSchemaKey) error
 type ProvenanceChapterEntry struct
   field Ordinal int64
@@ -2213,7 +2192,7 @@ func ValidateSubmissionApplicationPayload func(ctx context.Context, job github.c
 type WaitingTaskSnapshot struct
   field JobType string
   field Task TaskWork
-type WorkHint = github.com/colony-2/jobdb/pkg/jobdb/internal/workwait.Hint
+type WorkHint = github.com/colony-2/jobdb/pkg/jobdb/provider/workwait.Hint
 type WorkHintSource interface
   method NextEligibleAt func(ctx context.Context, tenantID string, routes []github.com/colony-2/jobdb/pkg/jobdb.Route, now time.Time) (at time.Time, ok bool, err error)
   method SubscribeWorkHints func(ctx context.Context) (<-chan WorkHint, error)
@@ -2232,14 +2211,6 @@ type WorkRequest struct
 type WorkSelector struct
   field JobTypes []string
   field Tasks []github.com/colony-2/jobdb/pkg/jobdb.JobTaskFilter
-
-package github.com/colony-2/jobdb/pkg/jobdb/schemastore/postgres
-func NewSQLDB func(ctx context.Context, db *database/sql.DB, projects ...github.com/colony-2/jobdb/pkg/jobdb.ProjectAdmission) (*Store, error)
-type Store struct
-method Store.ArchiveJobSchema func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobSchemaKey, archivedAt time.Time) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.StoredJobSchema, error)
-method Store.GetJobSchema func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobSchemaKey) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.StoredJobSchema, error)
-method Store.ListJobSchemas func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ListJobSchemasRequest) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.ListJobSchemasResponse, error)
-method Store.StoreJobSchema func(ctx context.Context, schema github.com/colony-2/jobdb/pkg/jobdb/runtime/core.StoredJobSchema) (github.com/colony-2/jobdb/pkg/jobdb/runtime/core.StoredJobSchema, error)
 
 package github.com/colony-2/jobdb/pkg/jobdb/cli
 func NewServerRootCmd func(name string) *github.com/spf13/cobra.Command
@@ -2394,7 +2365,7 @@ method Runtime.ListLeaseEvents func(ctx context.Context, req github.com/colony-2
 method Runtime.LookupCellWithLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, name string) (out github.com/colony-2/jobdb/pkg/jobdb.ResolvedCell, err error)
 method Runtime.OpenArtifact func(ctx context.Context, ref github.com/colony-2/jobdb/pkg/jobdb.ArtifactRef) (github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader, error)
 method Runtime.PollWork func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.PollWorkRequest) ([]github.com/colony-2/jobdb/pkg/jobdb.ExecutionLease, error)
-method Runtime.PrepareJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.Preparation) (out github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate.Prepared, err error)
+method Runtime.PrepareJob func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate.Preparation) (out github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate.Prepared, err error)
 method Runtime.PutChapter func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.PutChapterRequest) error
 method Runtime.ReadExecutionProvenance func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.ReadExecutionProvenanceRequest) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionProvenance, error)
 method Runtime.RegisterJobSchema func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.RegisterJobSchemaRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobSchemaInfo, error)
@@ -2468,7 +2439,7 @@ method Update.UnmarshalJSON func(raw []byte) error
 func ValidateJSONWithLimits func(raw []byte, maxBytes int, maxDepth int) error
 func ValidateUpdate func(u *Update, initial bool) error
 
-package github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite
+package github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore
 func Open func(ctx context.Context, path string, limits github.com/colony-2/jobdb/pkg/jobdb.SecretLimits) (*Store, error)
 type Store struct
 method Store.Close func() error
@@ -2528,7 +2499,6 @@ func WrapJobCursor func(position string, binding string) string
 
 package github.com/colony-2/jobdb/pkg/jobdb/projectcatalog
 func DecodeCreate func(r io.Reader) (github.com/colony-2/jobdb/pkg/jobdb.CreateProjectRequest, error)
-type Dialect string
 func ETag func(revision string) string
 type Installation struct
   field Manifest string `json:"manifest"`
@@ -2537,13 +2507,6 @@ func InstallationDigest func(manifest []byte) string
 type MemoryStore struct
 method MemoryStore.Read func(ctx context.Context) (*State, error)
 method MemoryStore.Update func(ctx context.Context, f func(**State) error) error
-func NewSQLStore func(db *database/sql.DB, dialect Dialect) (*SQLStore, error)
-const Postgres Dialect = "postgres"
-type SQLStore struct
-method SQLStore.CreateSchema func(ctx context.Context) error
-method SQLStore.Read func(ctx context.Context) (*State, error)
-method SQLStore.Update func(ctx context.Context, f func(**State) error) error
-const SQLite Dialect = "sqlite"
 type Seed struct
   field ID string `json:"id"`
   field Name string `json:"name"`
@@ -2577,16 +2540,9 @@ type MemoryStore struct
   field Projects github.com/colony-2/jobdb/pkg/jobdb.ProjectAdmission
 method MemoryStore.Read func(ctx context.Context, tenant string) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
 method MemoryStore.Update func(ctx context.Context, tenant string, change func(github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
-func NewSQLStore func(ctx context.Context, db *database/sql.DB, dialect SQLDialect, projects ...github.com/colony-2/jobdb/pkg/jobdb.ProjectAdmission) (*SQLStore, error)
 func ParseETag func(raw string) (string, error)
-const Postgres SQLDialect = "postgres"
 func ReadJSON func(r io.Reader, limit int, target any) error
 func ResponseError func(status int, body io.Reader) error
-type SQLDialect string
-type SQLStore struct
-method SQLStore.Read func(ctx context.Context, tenant string) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
-method SQLStore.Update func(ctx context.Context, tenant string, change func(github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)) (github.com/colony-2/jobdb/pkg/jobdb.ConfigurationSnapshot, error)
-const SQLite SQLDialect = "sqlite"
 func SafeError func(err error) error
 type Service struct
   field Projects github.com/colony-2/jobdb/pkg/jobdb.ProjectAdmission

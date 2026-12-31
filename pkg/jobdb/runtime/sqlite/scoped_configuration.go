@@ -10,8 +10,8 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/configurationbroker"
-	"github.com/colony-2/jobdb/pkg/jobdb/runtime/internal/configstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/configstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/configurationbroker"
 )
 
 const cellConfigurationTable = "jobdb_cell_configuration"

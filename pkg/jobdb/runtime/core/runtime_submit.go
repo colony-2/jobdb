@@ -12,12 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/exactinput"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/runtimecodec"
 	"github.com/segmentio/ksuid"
 )
 

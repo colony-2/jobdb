@@ -12,6 +12,6 @@ The primary job worker must always be available to classify timeout wakeups. A d
 
 SQLite job listings report the committed pending route; alternate eligibility changes the route only on successful acquisition. Toy runtime follows the same rule. Scheduler adapters must preserve that distinction so listing an overdue input cannot prevent its external completion. Dependency waits and future availability still govern lease eligibility; this feature does not bypass those waits.
 
-Production adapter requirements are in [the pgjobdb guide](docs/GUIDE-PGJOBDB-TASK-ALTERNATES.md). No database migration or additional timer service is required by this change.
+No database migration or additional timer service is required by this change.
 
 Tests cover toy, persistent SQLite, and remote SQLite, including human/fallback races, late answers, expiry recovery, supplied leases, mismatched dispatch identities, and external hard timeouts.

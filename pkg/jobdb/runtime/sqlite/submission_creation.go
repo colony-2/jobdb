@@ -11,14 +11,14 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/clientpayload"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore"
-	chaptercore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/core"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/exactinput"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/jobid"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/exactinput"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/goalstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore"
+	chaptercore "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/story"
 	"github.com/google/uuid"
 )
 

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/secretsutil"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/secretsutil"
 )
 
 func cellSecretAdminHandler(runtime jobdb.ConsumerRuntime, next http.Handler) http.Handler {

@@ -11,8 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	internalblobstore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/blobstore"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
+	internalblobstore "github.com/colony-2/jobdb/pkg/jobdb/blobstore"
 	"github.com/google/uuid"
 	"gocloud.dev/blob"
 	_ "gocloud.dev/blob/azureblob"
@@ -27,7 +26,7 @@ func init() {
 	internalblobstore.RegisterOpener(openURI)
 }
 
-func openURI(ctx context.Context, uri string) (storage.BlobStore, error) {
+func openURI(ctx context.Context, uri string) (internalblobstore.BlobStore, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

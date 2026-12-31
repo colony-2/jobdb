@@ -71,7 +71,7 @@ pgjobdb must return stored completion/task/prerequisite fields from active and
 archive rows, run policy from the existing facts join, and full raw JSON payload
 from the existing client-state join. Keep page selection and existing joins;
 no enriched detail query or new storage columns are needed. See the
-[backend request](FEATURE-REQUEST-PGJOBDB-Compact-Job-Lists.md).
+backend adapter’s own migration guide.
 
 Selective filters can still examine many candidates, and full metadata/payloads
 add read and serialization bytes. Neither cost justifies discarding stored

@@ -17,7 +17,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/leaseauth"
 	"github.com/colony-2/jobdb/pkg/jobdb/internal/runtimeapi"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/secretsutil"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/secretsutil"
 	"github.com/go-chi/chi/v5"
 )
 

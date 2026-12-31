@@ -7,16 +7,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore"
-	chapterartifact "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/artifact"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/core"
-	sqliterowstore "github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/sqlite"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/storage"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/chapterstore/story"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/jobmetadata"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/runtimecodec"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore"
+	chapterartifact "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/artifact"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/core"
+	sqliterowstore "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/sqlite"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/storage"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/chapterstore/story"
 )
 
 type preparedCompletion struct {

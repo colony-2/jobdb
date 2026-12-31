@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/workwait"
 )
 
 // WorkHint identifies a route in a tenant that may have work at NotBefore

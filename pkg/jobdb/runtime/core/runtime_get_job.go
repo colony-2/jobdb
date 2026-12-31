@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/colony-2/jobdb/pkg/internal/runtimecodec"
 	"github.com/colony-2/jobdb/pkg/jobdb"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/runtimecodec"
 )
 
 // GetJob combines the scheduler status with the final chapter for completed

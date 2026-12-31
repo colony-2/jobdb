@@ -577,26 +577,17 @@ development-secret configuration.
 ## Implementation notes
 
 The public `configuration.Store` port and `configuration.Service` provide shared
-validation and administration. `configuration.MemoryStore` is toy storage;
-`configuration.NewSQLStore` supports SQLite and Postgres with an additive
-`jobdb_configuration` table. The snapshot is one JSON byte document per tenant,
-so a read cannot mix revisions and values even at READ COMMITTED. Postgres uses
-`BYTEA` to preserve arbitrary JSON numbers, and locks the tenant row for updates.
-SQLite acquires its write lock before reading the row for an update.
+validation and administration. `configuration.MemoryStore` provides in-memory storage. SQLite keeps the
+`jobdb_configuration` table in the provider. Each snapshot stores revision and
+values together in a JSON byte document; SQLite acquires its write lock before
+reading the row for an update. Other providers implement the same atomic
+read/update contract without using JobDB's SQLite storage.
 
 Configure bounds through `jobdb.ConfigurationLimits`, SQLite/core config fields,
 or `toy.WithConfigurationLimits`. Remote clients can use
 `remote.WithConfigurationLimits` when raising server defaults. All replicas must
 agree on limits. CLI clients use the defaults; `JOBDB_BEARER_TOKEN` optionally
 supplies the deployment's normal bearer credential.
-
-The [companion pgjobdb patch](pgjobdb-configuration.patch) wires the public SQL
-store into the separately maintained runtime and updates its integration tests.
-It was tested against pgjobdb commit
-`2befb710b55c3ce4aee0a6f1d01f5a117fdbdee8` using a Go workspace containing both
-repositories. Apply it when upgrading pgjobdb to this JobDB API; the Postgres
-binary must be rebuilt to expose the configuration routes. No released pgjobdb
-binary is changed by updating this repository alone.
 
 Validation covers the complete JobDB test suite, configuration race tests, and
 real Postgres storage plus embedded/HTTP runtime conformance. The companion's

@@ -12,8 +12,7 @@ integration and does not certify later terminal-record integration.
 The `jobdb goals` commands below are implemented in this repository.
 
 See the [full specification](SPEC-Job-Goals.md),
-[REST schema](../openapi/jobdb-runtime.yaml), and
-[pgjobdb implementation guide](GUIDE-PGJOBDB-JOB-GOALS.md).
+[REST schema](../openapi/jobdb-runtime.yaml).
 
 ## Choose the identity to wait on
 

@@ -7,7 +7,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/crashconcern"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/crashconcern"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,7 +74,7 @@ func runCrashConcern(t *testing.T, harnesses []Harness) {
 					expires = renewable.LeaseExpiry()
 				}
 				// A remote capability may expire before the underlying lease
-				// (Postgres rounds durations up to whole seconds). Prefer the
+				// (some providers round durations up to whole seconds). Prefer the
 				// authoritative expiry when the listing exposes it.
 				listed, err := r.ListJobs(ctx, jobdb.ListJobsRequest{TenantIds: []string{key.TenantId}, JobKeys: []jobdb.JobKey{key}})
 				require.NoError(t, err)

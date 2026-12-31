@@ -34,14 +34,10 @@ JobDB does not depend on Client.
 
 ## Ownership boundaries
 
-The separate [pgjobdb repository](https://github.com/colony-2/pgjobdb) owns the
-Postgres runtime and typed scheduler composition, its `direct` and `serve`
-commands, and its container image. JobDB owns the shared runtime ports and
-reusable [Postgres chapter/artifact store](pkg/jobdb/chapterstore/postgres),
-[Postgres schema store](pkg/jobdb/schemastore/postgres), and
-[configuration storage service](pkg/jobdb/configuration), including SQL storage.
-The presence of these components does not make the Postgres runtime part of the
-base JobDB CLI.
+Runtime core and the public API do not choose a storage implementation.
+SQLite and toy own their storage and depend on public backend-neutral ports;
+the server CLI composes the selected provider. Other providers own their
+installer, schema, locking, and artifact representation outside JobDB.
 
 Consumers such as c2j compose these interfaces into their own workflows. JobDB
 owns execution infrastructure and semantics; application-specific job behavior,

@@ -5,8 +5,8 @@ import (
 	"database/sql"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/commentstore"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/internal/commentstore"
 )
 
 type commentOperations = runtimecore.ChapterService
@@ -31,7 +31,7 @@ func (guard commentGuard) WithChapterView(ctx context.Context, request jobdb.Int
 			}
 		}
 		terminal := row.archivedAtNS.Valid || row.cancelRequested || row.recordKind.IsTerminalRecord()
-		view, err := commentstore.NewSQLView(ctx, tx, request.JobKey, false, terminal, write)
+		view, err := commentstore.NewSQLView(ctx, tx, request.JobKey, terminal)
 		if err != nil {
 			return err
 		}

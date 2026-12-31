@@ -113,17 +113,11 @@ reset/clear, revision checking, validation, and initial-value identity.
 
 ### `github.com/colony-2/jobdb/pkg/jobdb/configuration`
 
-Public tenant configuration storage port, validation/service layer, and memory,
-SQLite, and Postgres implementations. External runtime implementations provide
-`configuration.Store` to `runtime/core.Config.Configurations`; the service
-provides `jobdb.ConfigurationAdmin`. `NewSQLStore` initializes the additive SQL
-snapshot table on a caller-owned database.
-
-### `github.com/colony-2/jobdb/pkg/jobdb/chapterstore/postgres`
-
-Public Postgres chapter and artifact store implementing the runtime core's
-`ChapterLog` port. External Postgres runtime implementations can reuse JobDB's
-chapter storage behavior without importing internal packages.
+Public tenant configuration storage port, validation/service layer, and
+`configuration.MemoryStore`. External runtimes supply a `configuration.Store`
+through `runtimecore.Config.Configurations`; the service provides
+`jobdb.ConfigurationAdmin`. The SQLite runtime owns its SQL store and table.
+See [Provider-owned storage](MIGRATION-PROVIDER-STORAGE.md) for migration details.
 
 ### `github.com/colony-2/jobdb/pkg/jobdb/runtime/core`
 
@@ -174,12 +168,6 @@ server build; upgrading a client alone does not repair server behavior.
 lease methods expose separate client/framework snapshots and validate ownership before
 child submission, reschedule, completion, and chapter writes.
 
-### `github.com/colony-2/jobdb/pkg/jobdb/schemastore/postgres`
-
-Public Postgres schema store implementing the runtime core's `SchemaStore`
-port. External Postgres runtimes can share JobDB's schema registry persistence
-without importing direct runtime internals.
-
 ### `github.com/colony-2/jobdb/pkg/jobdb/cli`
 
 `NewServerRootCmd(name string)` composes the in-process server and local
@@ -211,10 +199,7 @@ the optional Go CDK registration package.
 In-memory runtime for tests and local execution. This package is public and is
 used by c2j tests and standalone execution paths.
 
-The Postgres runtime is provided by
-`github.com/colony-2/pgjobdb/pkg/pgjobdb/runtime` in the pgjobdb module.
-The JobDB CLI contains SQLite, toy, and healthcheck commands; pgjobdb's CLI
-adds `direct` and `serve`.
+The JobDB CLI composes the SQLite and toy providers.
 
 The SQLite and toy runtime packages expose lease transport helpers such
 as `KeepAliveLeaseByIDWithExpiry` because `remote.NewServer` needs a consistent
@@ -227,6 +212,12 @@ Optional Go CDK blobstore provider registration package for executable/server
 code. Importing this package enables `file://`, `mem://`, `gs://`, `s3://`, and
 `azblob://` `BlobStoreURI` values without making those providers transitive
 dependencies of embedded SQLite consumers.
+
+### Provider support
+
+`pkg/jobdb/provider` contains backend-neutral helpers used by the built-in
+providers. New external providers should start with `runtime/core` and its
+opaque chapter codec, not the compatibility codecs used by the built-in stores.
 
 ## Internal-Only Packages
 
@@ -261,10 +252,8 @@ The API snapshot should include:
 github.com/colony-2/jobdb/pkg/jobdb
 github.com/colony-2/jobdb/pkg/jobdb/jobid
 github.com/colony-2/jobdb/pkg/jobdb/configuration
-github.com/colony-2/jobdb/pkg/jobdb/chapterstore/postgres
 github.com/colony-2/jobdb/pkg/jobdb/runtimetest
 github.com/colony-2/jobdb/pkg/jobdb/runtime/core
-github.com/colony-2/jobdb/pkg/jobdb/schemastore/postgres
 github.com/colony-2/jobdb/pkg/jobdb/cli
 github.com/colony-2/jobdb/pkg/jobdb/runtime/remote
 github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite
@@ -308,7 +297,7 @@ SQLite/toy WithProjects and shared configuration/chapter/schema-store admission
 must be composed for writers; absent admission denies mutations.
 `remote.NewProjectRuntime` explicitly selects project HTTP while existing
 constructors retain tenant HTTP. SQLite exposes inventory, explicit installation
-and fresh-storage initialization. `projectcatalog` supplies memory/SQLite/Postgres
+and fresh-storage initialization. `projectcatalog` supplies a memory store and a neutral port for
 catalog storage. See [project catalog design](DESIGN-Project-Catalog.md).
 
 Resource backoff uses additive `jobdb.ResourceBackoffLease`,

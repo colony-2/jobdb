@@ -76,18 +76,16 @@ that limit and remain subject to their separate upload limits. Providers using
 ceiling above the default.
 `EncodeChapter`, `DecodeChapter`, and `InterludeFile.Reader` are public seams.
 The external module fixture under `scripts/testdata/chapter-provider` exercises
-both variants without importing JobDB internals. No schema or stored data
-migration is required for existing toy/SQLite behavior. PostgreSQL runtime
-implementation and qualification belong to pgjobdb. In the standalone
-PostgreSQL chapter store, use `ChapterViewInTx` instead of `CommentViewInTx`;
-its transaction requirements and behavior are unchanged.
+both variants without importing JobDB internals. No schema or stored data migration is required for existing toy/SQLite behavior.
+See [provider storage migration](MIGRATION-PROVIDER-STORAGE.md) for removed Go
+packages and instructions for testing an immutable module revision.
 
 ## Cutover order
 
 1. Verify that the JobDB contract is landed and normally resolvable at an
    immutable module revision. A candidate or a local `replace` does not count.
-2. Qualify Client/SDK and native pgjobdb against the landed contract. Check
+2. Qualify Client/SDK and external providers against the landed contract. Check
    pre-change numbered wire callers, migrate comment writers, and check
-   the actual Server/Client, pgjobdb and Root consumer paths before release.
+   the actual Server/Client, external provider and Root consumer paths before release.
 3. Keep the existing release hold until Root clears it. This change is not
    merge, publication, deployment or release approval.

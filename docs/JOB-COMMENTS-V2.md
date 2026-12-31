@@ -4,9 +4,10 @@
 > [Migrate to one chapter append API](MIGRATION-CHAPTER-APPEND.md).
 Support is optional. In Go, test whether the runtime implements
 [`jobdb.CommentsV2`](../pkg/jobdb/comments.go), and handle
-`ErrCommentsUnsupported`. SQLite, toy, and HTTP expose the capability; runtime
-core requires a provider guard. The reusable PostgreSQL chapter store supplies
-the storage side, not a PostgreSQL runtime. V1 chapter, artifact and write
+`ErrCommentsUnsupported`. SQLite, toy, and HTTP exposed the capability; runtime
+core required a provider guard. The historical JobDB PostgreSQL chapter store
+has since been removed; see [Provider-owned storage](MIGRATION-PROVIDER-STORAGE.md).
+V1 chapter, artifact and write
 operations remain numbered-only. Replay and restart prefixes do not contain
 interludes or their files.
 

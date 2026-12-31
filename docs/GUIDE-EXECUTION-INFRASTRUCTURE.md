@@ -42,8 +42,8 @@ authorization and semantic statuses retain their meaning.
 `jobdb.ReadExecutionProvenance` forwards optional support or returns
 `ErrExecutionProvenanceUnsupported`. SQLite and toy support it. Runtime core
 supports it when its chapter port implements optional `ProvenanceChapterSource`;
-the shared PostgreSQL chapter store supplies that port. Custom runtime owners
-remain responsible for native authorization and forwarding optional capabilities.
+external providers implement that port if they expose provenance. Custom runtime
+owners remain responsible for native authorization and forwarding optional capabilities.
 
 ```go
 ctx, cancel := context.WithTimeout(callerCtx, 2*time.Second)

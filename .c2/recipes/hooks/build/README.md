@@ -7,7 +7,7 @@ accepted but never interpreted as shell code. Checks always cover the whole repo
 
 | Workflow behavior | Native task |
 | --- | --- |
-| `test.yaml`: native Linux Go tests with integration tag | `test_integration`: `go test -count=1 -p=2 -timeout=20m -v -tags=integration -exec "python3 $PWD/scripts/verify-test-exec.py" ./...` |
+| `test.yaml`: native Linux Go tests with integration tag | `test_integration`: `go test -count=1 -p=2 -timeout=20m -v -tags=integration ./...` |
 | `test.yaml`: Server provider, CLI and runtime race checks | `test_races`: bounded native race runs, including SQLite, toy, HTTP handlers and providers. |
 | Immutable-goal migration, admission and protected records | `test_integration`: focused goal/terminal/manual-migration/availability/restart checks; `test_races`: three repetitions of independent goal writers and controlled closure/admission/wait commit orders |
 | Crash-concern live state and expiry | `test_integration`: three repetitions of `TestBuiltInRuntimeConformance/crash_concern_excludes_ready_work` with Toy and SQLite. |
@@ -55,15 +55,8 @@ Integration retains the legacy and consumer generated-file checks and public API
 snapshot check, and adds the project HTTP inventory and compiled envelope/route plans. The snapshot includes
 `ConsumerRuntime`, legacy `WorkflowRuntime` and the additive preservation APIs.
 
-The integration audit includes five embedded-PostgreSQL packages:
-`chapterstore/postgres`, `internal/chapterstore/postgres`, `configuration`, and
-`schemastore/postgres`, and `projectcatalog`. The Go `-exec` launcher isolates their binaries beneath the
-operation's scratch TMPDIR. When invoked as root it drops supplementary groups,
-GID and UID to `nobody` before startup. A non-root worker keeps its identity.
-PostgreSQL downloads its normal native 17.5.0 archive and uses a separate cache
-beneath its scratch working directory. The launcher removes the inherited home
-variable only in those test processes so embedded-postgres cannot write to the
-worker's home. Other tests keep their source working directory and fixture access.
+Integration tests run without an external database and check the provider
+import boundaries.
 The workflow/provider race command uses a twenty-minute per-package timeout in
 CI; the broader native initial sweep uses twenty-five minutes. The native hook also exercises core, SQLite and HTTP
 infrastructure/provenance races, including synchronous legacy renewal shutdown.
@@ -89,7 +82,7 @@ diagnostic errors, required logs, and aggregate report generation gate a pass.
 Cancellation is not caught. Full logs are exported as native artifact references;
 `summary.md` records outcomes, tool versions, candidate/base, and observed skips.
 Scoped Git transport remains intact; enclosing job identity and opt-in remote
-runtime/Postgres settings are cleared before testing.
+runtime settings are cleared before testing.
 
 Timeouts belong to command inputs: two minutes for environment/reporting,
 thirty minutes for integration and ninety minutes for the race operation.

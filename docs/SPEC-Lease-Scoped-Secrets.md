@@ -358,7 +358,7 @@ valid secret read. Invalid or lost leases are rejected first. Injected providers
 remain caller-owned; runtimes never close them. Applications can share a provider
 across runtimes or configure different providers over the same kind of storage.
 
-The SQLite secrets implementation is public in `pkg/jobdb/secrets/sqlite`.
+The SQLite secrets implementation is public in `pkg/jobdb/runtime/sqlite/secretstore`.
 `sqlitesecrets.Open(ctx, path, limits)` returns a plaintext store implementing
 `SecretProvider` and offering `Set`, `Remove`, and `Close`. Its only database
 dependency is its own secrets file. SQLite runtimes automatically create and own

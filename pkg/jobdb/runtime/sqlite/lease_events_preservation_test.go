@@ -11,7 +11,7 @@ import (
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
-	secretsqlite "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
+	secretsqlite "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore"
 	"github.com/stretchr/testify/require"
 )
 

@@ -9,7 +9,7 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb"
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/workwait"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/workwait"
 	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 	"github.com/stretchr/testify/require"
 )

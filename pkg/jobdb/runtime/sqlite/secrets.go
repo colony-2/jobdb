@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/colony-2/jobdb/pkg/jobdb"
-	"github.com/colony-2/jobdb/pkg/jobdb/internal/secretsbroker"
-	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/secrets/sqlite"
+	"github.com/colony-2/jobdb/pkg/jobdb/provider/secretsbroker"
+	sqlitesecrets "github.com/colony-2/jobdb/pkg/jobdb/runtime/sqlite/secretstore"
 )
 
 func (r *Runtime) SecretResolutionLimits() jobdb.SecretLimits { return r.secretLimits.WithDefaults() }

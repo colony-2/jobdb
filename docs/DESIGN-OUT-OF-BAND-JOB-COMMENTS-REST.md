@@ -1,6 +1,6 @@
 # Out-of-band job comments: REST contract
 
-[Design](DESIGN-OUT-OF-BAND-JOB-COMMENTS.md) · [Providers](DESIGN-OUT-OF-BAND-JOB-COMMENTS-PROVIDERS.md) · [Tests](DESIGN-OUT-OF-BAND-JOB-COMMENTS.md#validation)
+[Design](DESIGN-OUT-OF-BAND-JOB-COMMENTS.md) · [Current provider handoff](MIGRATION-PROVIDER-STORAGE.md) · [Tests](DESIGN-OUT-OF-BAND-JOB-COMMENTS.md#validation)
 
 ## Operations and authority
 

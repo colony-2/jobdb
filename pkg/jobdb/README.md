@@ -49,7 +49,7 @@ if err != nil {
 defer runtime.Close(context.Background())
 ```
 
-Use this when you want local durable execution without running Postgres or an
+Use this when you want local durable execution without running an
 external artifact service. `blobfs://` works without optional provider imports.
 Executable/server code that wants Go CDK URLs such as `file://`, `gs://bucket`,
 `s3://bucket?region=us-east-1`, or `azblob://container` must import
@@ -91,15 +91,6 @@ runtime := toyruntime.New()
 ```
 
 The toy runtime is not durable.
-
-### Postgres runtime
-
-The Postgres runtime lives in
-`github.com/colony-2/pgjobdb/pkg/pgjobdb/runtime`. The pgjobdb CLI adds
-`direct` and `serve` commands to JobDB's base CLI and includes Go CDK provider
-registration. Library embedders that pass provider-backed `BlobStoreURI`
-values must import `github.com/colony-2/jobdb/pkg/jobdb/blobstore/gocdk`
-from their executable/server code.
 
 ## Runtime Usage
 
@@ -180,7 +171,7 @@ SQLite format 14 persists the countdown and resource state. Existing formats
 11/12/13 require the supported explicit offline migration; legacy format-13
 counts become `max(5-oldCount,0)` once, preserving outstanding leases. Toy keeps
 memory semantics only. PostgreSQL migration and configurable-default delivery
-belong to pgjobdb. See [resource backoff](../../docs/GUIDE-RESOURCE-BACKOFF.md).
+belong to the selected provider. See [resource backoff](../../docs/GUIDE-RESOURCE-BACKOFF.md).
 
 Operators can call `WorkflowRuntime.ClearCrashConcern` or
 `jobdb jobs clear-crash-concern -t TENANT JOB_ID` to restore the default crash budget
