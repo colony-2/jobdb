@@ -1,11 +1,14 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,8 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/celltest"
 	"github.com/colony-2/jobdb/pkg/jobdb/configuration"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
+	"github.com/colony-2/jobdb/pkg/jobdb/runtime/remote"
+	"github.com/stretchr/testify/require"
 )
 
 type provider struct {
@@ -214,6 +219,25 @@ func (scheduler) ValidateLease(_ context.Context, identity runtimecore.LeaseIden
 	return runtimecore.LeaseSnapshot{}, nil
 }
 
+type liveScheduler struct {
+	scheduler
+	lease runtimecore.LeaseSnapshot
+}
+
+func (s liveScheduler) AcquireJobLease(_ context.Context, request runtimecore.JobLeaseRequest) (*runtimecore.LeaseSnapshot, error) {
+	if request.JobKey != s.lease.Identity.JobKey || request.WorkerID != s.lease.Identity.WorkerID {
+		return nil, jobdb.ErrExecutionLeaseLost
+	}
+	return &s.lease, nil
+}
+
+func (s liveScheduler) ValidateLease(_ context.Context, identity runtimecore.LeaseIdentity) (runtimecore.LeaseSnapshot, error) {
+	if identity.JobKey != s.lease.Identity.JobKey || identity.LeaseID != s.lease.Identity.LeaseID || identity.WorkerID != s.lease.Identity.WorkerID || !s.lease.Identity.ExpiresAt.After(time.Now()) {
+		return runtimecore.LeaseSnapshot{}, jobdb.ErrExecutionLeaseLost
+	}
+	return s.lease, nil
+}
+
 type schemas struct{ runtimecore.SchemaStore }
 
 type denyProjectWrite struct{}
@@ -290,6 +314,55 @@ func TestPublicChapterProvider(t *testing.T) {
 	if err != nil || len(page.Items) != 3 || page.Items[0].Chapter == nil || page.Items[1].Interlude == nil || page.Items[1].Interlude.ID != result.Interlude.ID || page.Items[2].Chapter == nil {
 		t.Fatalf("mixed: %+v, %v", page, err)
 	}
+}
+
+func TestPublicChapterProviderHTTPLeaseRead(t *testing.T) {
+	for _, scope := range []string{"tenants", "projects"} {
+		t.Run(scope, func(t *testing.T) { testPublicChapterProviderHTTPLeaseRead(t, scope) })
+	}
+}
+
+func testPublicChapterProviderHTTPLeaseRead(t *testing.T, scope string) {
+	t.Helper()
+	backend := &provider{key: jobdb.JobKey{TenantId: "tenant", JobId: "job"}, lease: "lease"}
+	identity := runtimecore.LeaseIdentity{JobKey: backend.key, LeaseID: backend.lease, WorkerID: "worker", ExpiresAt: time.Now().Add(time.Minute)}
+	cell := jobdb.ResolvedCell{Cell: "test", CellID: "test-id", CellRepo: "example.test/test"}
+	scheduling := liveScheduler{
+		scheduler: scheduler{jobs: map[jobdb.JobKey]runtimecore.StoredJob{
+			backend.key: {JobKey: backend.key, Cell: cell, Lease: &identity, LeaseWorkerID: identity.WorkerID},
+		}},
+		lease: runtimecore.LeaseSnapshot{Identity: identity, Cell: cell, JobType: "job", RouteJobType: "job", WorkKind: runtimecore.WorkKindJob},
+	}
+	runtime, err := runtimecore.NewRuntime(runtimecore.Config{Projects: celltest.UnrestrictedProjects{}, Configurations: &configuration.MemoryStore{}, Scheduler: scheduling, Chapters: backend, Schemas: schemas{}})
+	require.NoError(t, err)
+	ctx := t.Context()
+	put := func(ordinal int64, body jobdb.ChapterBody) {
+		t.Helper()
+		require.NoError(t, runtime.PutChapter(ctx, jobdb.PutChapterRequest{LeaseID: backend.lease, Ref: jobdb.ChapterRef{JobKey: backend.key, Ordinal: ordinal},
+			Chapter: jobdb.Chapter{Ordinal: ordinal, TaskType: "task", CreatedAt: time.Now(), Body: body}}))
+	}
+	put(0, jobdb.JobStartChapter{Input: jobdb.ApplicationInputBytes{Data: []byte(`{}`)}})
+	opts := remote.ServerOptions{LeaseTokenSigningKey: bytes.Repeat([]byte{0x81}, 32)}
+	regular, err := remote.NewConsumerServerWithOptions(runtime, opts)
+	require.NoError(t, err)
+	isolated, err := remote.NewDelegationServerWithOptions(runtime, opts)
+	require.NoError(t, err)
+	unsupported, err := remote.NewConsumerServerWithOptions(unsupportedInterludeProvider{runtime, runtime, runtime, runtime}, opts)
+	require.NoError(t, err)
+	fixture := newInterludeHTTPFixture(t, backend.key, scope, backend.lease, regular, isolated, unsupported)
+	var acquired struct {
+		Lease struct{ LeaseToken string }
+	}
+	data := fixture.expect(t, http.MethodPost, "/v1/tenants/tenant/jobs/job/lease", "", `{"workerId":"worker","routes":[{"jobType":"job"}]}`, http.StatusOK, "")
+	require.NoError(t, json.Unmarshal(data, &acquired))
+	require.NotEmpty(t, acquired.Lease.LeaseToken)
+	checkInterludeReadHTTP(t, fixture, interludeHTTPCredentials{owner: acquired.Lease.LeaseToken}, interludeHTTPAppender(t, ctx, runtime, backend.key), func() {
+		put(1, jobdb.TaskAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`0`)}}})
+	}, func() {
+		backend.mu.Lock()
+		backend.terminal = true
+		backend.mu.Unlock()
+	})
 }
 
 func (p *provider) records(key runtimecore.ChapterLogKey) []runtimecore.EncodedChapter {
@@ -541,8 +614,8 @@ func TestPublicProviderSnapshotsRollbackAndFences(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err = runtime.ListStartupInterludes(ctx, task, current, 0, 10)
-	if err != nil || len(page.Comments) != 3 || page.Comments[0].ID != result.Interlude.ID || page.Comments[1].ID != before || page.Comments[2].ID != later {
-		t.Fatalf("fresh task startup (excludes human-only): %+v, %v", page, err)
+	if err != nil || len(page.Comments) != 4 || page.Comments[0].ID != result.Interlude.ID || page.Comments[1].ID != before || page.Comments[2].ID != later || page.Comments[3].ID != human {
+		t.Fatalf("fresh task startup (both audiences): %+v, %v", page, err)
 	}
 	rest, err := runtime.ListMixedChaptersV2(ctx, jobdb.ListMixedChaptersV2Request{JobKey: key, Snapshot: &mixed.Snapshot, After: mixed.Next})
 	if err != nil || rest.Next != nil || len(rest.Items) != 2 || rest.Items[0].Interlude == nil || rest.Items[0].Interlude.ID != result.Interlude.ID || rest.Items[1].Interlude == nil || rest.Items[1].Interlude.ID != before {

@@ -19,7 +19,6 @@ import (
 	"github.com/colony-2/jobdb/pkg/jobdb/provider/waitstate"
 	"github.com/colony-2/jobdb/pkg/jobdb/provider/workwait"
 	"github.com/colony-2/jobdb/pkg/jobdb/runtime/cellstate"
-	runtimecore "github.com/colony-2/jobdb/pkg/jobdb/runtime/core"
 )
 
 // JobIDGenerator allows overriding how job IDs are created.
@@ -92,7 +91,6 @@ type toyGoalClosure struct {
 
 type jobRecord struct {
 	comments              []storedComment
-	commentInvocations    map[runtimecore.InterludeInvocationBinding]time.Time
 	extendedMetadata      map[string]jobdb.JobMetadataEntry
 	jobMetadataEvents     []jobMetadataEvent
 	appendKey             string

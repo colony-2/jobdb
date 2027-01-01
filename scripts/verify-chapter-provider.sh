@@ -4,6 +4,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cp "$root"/scripts/testdata/chapter-provider/* "$scratch/"
+sed '1s/^package remote$/package provider/' "$root/pkg/jobdb/runtime/remote/interlude_http_cases_test.go" > "$scratch/interlude_http_cases_test.go"
 cd "$scratch"
 export GOWORK=off
 if [[ $# -eq 0 ]]; then

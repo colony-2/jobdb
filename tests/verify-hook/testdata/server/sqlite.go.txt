@@ -40,5 +40,5 @@ func TestGuardedCompactCompletionExpiry(t *testing.T)                         {}
 func TestCommentsV2SQLiteAdditiveMigrationAndPersistence(t *testing.T)        {}
 func TestCommentsV2SQLiteBeforeChapterZero(t *testing.T)                      {}
 func TestCommentsV2SQLiteCommentWinsPublication(t *testing.T)                 {}
-func TestCommentsV2SQLiteInvocationRefreshFence(t *testing.T)                 {}
+func TestInterludeReadsLeaveLegacySQLiteStateUntouched(t *testing.T)          {}
 func TestCommentsV2SQLiteSnapshotRaceAndWriteRollback(t *testing.T)           {}

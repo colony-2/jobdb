@@ -2,6 +2,8 @@ package fixture
 
 import "testing"
 
+func TestInterludeReadAuthorityHTTP(t *testing.T) {}
+
 func TestLongPollHTTP(t *testing.T) {
 	t.Run("tenant", func(t *testing.T) {})
 	t.Run("project", func(t *testing.T) {})

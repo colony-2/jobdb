@@ -70,7 +70,6 @@ type delegationClaims struct {
 	Grant                 jobdb.DelegationInfo
 	Route                 jobdb.Route
 	ExpiresAt             time.Time
-	CommentInvocation     string
 }
 
 func (c delegationClaims) key() jobdb.JobKey {
@@ -200,10 +199,10 @@ func decodeGrant(token string, allowRoot bool) (*macaroon.Macaroon, grantRoot, d
 			return invalid()
 		}
 		if step.CommentInvocation != "" {
-			if i != 0 || !step.Permissions.ReadComments || !validCommentInvocationID(step.CommentInvocation) {
+			id, err := uuid.Parse(step.CommentInvocation)
+			if i != 0 || !step.Permissions.ReadComments || err != nil || id.Version() != 4 || id.String() != step.CommentInvocation {
 				return invalid()
 			}
-			c.CommentInvocation = step.CommentInvocation
 		}
 		if c.Grant.NotAfter != nil && step.NotAfter != nil && step.NotAfter.After(*c.Grant.NotAfter) {
 			return invalid()
@@ -237,10 +236,7 @@ func (s *leaseTokenSigner) parseDelegation(token string) (delegationClaims, erro
 	return c, err
 }
 func attenuateGrant(token string, req jobdb.CreateDelegationRequest) (string, delegationClaims, error) {
-	return attenuateGrantForInvocation(token, req, "")
-}
-
-func attenuateGrantForInvocation(token string, req jobdb.CreateDelegationRequest, invocation string) (string, delegationClaims, error) {
+	req.Permissions.ReadComments = false
 	m, root, c, err := decodeGrant(token, true)
 	if err != nil {
 		return "", c, err
@@ -277,14 +273,7 @@ func attenuateGrantForInvocation(token string, req jobdb.CreateDelegationRequest
 		t := req.NotAfter.UTC()
 		req.NotAfter = &t
 	}
-	if req.Permissions.ReadComments && c.CommentInvocation == "" && (len(m.Caveats()) > 0 || !validCommentInvocationID(invocation)) {
-		return "", c, jobdb.ErrLeasePermissionDenied
-	}
 	step := grantStep{Kind: "restrict", Version: 1, ID: uuid.NewString(), Permissions: req.Permissions, NotAfter: req.NotAfter}
-	if req.Permissions.ReadComments && len(m.Caveats()) == 0 {
-		step.CommentInvocation = invocation
-		c.CommentInvocation = invocation
-	}
 	raw, err := json.Marshal(step)
 	if err != nil {
 		return "", c, err

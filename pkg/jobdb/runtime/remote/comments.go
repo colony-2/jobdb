@@ -91,57 +91,25 @@ func (s *proxyServer) serveComments(writer http.ResponseWriter, request *http.Re
 	ctx := request.Context()
 	read := jobdb.InterludeRead{JobKey: key}
 	if taskRoute {
+		if len(suffix) == 4 && suffix[3] == "invocation" && request.Method != http.MethodGet {
+			http.NotFound(writer, request)
+			return true
+		}
 		leaseID, err := url.PathUnescape(suffix[1])
 		if err != nil || leaseID == "" || len(request.Header.Values("X-JobDB-Lease-Token")) != 1 {
 			return fail(jobdb.ErrLeasePermissionDenied)
 		}
-		token := request.Header.Get("X-JobDB-Lease-Token")
-		invocationRoute := len(suffix) == 4 && suffix[3] == "invocation" && request.Method != http.MethodGet
-		if !invocationRoute && request.Method != http.MethodGet {
+		if request.Method != http.MethodGet {
 			return fail(jobdb.ErrLeasePermissionDenied)
 		}
-		var workerID string
-		if isDelegationToken(token) {
-			if invocationRoute {
-				return fail(jobdb.ErrLeasePermissionDenied)
-			}
-			claims, _, err := s.checkedDelegation(ctx, token, key, leaseID)
-			if err != nil {
-				return fail(err)
-			}
-			if !claims.Grant.Permissions.ReadComments {
-				return fail(jobdb.ErrLeasePermissionDenied)
-			}
-			if err := s.checkCommentInvocation(ctx, claims.Parent, claims.CommentInvocation); err != nil {
-				return fail(err)
-			}
-			workerID = claims.Parent.WorkerID
-		} else {
-			if invocationRoute && request.Method == http.MethodDelete {
-				claims, err := s.tokens.parse(token)
-				if err != nil || claims.TenantID != key.TenantId || claims.JobID != key.JobId || claims.LeaseID != leaseID {
-					return fail(jobdb.ErrExecutionLeaseLost)
-				}
-				s.serveCommentInvocation(writer, request, claims)
-				return true
-			}
-			claims, err := s.validatedLeaseClaims(ctx, token, key, leaseID)
-			if err != nil {
-				return fail(err)
-			}
-			if invocationRoute {
-				s.serveCommentInvocation(writer, request, claims)
-				return true
-			}
-			if len(request.Header.Values(commentInvocationHeader)) != 1 {
-				return fail(jobdb.ErrLeasePermissionDenied)
-			}
-			if err := s.checkCommentInvocation(ctx, claims, request.Header.Get(commentInvocationHeader)); err != nil {
-				return fail(err)
-			}
-			workerID = claims.WorkerID
+		claims, policy, err := s.readLeaseClaims(ctx, request.Header.Get("X-JobDB-Lease-Token"), key, leaseID)
+		if err != nil {
+			return fail(err)
 		}
-		read.Task = &jobdb.InterludeTaskAccess{JobKey: key, LeaseID: leaseID, WorkerID: workerID}
+		if policy == nil || !policy.Any {
+			return fail(delegationDenied())
+		}
+		read.Task = &jobdb.InterludeTaskAccess{JobKey: key, LeaseID: leaseID, WorkerID: claims.WorkerID}
 		suffix = suffix[2:]
 	} else if hasCellSecretLeaseCredential(request) {
 		return fail(jobdb.ErrLeasePermissionDenied)

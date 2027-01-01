@@ -1906,16 +1906,6 @@ type InterludeFile struct
   field Descriptor github.com/colony-2/jobdb/pkg/jobdb.StoredArtifact
   field Data []byte
 method InterludeFile.Reader func() github.com/colony-2/jobdb/pkg/jobdb.ArtifactReader
-type InterludeInvocationAction uint8
-type InterludeInvocationBinding struct
-  field JobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey
-  field LeaseID string
-  field WorkerID string
-  field Namespace string
-  field ID string
-type InterludeInvocationStore interface
-  method UpdateInterludeInvocation func(context.Context, InterludeInvocationBinding, InterludeInvocationAction, time.Time) error
-  method ValidateInterludeInvocation func(context.Context, InterludeInvocationBinding) error
 type InterludeRange struct
   field After int64
   field Through int64
@@ -2016,8 +2006,6 @@ type ProvenanceChapterSource interface
   method ExecutionProvenanceCeiling func(context.Context, ChapterLogKey) (*int64, error)
   method ReadProvenanceChapterPage func(context.Context, ProvenanceChapterPageRequest) (ProvenanceChapterPage, error)
 func ReadExecutionProvenance func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.ReadExecutionProvenanceRequest, authorize func(context.Context) error, source ProvenanceChapterSource) (github.com/colony-2/jobdb/pkg/jobdb.ExecutionProvenance, error)
-const RefreshInterludeInvocation InterludeInvocationAction = 2
-const RegisterInterludeInvocation InterludeInvocationAction = 1
 type RescheduleMutation struct
   field DependencyWait *github.com/colony-2/jobdb/pkg/jobdb.DependencyWait
   field Identity LeaseIdentity
@@ -2038,7 +2026,6 @@ type ResourceBackoffScheduler interface
   method ReplayResourceBackoffReceipt func(context.Context, ResourceBackoffMutation) (github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffReceipt, error)
   method RescheduleResourceBackoff func(context.Context, ResourceBackoffMutation) (github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffReceipt, error)
   method ResourceBackoffCapability func(context.Context) (github.com/colony-2/jobdb/pkg/jobdb.ResourceBackoffCapability, error)
-const RevokeInterludeInvocation InterludeInvocationAction = 3
 type Runtime struct
   embedded ProjectCatalog github.com/colony-2/jobdb/pkg/jobdb.ProjectCatalog
   embedded Service *github.com/colony-2/jobdb/pkg/jobdb/configuration.Service
@@ -2392,9 +2379,7 @@ method Runtime.SubmitRestartJob func(ctx context.Context, req github.com/colony-
 method Runtime.SubmitRestartJobWithLeaseByID func(ctx context.Context, parentJobKey github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string, req github.com/colony-2/jobdb/pkg/jobdb.SubmitRestartJobRequest) (github.com/colony-2/jobdb/pkg/jobdb.JobHandle, error)
 method Runtime.SupportsJobSupersession func() bool
 method Runtime.UpdateCell func(ctx context.Context, req github.com/colony-2/jobdb/pkg/jobdb.UpdateCellRequest) (out github.com/colony-2/jobdb/pkg/jobdb.Cell, err error)
-method Runtime.UpdateInterludeInvocation func(ctx context.Context, binding github.com/colony-2/jobdb/pkg/jobdb/runtime/core.InterludeInvocationBinding, action github.com/colony-2/jobdb/pkg/jobdb/runtime/core.InterludeInvocationAction, expiry time.Time) error
 method Runtime.ValidateExecutionLeaseByID func(ctx context.Context, key github.com/colony-2/jobdb/pkg/jobdb.JobKey, leaseID string, workerID string) (github.com/colony-2/jobdb/pkg/jobdb.LeaseValidity, error)
-method Runtime.ValidateInterludeInvocation func(ctx context.Context, binding github.com/colony-2/jobdb/pkg/jobdb/runtime/core.InterludeInvocationBinding) error
 func StartEmbeddedRuntime func(ctx context.Context, opts ...Option) (*EmbeddedRuntime, error)
 func WithBlobStoreURI func(uri string) Option
 func WithCellSecretBinding func(binding *CellSecretBinding) Option

@@ -237,14 +237,7 @@ func (s ChapterService) list(ctx context.Context, request jobdb.ListInterludesRe
 			}
 			page.Through = *request.Through
 		}
-		page.Comments, err = view.List(InterludeRange{After: request.After, Through: page.Through, MinAnchor: minAnchor, TaskOnly: request.Task != nil, Limit: limit + 1})
-		if request.Task != nil {
-			for _, item := range page.Comments {
-				if item.Audience != jobdb.InterludeInformTask {
-					return fmt.Errorf("comment provider returned an unauthorized audience")
-				}
-			}
-		}
+		page.Comments, err = view.List(InterludeRange{After: request.After, Through: page.Through, MinAnchor: minAnchor, Limit: limit + 1})
 		if len(page.Comments) > limit {
 			page.Comments = page.Comments[:limit]
 			next := page.Comments[limit-1].Sequence
@@ -294,10 +287,7 @@ func (s ChapterService) GetInterlude(ctx context.Context, request jobdb.GetInter
 		return comment, jobdb.ErrInterludeNotFound
 	}
 	err = s.view(ctx, request.InterludeRead, false, func(view ChapterView) error {
-		comment, err = view.Get(request.ID, request.Task != nil)
-		if err == nil && request.Task != nil && comment.Audience != jobdb.InterludeInformTask {
-			return jobdb.ErrInterludeNotFound
-		}
+		comment, err = view.Get(request.ID, false)
 		return err
 	})
 	if err != nil {
@@ -311,12 +301,8 @@ func (s ChapterService) OpenInterludeArtifact(ctx context.Context, request jobdb
 		return nil, jobdb.ErrInterludeNotFound
 	}
 	err = s.view(ctx, request.InterludeRead, false, func(view ChapterView) error {
-		comment, err := view.Get(request.ID, request.Task != nil)
-		if err != nil {
+		if _, err := view.Get(request.ID, false); err != nil {
 			return err
-		}
-		if request.Task != nil && comment.Audience != jobdb.InterludeInformTask {
-			return jobdb.ErrInterludeNotFound
 		}
 		var openErr error
 		artifact, openErr = view.Open(request.ID, request.Name)

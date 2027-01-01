@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +89,6 @@ func TestChapterAppendHTTP(t *testing.T) {
 					require.NoError(t, json.Unmarshal(before, &receipt))
 					require.EqualValues(t, 1, receipt.Sequence)
 					require.Len(t, receipt.Artifacts, 1)
-					testInterludeInvocation(t, server, "/v2"+path, lease.LeaseID(), token, receipt)
 					leaseAppend := "/v1" + path + "/leases/" + lease.LeaseID() + "/add_chapter"
 					for ordinal := int64(1); ordinal <= 2; ordinal++ {
 						record, err := toAPIStoredChapter(ctx, jobdb.Chapter{Ordinal: ordinal, TaskType: "task", CreatedAt: time.Now(), Body: jobdb.TaskAttemptOutcomeChapter{Outcome: jobdb.ApplicationOutputOutcome{Output: jobdb.ApplicationOutputBytes{Data: []byte(`0`)}}}})
@@ -204,40 +202,4 @@ func TestChapterAppendCancelsDuringUpload(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-}
-
-func testInterludeInvocation(t *testing.T, server *httptest.Server, jobPath, leaseID, token string, receipt jobdb.Interlude) {
-	t.Helper()
-	taskPath := jobPath + "/leases/" + leaseID + "/comments"
-	request := func(method, path, binding string, status int) ([]byte, string) {
-		t.Helper()
-		req, err := http.NewRequest(method, server.URL+path, nil)
-		require.NoError(t, err)
-		if strings.HasPrefix(path, taskPath) {
-			req.Header.Set("X-JobDB-Lease-Token", token)
-		}
-		if binding != "" {
-			req.Header.Set(commentInvocationHeader, binding)
-		}
-		if method == http.MethodPost {
-			req.Header.Set(commentInvocationSentAtHeader, strconv.FormatInt(time.Now().UnixNano(), 10))
-		}
-		response, err := server.Client().Do(req)
-		require.NoError(t, err)
-		defer response.Body.Close()
-		body, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		require.Equal(t, status, response.StatusCode, "%s %s: %s", method, path, body)
-		return body, response.Header.Get(commentInvocationHeader)
-	}
-	artifact, _ := request(http.MethodGet, jobPath+"/comments/"+receipt.ID+"/artifacts/a.txt", "", http.StatusOK)
-	require.Equal(t, "hi", string(artifact))
-	request(http.MethodGet, jobPath+"/comments/"+receipt.ID+"/artifacts/rejected.txt", "", http.StatusNotFound)
-	request(http.MethodGet, taskPath, "", http.StatusForbidden)
-	_, binding := request(http.MethodPost, taskPath+"/invocation", "", http.StatusOK)
-	require.NotEmpty(t, binding)
-	request(http.MethodGet, taskPath, binding, http.StatusOK)
-	request(http.MethodGet, taskPath+"/"+receipt.ID, binding, http.StatusNotFound)
-	request(http.MethodDelete, taskPath+"/invocation", binding, http.StatusOK)
-	request(http.MethodGet, taskPath, binding, http.StatusForbidden)
 }

@@ -18,7 +18,7 @@ func prepareJobChapterAppend(writer http.ResponseWriter, request *http.Request) 
 		return true
 	}
 	writer.Header().Set("Cache-Control", "no-store")
-	if hasCellSecretLeaseCredential(request) || len(request.Header.Values(commentInvocationHeader)) != 0 {
+	if hasCellSecretLeaseCredential(request) || len(request.Header.Values("X-JobDB-Comment-Invocation")) != 0 {
 		writeCommentError(writer, jobdb.ErrLeasePermissionDenied)
 		return false
 	}

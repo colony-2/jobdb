@@ -65,8 +65,8 @@ type AppendInterludeRequest struct {
 	ArtifactUploads []ArtifactUpload
 }
 
-// InterludeTaskAccess selects the restricted live-lease projection. It never
-// grants the history projection. Remote callers require their current token.
+// InterludeTaskAccess binds a job read to an exact live lease. Remote callers
+// require a current credential with unrestricted chapter read access.
 type InterludeTaskAccess struct {
 	JobKey     JobKey
 	LeaseID    string
@@ -137,7 +137,7 @@ type MixedChapterPageV2 struct {
 	Next     *ChapterPositionV2
 }
 
-// InterludeReader exposes the retained and live-task interlude projections. Sequences are local to
+// InterludeReader exposes ordinary and live-lease interlude reads. Sequences are local to
 // a canonical job and do not consume numbered chapter ordinals.
 type InterludeReader interface {
 	ListInterludes(context.Context, ListInterludesRequest) (InterludePage, error)

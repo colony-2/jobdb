@@ -1,6 +1,7 @@
 # Active job comments (V2)
 
-> Historical pre-cutover contract. For current writes and Go names, see
+> Historical pre-cutover contract. For current read permissions and routes, see
+> [Reading job interludes](GUIDE-INTERLUDE-READS.md). For current writes and Go names, see
 > [Migrate to one chapter append API](MIGRATION-CHAPTER-APPEND.md).
 Support is optional. In Go, test whether the runtime implements
 [`jobdb.CommentsV2`](../pkg/jobdb/comments.go), and handle

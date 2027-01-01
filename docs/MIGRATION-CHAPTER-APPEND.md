@@ -42,14 +42,14 @@ receipt after the tail advances or the job becomes terminal. Different content
 under the same key conflicts. A fresh request must explicitly target the current
 numbered tail, and cannot write before chapter zero or after termination.
 
-`audience` is the only visibility setting. The default `human-only` is for
-history readers; `inform-task` also allows authorized live-task readers.
-Invocation registration, renewal, revocation and listener dispatch are
-separate mechanisms, not stored fields. Writing an interlude does not wake a
-task, acknowledge delivery, consume a numbered ordinal or add replay input.
+`audience` selects automatic delivery. The default `human-only` is not
+delivered by the task listener; `inform-task` is. All job readers can read
+both. Writing an interlude does not wake a task, acknowledge delivery, consume
+a numbered ordinal or add replay input.
 
-Existing HTTP reads, attachment downloads, mixed reads and invocation
-operations retain their wire formats (including `/comments` on those routes).
+Existing HTTP reads and attachment downloads retain their wire formats
+(including `/comments`). See [Reading job interludes](GUIDE-INTERLUDE-READS.md)
+for the current authorization and Server/Client cutover.
 For Go reads use `InterludeReader`, `ListInterludes`, `GetInterlude`,
 `OpenInterludeArtifact`, `InterludeStartup`, and `ListStartupInterludes`.
 `ConsumerRuntime` and `WorkflowRuntime` require `InterludeReader` alongside

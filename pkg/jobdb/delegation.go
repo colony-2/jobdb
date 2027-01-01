@@ -59,7 +59,8 @@ type DelegationWritePermission struct {
 // Delegation does not authorize completion, rescheduling, configuration reads,
 // restart submission, schema registration, or artifact downloads. Further delegation may only narrow this allowlist.
 type DelegationPermissions struct {
-	// ReadComments grants the live task-directed comment projection, including its attachments.
+	// Deprecated: ReadComments is retained for decoding legacy grants and no longer
+	// grants access. Unrestricted Read includes interludes and their attachments.
 	ReadComments bool `json:"comments.read,omitempty"`
 	// ResourceBackoff permits only this exact parent lease resource transition.
 	ResourceBackoff bool                        `json:"resource.backoff,omitempty"`

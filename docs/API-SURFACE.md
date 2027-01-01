@@ -28,6 +28,8 @@ retained HTTP constructors and exact function-type changes.
 required by `ConsumerRuntime` and inherited by decorators that embed it.
 Omitted kind and `PutChapter` retain numbered behavior. Mixed history and
 lease-scoped task reads do not affect numbered replay.
+[Interlude reads](GUIDE-INTERLUDE-READS.md) use whole-job read authority and do
+not require an invocation store.
 
 `CellConfigurationAdmin` manages local cell overrides. The existing owning-lease
 `GetConfiguration` reads the merged view without an opt-in or new interface;
