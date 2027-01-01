@@ -139,9 +139,12 @@ The scheduler port carries typed job routes, task coordinates, run policy,
 application metadata and client payload with its revision.
 Client state is separate from typed `ExecutionState`; scheduler mutations accept
 explicit client patch/reset updates.
-`NewRuntime` composes the backend ports. Its chapter read and artifact methods
-use the public chapter log and codec, and its job listing projects native
-active and archived rows into the existing `JobSummary` fields.
+`NewRuntime` validates and composes prepared backend ports. It does not call the
+stores, open connections, install or migrate storage, or own provider resources.
+The provider prepares its storage and verifies readiness before composing the runtime.
+The runtime's chapter read and artifact methods use the public chapter log and
+codec, and its job listing projects native active and archived rows into the
+existing `JobSummary` fields.
 `GetJob` reads the typed status and the final chapter for archived jobs, with
 the existing deferred task-data error behavior.
 `SubmitJob` owns first chapter encoding, artifact keys, schema checks, run

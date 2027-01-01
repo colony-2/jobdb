@@ -21,6 +21,32 @@ func (readTestScheduler) GetJob(_ context.Context, key jobdb.JobKey) (runtimecor
 
 type readTestSchemas struct{ runtimecore.SchemaStore }
 
+func TestNewRuntimeDoesNotAccessProviderStorage(t *testing.T) {
+	type projects struct{ jobdb.ProjectControl }
+	type configurations struct{ configuration.Store }
+	type scheduler struct{ runtimecore.Scheduler }
+	type chapters struct{ runtimecore.ChapterProvider }
+	type schemas struct{ runtimecore.SchemaStore }
+	_, err := runtimecore.NewRuntime(runtimecore.Config{
+		Projects:       projects{},
+		Configurations: configurations{},
+		CellConfigurations: cellConfigurationReadFunc(func(context.Context, jobdb.CellKey) (jobdb.ConfigurationSnapshot, error) {
+			t.Fatal("constructor read cell configuration")
+			return jobdb.ConfigurationSnapshot{}, nil
+		}),
+		SecretProvider: coreSecretProvider(func(context.Context, jobdb.SecretResolveRequest) (jobdb.SecretResolveResult, error) {
+			t.Fatal("constructor resolved a secret")
+			return jobdb.SecretResolveResult{}, nil
+		}),
+		Scheduler: scheduler{},
+		Chapters:  chapters{},
+		Schemas:   schemas{},
+	})
+	if err != nil {
+		t.Fatalf("compose runtime: %v", err)
+	}
+}
+
 type readTestChapters struct {
 	runtimecore.ChapterProvider
 	encoded runtimecore.EncodedChapter
