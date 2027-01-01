@@ -146,6 +146,18 @@ func (r *Runtime) cellMutation(ctx context.Context, tenant string, fn func(*sql.
 		return saveCells(ctx, tx, tenant, &old, s)
 	})
 }
+
+func (r *Runtime) cellRead(ctx context.Context, tenant string, fn func(*cellstate.State) error) error {
+	ctx = ctxOrBackground(ctx)
+	return r.withReadTx(ctx, func(tx *sql.Tx) error {
+		state, err := loadCells(ctx, tx, tenant)
+		if err != nil {
+			return err
+		}
+		return fn(state)
+	})
+}
+
 func (r *Runtime) CreateCell(ctx context.Context, req jobdb.CreateCellRequest) (out jobdb.Cell, err error) {
 	normalized, validationErr := cellstate.ValidateCreate(ctx, req)
 	if validationErr != nil {
@@ -162,11 +174,11 @@ func (r *Runtime) CreateCell(ctx context.Context, req jobdb.CreateCellRequest) (
 	return
 }
 func (r *Runtime) GetCell(ctx context.Context, key jobdb.CellKey) (out jobdb.Cell, err error) {
-	err = r.cellMutation(ctx, key.TenantID, func(_ *sql.Tx, s *cellstate.State) error { var e error; out, e = s.Get(ctx, key); return e })
+	err = r.cellRead(ctx, key.TenantID, func(state *cellstate.State) error { var err error; out, err = state.Get(ctx, key); return err })
 	return
 }
 func (r *Runtime) ListCells(ctx context.Context, req jobdb.ListCellsRequest) (out jobdb.ListCellsResponse, err error) {
-	err = r.cellMutation(ctx, req.TenantID, func(_ *sql.Tx, s *cellstate.State) error { var e error; out, e = s.List(ctx, req); return e })
+	err = r.cellRead(ctx, req.TenantID, func(state *cellstate.State) error { var err error; out, err = state.List(ctx, req); return err })
 	return
 }
 func (r *Runtime) UpdateCell(ctx context.Context, req jobdb.UpdateCellRequest) (out jobdb.Cell, err error) {
@@ -322,7 +334,7 @@ func (l *executionLease) ResolveCell(ctx context.Context, name string) (jobdb.Re
 
 func (r *Runtime) LookupCellWithLeaseByID(ctx context.Context, key jobdb.JobKey, leaseID, workerID, name string) (out jobdb.ResolvedCell, err error) {
 	ctx = cellstate.WithLease(ctx, cellstate.LeaseProof{JobKey: key, LeaseID: leaseID, WorkerID: workerID})
-	err = r.withTx(ctx, func(tx *sql.Tx) error {
+	err = r.withReadTx(ctx, func(tx *sql.Tx) error {
 		s, e := loadCells(ctx, tx, key.TenantId)
 		if e != nil {
 			return e

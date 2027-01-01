@@ -128,7 +128,7 @@ func serviceError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, known := range []error{jobdb.ErrInvalidProject, jobdb.ErrProjectNotFound, jobdb.ErrProjectConflict, jobdb.ErrProjectPreconditionRequired, jobdb.ErrProjectRevisionMismatch, jobdb.ErrProjectUnavailable, jobdb.ErrProjectAccessDenied} {
+	for _, known := range []error{jobdb.ErrInvalidProject, jobdb.ErrProjectNotFound, jobdb.ErrProjectConflict, jobdb.ErrProjectPreconditionRequired, jobdb.ErrProjectRevisionMismatch, jobdb.ErrProjectUnavailable, jobdb.ErrProjectAccessDenied, jobdb.ErrReadOnly} {
 		if errors.Is(err, known) {
 			return known
 		}
@@ -147,6 +147,13 @@ func (s *Service) read(ctx context.Context) (*State, error) {
 		return nil, jobdb.ErrProjectUnavailable
 	}
 	return state, nil
+}
+
+// CheckInstalled checks catalog readiness for a backend without returning
+// project data or granting project authorization.
+func (s *Service) CheckInstalled(ctx context.Context) error {
+	_, err := s.read(ctx)
+	return err
 }
 func normalize(q jobdb.CreateProjectRequest) (jobdb.CreateProjectRequest, string, error) {
 	if !namePattern.MatchString(q.Name) || !utf8.ValidString(q.Description) || len(q.Description) > 4096 || strings.TrimSpace(q.RequestID) == "" || !utf8.ValidString(q.RequestID) || len(q.RequestID) > 256 {

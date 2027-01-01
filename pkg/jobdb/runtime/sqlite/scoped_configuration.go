@@ -157,7 +157,11 @@ func (r *Runtime) cellConfiguration(ctx context.Context, key jobdb.CellKey, acti
 		}
 	}
 	var result jobdb.ConfigurationSnapshot
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	transact := r.withReadTx
+	if write {
+		transact = r.withTx
+	}
+	err := transact(ctx, func(tx *sql.Tx) error {
 		var exists int
 		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM jobdb_cells WHERE tenant_id=? AND cell_id=?`, key.TenantID, key.CellID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 			return jobdb.ErrCellNotFound

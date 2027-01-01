@@ -500,6 +500,7 @@ var ErrProjectNotFound error
 var ErrProjectPreconditionRequired error
 var ErrProjectRevisionMismatch error
 var ErrProjectUnavailable error
+var ErrReadOnly error
 var ErrResourceBackoffUnsupported error
 var ErrScopedConfigurationUnsupported error
 var ErrSecretRequestTooLarge error
@@ -1207,6 +1208,9 @@ func NormalizeLeaseEventRequest func(r ListLeaseEventsRequest) (ListLeaseEventsR
 type OpenInterludeArtifactRequest struct
   embedded GetInterludeRequest GetInterludeRequest
   field Name string
+type OpenMode string
+const OpenReadOnly OpenMode = "readonly"
+const OpenReadWrite OpenMode = "readwrite"
 func ParseJobKey func(s string) (JobKey, error)
 type PayloadContribution struct
   field Location string `json:"location"`
@@ -2293,6 +2297,19 @@ method MigrationRequiredError.Unwrap func() error
 func New func(db *database/sql.DB, opts ...Option) (*Runtime, error)
 func NewCellSecretBinding func(id string, members []github.com/colony-2/jobdb/pkg/jobdb/secrets/providers.Member, options github.com/colony-2/jobdb/pkg/jobdb/secrets/providers.Options) (*CellSecretBinding, error)
 func NewFromConfig func(ctx context.Context, cfg Config) (*Runtime, error)
+func Open func(ctx context.Context, opts OpenOptions) (*Runtime, error)
+type OpenOptions struct
+  field DBPath string
+  field Mode github.com/colony-2/jobdb/pkg/jobdb.OpenMode
+  field BlobStore github.com/colony-2/jobdb/pkg/jobdb/blobstore.BlobStore
+  field SecretProvider github.com/colony-2/jobdb/pkg/jobdb.SecretProvider
+  field CellSecretBinding *CellSecretBinding
+  field MaxInlineArtifactBytes int64
+  field MaxChapterApplicationPayloadBytes int64
+  field ConfigurationLimits github.com/colony-2/jobdb/pkg/jobdb.ConfigurationLimits
+  field SecretLimits github.com/colony-2/jobdb/pkg/jobdb.SecretLimits
+  field Logger *log/slog.Logger
+  field WorkerID string
 type Option func(*runtimeOptions)
 type ProjectInventory struct
   field Format int `json:"format"`
@@ -2499,6 +2516,7 @@ type Service struct
   field Store Store
   field CanDelete func(context.Context, string) error
 method Service.AdmitWrite func(ctx context.Context, id string) error
+method Service.CheckInstalled func(ctx context.Context) error
 method Service.CheckProject func(ctx context.Context, id string) error
 method Service.CreateProject func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.CreateProjectRequest) (github.com/colony-2/jobdb/pkg/jobdb.ProjectCreation, error)
 method Service.DeleteProject func(ctx context.Context, q github.com/colony-2/jobdb/pkg/jobdb.DeleteProjectRequest) error

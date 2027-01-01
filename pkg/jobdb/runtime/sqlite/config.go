@@ -86,6 +86,8 @@ type Runtime struct {
 	secretLimits       jobdb.SecretLimits
 	db                 *sql.DB
 	ownsDB             bool
+	catalogDB          *sql.DB
+	resourceWriteErr   error
 	chapterStore       *chapterstore.Store
 	logger             *slog.Logger
 	workerID           string
@@ -282,6 +284,9 @@ func (r *Runtime) Close(ctx context.Context) error {
 		}
 		if r.ownsDB && r.db != nil {
 			errs = append(errs, r.db.Close())
+		}
+		if r.catalogDB != nil {
+			errs = append(errs, r.catalogDB.Close())
 		}
 		r.closeErr = errors.Join(errs...)
 	})

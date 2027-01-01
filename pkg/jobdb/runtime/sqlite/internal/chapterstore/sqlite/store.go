@@ -59,16 +59,25 @@ func OpenDSN(ctx context.Context, dsn string) (*Store, error) {
 	return store, nil
 }
 
-// New wraps an existing database handle. The caller retains ownership.
+// New wraps an existing database handle and initializes the chapter schema.
+// The caller retains ownership.
 func New(db *sql.DB) (*Store, error) {
-	if db == nil {
-		return nil, fmt.Errorf("sqlite chapterstore: db is required")
+	store, err := UseExisting(db)
+	if err != nil {
+		return nil, err
 	}
-	store := &Store{db: db}
 	if err := store.Migrate(context.Background()); err != nil {
 		return nil, err
 	}
 	return store, nil
+}
+
+// UseExisting wraps a borrowed handle without initializing its schema.
+func UseExisting(db *sql.DB) (*Store, error) {
+	if db == nil {
+		return nil, fmt.Errorf("sqlite chapterstore: db is required")
+	}
+	return &Store{db: db}, nil
 }
 
 // Close releases resources owned by this store.

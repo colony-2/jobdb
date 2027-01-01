@@ -293,6 +293,19 @@ immutable project IDs; the catalog name is descriptive and never routes resource
 storage. See [project catalog design](DESIGN-Project-Catalog.md) for receipts,
 explicit installation, conservative deletion and the required runtime integration.
 
+## Open existing storage
+
+`jobdb.OpenMode` defines `OpenReadOnly` and `OpenReadWrite`. Both open existing
+storage without creating, installing, upgrading or repairing it. Read-only
+mode protects stored data; providers may update their own coordination files.
+Mode does not grant authorization. `runtime/sqlite.Open` requires an explicit
+database path and mode. Read-write open refuses a database SQLite can only open
+for reading. Open uses the standard runtime and project catalog APIs, checks
+catalog installation, and never provisions separate stores. Blob and
+secret bindings are optional and remain owned by the caller. Close the runtime
+to release JobDB's database handles. Legacy constructors and explicit maintenance
+operations remain available.
+
 ## Stable project identity
 
 `ProjectCatalog`, `ProjectAdmission`, `ProjectExistence` and `ProjectControl` are

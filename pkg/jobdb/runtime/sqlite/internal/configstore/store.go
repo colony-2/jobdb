@@ -23,12 +23,21 @@ type SQLStore struct {
 // New initializes the additive configuration table in a runtime database.
 // JSON is stored as bytes (not JSONB), preserving arbitrary JSON numbers exactly.
 func New(ctx context.Context, db *sql.DB, projects ...jobdb.ProjectAdmission) (*SQLStore, error) {
-	if db == nil {
-		return nil, fmt.Errorf("configuration database is required")
+	store, err := UseExisting(db, projects...)
+	if err != nil {
+		return nil, err
 	}
-	_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS jobdb_configuration (tenant_id TEXT PRIMARY KEY, snapshot BLOB NOT NULL)`)
+	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS jobdb_configuration (tenant_id TEXT PRIMARY KEY, snapshot BLOB NOT NULL)`)
 	if err != nil {
 		return nil, configuration.SafeError(err)
+	}
+	return store, nil
+}
+
+// UseExisting wraps a borrowed handle without initializing its schema.
+func UseExisting(db *sql.DB, projects ...jobdb.ProjectAdmission) (*SQLStore, error) {
+	if db == nil {
+		return nil, fmt.Errorf("configuration database is required")
 	}
 	if len(projects) > 1 {
 		return nil, fmt.Errorf("exactly one project admission may be supplied")

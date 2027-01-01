@@ -267,7 +267,19 @@ func (r *Runtime) ensureSubmittedJobRecord(ctx context.Context, jobKey jobdb.Job
 }
 
 func (r *Runtime) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if r.resourceWriteErr != nil {
+		return r.resourceWriteErr
+	}
 	return sqliteTx(ctx, r.db, fn)
+}
+
+func (r *Runtime) withReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(tx)
 }
 
 func sqliteTx(ctx context.Context, db interface {
